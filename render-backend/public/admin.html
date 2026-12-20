@@ -334,6 +334,7 @@
     <nav class="tabs" role="tablist">
       <button class="tab-btn active" data-tab="overview" type="button">Overview &amp; Settings</button>
       <button class="tab-btn" data-tab="providers" type="button">AI Providers</button>
+      <button class="tab-btn" data-tab="imggen" type="button">AI Image Gen</button>
       <button class="tab-btn" data-tab="notifications" type="button">Notifications</button>
       <button class="tab-btn" data-tab="users" type="button">Users &amp; Devices</button>
       <button class="tab-btn" data-tab="reports" type="button">Reports &amp; Logs</button>
@@ -451,6 +452,99 @@
       </div>
     </section>
 
+    <section id="tab-imggen" class="hidden">
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <h2>AI Image Generator Settings</h2>
+            <div class="muted">Users sign in with Google (1 Gmail per device). Configured keyed providers run first by priority with automatic multi-key rotation, falling back to the built-in keyless Pollinations Flux engine.</div>
+          </div>
+          <span id="imgStatusBadge" class="badge">10 / day</span>
+        </div>
+        <form id="imgSettingsForm" novalidate>
+          <div class="form-grid">
+            <div class="field">
+              <label for="imgLimitInput">AI Images per Account</label>
+              <input id="imgLimitInput" type="number" min="1" max="200" value="10" required />
+            </div>
+            <div class="field">
+              <label for="imgQuotaModeInput">Quota Reset Mode</label>
+              <select id="imgQuotaModeInput">
+                <option value="daily">Daily (Resets UTC Midnight)</option>
+                <option value="lifetime">Lifetime (Total per Account)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="imgMaxPromptInput">Max Prompt Characters</label>
+              <input id="imgMaxPromptInput" type="number" min="60" max="1000" value="500" required />
+            </div>
+          </div>
+          <div class="checkbox-row">
+            <input id="imgEnabledInput" type="checkbox" checked />
+            <label for="imgEnabledInput" style="color: var(--text); font-size: 14px;">Enable AI Image Generator</label>
+          </div>
+          <button type="submit" class="btn btn-primary">Save Image Gen Settings</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>Add AI Image Provider</h2>
+        <p class="muted" style="margin-top: 0;">Pick a quick preset below or enter any HTTPS image generation endpoint. Paste multiple API keys (1 per line) for automatic rotation when a key hits its limit.</p>
+        <div class="provider-actions" style="margin-bottom: 12px;">
+          <button type="button" class="btn btn-outline btn-sm img-preset-btn" data-preset="pollinations">Pollinations Flux (Keyless)</button>
+          <button type="button" class="btn btn-outline btn-sm img-preset-btn" data-preset="hf_flux">Hugging Face FLUX</button>
+          <button type="button" class="btn btn-outline btn-sm img-preset-btn" data-preset="together">Together AI</button>
+          <button type="button" class="btn btn-outline btn-sm img-preset-btn" data-preset="siliconflow">SiliconFlow</button>
+          <button type="button" class="btn btn-outline btn-sm img-preset-btn" data-preset="openai">OpenAI</button>
+          <button type="button" class="btn btn-outline btn-sm img-preset-btn" data-preset="fireworks">Fireworks AI</button>
+        </div>
+        <form id="addImgProviderForm" novalidate>
+          <div class="form-grid">
+            <div class="field">
+              <label for="imgProvName">Provider Name</label>
+              <input id="imgProvName" type="text" placeholder="e.g. Together FLUX Schnell" required />
+            </div>
+            <div class="field">
+              <label for="imgProvProtocol">Protocol</label>
+              <select id="imgProvProtocol">
+                <option value="openai_images">OpenAI-Compatible (/v1/images/generations)</option>
+                <option value="hf_inference">Hugging Face Inference API</option>
+                <option value="pollinations_get">Pollinations GET (Keyless / Optional Key)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="imgProvUrl">Endpoint URL (https://)</label>
+              <input id="imgProvUrl" type="url" placeholder="https://api.together.xyz/v1/images/generations" required />
+            </div>
+            <div class="field">
+              <label for="imgProvModel">Model ID (optional)</label>
+              <input id="imgProvModel" type="text" placeholder="e.g. black-forest-labs/FLUX.1-schnell-Free" />
+            </div>
+            <div class="field">
+              <label for="imgProvPriority">Priority (0 runs first)</label>
+              <input id="imgProvPriority" type="number" step="1" value="10" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="imgProvKeys">API Key(s) — 1 per line or comma-separated (optional for Pollinations, auto-rotates!)</label>
+            <textarea id="imgProvKeys" style="min-height: 70px;" placeholder="key_1&#10;key_2"></textarea>
+          </div>
+          <div id="addImgProviderError" class="error-text hidden" style="margin-bottom: 10px;"></div>
+          <button id="addImgProvSubmitBtn" type="submit" class="btn btn-primary">Add Image Provider</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <h2>Configured AI Image Providers</h2>
+            <div class="muted" id="imgStatsSummary">Generated: 0 succeeded • 0 failed</div>
+          </div>
+        </div>
+        <div id="imgProviderList" class="provider-list"></div>
+      </div>
+    </section>
+
     <section id="tab-notifications" class="hidden">
       <div class="card">
         <h2>Home Announcement Banner</h2>
@@ -538,7 +632,8 @@
             <thead>
               <tr>
                 <th>User</th>
-                <th>Today</th>
+                <th>Chat Today</th>
+                <th>Image Gen</th>
                 <th>Total</th>
                 <th>Status</th>
                 <th>Last Seen</th>
@@ -701,6 +796,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/admin-assets/admin.js?v=4"></script>
+  <script src="/admin-assets/admin.js?v=6"></script>
 </body>
 </html>

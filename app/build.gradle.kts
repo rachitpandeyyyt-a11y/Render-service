@@ -127,6 +127,7 @@ dependencies {
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
+  implementation(libs.mlkit.subject.segmentation)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   implementation(libs.zxing.core)

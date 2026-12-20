@@ -72,6 +72,10 @@ import com.example.ui.theme.RojPurpleSoft
 import com.example.ui.theme.softTint
 import com.example.ui.theme.AppIcons
 
+private val ChatAvatarBrush = Brush.linearGradient(listOf(RojPurple, RojIndigo))
+private val SendEnabledBrush = Brush.horizontalGradient(listOf(RojPurple, RojIndigo))
+private val SendDisabledBrush = Brush.horizontalGradient(listOf(Color(0xFFC8C4E0), Color(0xFFB3AECB)))
+
 @Composable
 fun AiChatScreen(
     messages: List<ChatMessage>,
@@ -322,7 +326,7 @@ fun AiChatScreen(
                                 .padding(end = 8.dp, top = 2.dp)
                                 .size(32.dp)
                                 .clip(CircleShape)
-                                .background(Brush.linearGradient(listOf(RojPurple, RojIndigo))),
+                                .background(ChatAvatarBrush),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(AppIcons.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
@@ -451,10 +455,7 @@ fun AiChatScreen(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)
-                            .background(
-                                if (canSend) Brush.horizontalGradient(listOf(RojPurple, RojIndigo))
-                                else Brush.horizontalGradient(listOf(Color(0xFFC8C4E0), Color(0xFFB3AECB)))
-                            )
+                            .background(if (canSend) SendEnabledBrush else SendDisabledBrush)
                             .testTag("chat_send_button"),
                         shape = CircleShape,
                         color = Color.Transparent,

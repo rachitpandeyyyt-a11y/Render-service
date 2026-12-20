@@ -93,6 +93,9 @@ import com.example.ui.theme.softTint
 import com.google.firebase.auth.FirebaseUser
 import com.example.ui.theme.AppIcons
 
+private val ProfilePremiumBrush = Brush.horizontalGradient(listOf(RojPremiumBlue, RojPremiumViolet))
+private val PremiumHeroBrush = Brush.linearGradient(listOf(RojPremiumBlue, RojPurple, RojIndigo))
+
 @Composable
 fun FavoritesScreen(
     favoriteIds: List<String>,
@@ -189,7 +192,7 @@ fun FavoritesScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                items(favoriteCategories) { cat ->
+                items(favoriteCategories, key = { it.route }) { cat ->
                     RojCard(
                         modifier = Modifier.fillMaxWidth(),
                         cornerRadius = 18.dp,
@@ -230,7 +233,7 @@ fun FavoritesScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                items(favoriteSubTools) { tool ->
+                items(favoriteSubTools, key = { it.id }) { tool ->
                     SubToolRowCard(
                         tool = tool,
                         isFavorite = true,
@@ -556,7 +559,7 @@ fun ProfileScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
-                    .background(Brush.horizontalGradient(listOf(RojPremiumBlue, RojPremiumViolet)))
+                    .background(ProfilePremiumBrush)
                     .clickable(onClick = onOpenPremium)
                     .padding(18.dp)
             ) {
@@ -739,7 +742,7 @@ fun PremiumScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(26.dp))
-                    .background(Brush.linearGradient(listOf(RojPremiumBlue, RojPurple, RojIndigo)))
+                    .background(PremiumHeroBrush)
                     .padding(24.dp)
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {

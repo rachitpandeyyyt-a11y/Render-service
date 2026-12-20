@@ -138,7 +138,7 @@ object ToolCatalog {
         SubToolItem("img_resize", "Resize Image", "Set custom pixel dimensions", ToolCategoryId.IMAGE, 0, AppIcons.PhotoSizeSelectLarge),
         SubToolItem("img_compress", "Compress Image", "Adjust quality & check file size", ToolCategoryId.IMAGE, 1, AppIcons.Compress),
         SubToolItem("img_crop", "Crop & Rotate", "Rotate 90° and crop ratios", ToolCategoryId.IMAGE, 2, AppIcons.CropRotate),
-        SubToolItem("img_bg", "Background Remover", "Edge-cutout transparent PNG", ToolCategoryId.IMAGE, 3, AppIcons.AutoFixHigh, isPremium = true),
+        SubToolItem("img_bg", "Background Remover", "On-device AI cutout • Free", ToolCategoryId.IMAGE, 3, AppIcons.AutoFixHigh),
         SubToolItem("img_convert", "Format Converter", "Export JPG, PNG, or WEBP", ToolCategoryId.IMAGE, 4, AppIcons.Transform),
 
         // Time Tools

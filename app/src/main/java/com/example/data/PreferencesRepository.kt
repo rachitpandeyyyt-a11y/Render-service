@@ -180,8 +180,20 @@ class PreferencesRepository(private val context: Context) {
         val serverDateKey = utcDateKeyFor(serverEpochMs)
         context.rojKitDataStore.edit { prefs ->
             val storedDate = prefs[Keys.CHAT_DATE_KEY] ?: ""
+            val dateRolled = storedDate.isNotBlank() && serverDateKey > storedDate
+            val prevServerMs = prefs[Keys.CHAT_SERVER_EPOCH_MS] ?: 0L
+            val prevElapsedMs = prefs[Keys.CHAT_SERVER_ELAPSED_MS] ?: 0L
+            val estimatedNow = if (prevServerMs > 0L && nowElapsed >= prevElapsedMs) {
+                prevServerMs + (nowElapsed - prevElapsedMs)
+            } else {
+                0L
+            }
+            val driftTooSmall = estimatedNow > 0L && kotlin.math.abs(estimatedNow - serverEpochMs) < 60_000L
+            if (!dateRolled && driftTooSmall) {
+                return@edit
+            }
             // Only roll forward to a newer verified UTC date; never reduce count via clock rollback.
-            if (storedDate.isNotBlank() && serverDateKey > storedDate) {
+            if (dateRolled) {
                 prefs[Keys.CHAT_DATE_KEY] = serverDateKey
                 prefs[Keys.CHAT_COUNT_TODAY] = 0
             }

@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,11 +42,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -85,17 +83,28 @@ fun RojCard(
     border: BorderStroke? = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     content: @Composable () -> Unit
 ) {
-    val shape = RoundedCornerShape(cornerRadius)
-    Surface(
-        modifier = modifier
-            .clip(shape)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        shape = shape,
-        color = containerColor,
-        border = border,
-        tonalElevation = 0.dp
-    ) {
-        content()
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    if (onClick != null) {
+        Surface(
+            modifier = modifier,
+            shape = shape,
+            color = containerColor,
+            border = border,
+            tonalElevation = 0.dp,
+            onClick = onClick
+        ) {
+            content()
+        }
+    } else {
+        Surface(
+            modifier = modifier,
+            shape = shape,
+            color = containerColor,
+            border = border,
+            tonalElevation = 0.dp
+        ) {
+            content()
+        }
     }
 }
 
@@ -206,14 +215,17 @@ fun GradientPillButton(
     enabled: Boolean = true,
     testTag: String = ""
 ) {
-    val brush = Brush.horizontalGradient(
-        if (enabled) listOf(RojPurple, RojIndigo)
-        else listOf(Color(0xFFBDB8D8), Color(0xFFA39DC4))
-    )
+    val brush = remember(enabled) {
+        Brush.horizontalGradient(
+            if (enabled) listOf(RojPurple, RojIndigo)
+            else listOf(Color(0xFFBDB8D8), Color(0xFFA39DC4))
+        )
+    }
+    val pillShape = remember { RoundedCornerShape(50) }
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(50),
+        shape = pillShape,
         colors = ButtonDefaults.buttonColors(
             containerColor = Color.Transparent,
             disabledContainerColor = Color.Transparent,
@@ -223,8 +235,7 @@ fun GradientPillButton(
         contentPadding = PaddingValues(0.dp),
         modifier = modifier
             .height(50.dp)
-            .clip(RoundedCornerShape(50))
-            .background(brush)
+            .background(brush, shape = pillShape)
             .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
     ) {
         Row(
@@ -266,14 +277,8 @@ fun RojKitBottomBar(
         ) {
             MainTab.entries.forEach { tab ->
                 val selected = tab == currentTab
-                val tint by animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                    label = "tabTint"
-                )
-                val pillBg by animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                    label = "tabPill"
-                )
+                val tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                val pillBg = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
                 Column(
                     modifier = Modifier
                         .weight(1f)

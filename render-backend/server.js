@@ -61,12 +61,14 @@ const DEFAULT_LIMIT_MESSAGE =
 const ADMIN_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days (HttpOnly cookie)
 const MAX_KEYS_PER_PROVIDER = 20;
 const MAX_PROVIDERS = 50;
+const MAX_IMG_PROVIDERS = 25;
 const MAX_LOGS = 200;
 const MAX_REPORTS = 300;
 const MAX_NOTIFICATIONS = 100;
 const MAX_USERS = 10000;
 const MAX_DEVICE_BINDINGS = 20000;
 const PROVIDER_TIMEOUT_MS = 22_000;
+const IMG_GEN_TIMEOUT_MS = 55_000;
 
 const FIREBASE_CERTS_URL =
   "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
@@ -364,6 +366,18 @@ function createDefaultStore() {
       dailyLimitMessage: DEFAULT_LIMIT_MESSAGE,
     },
     providers: createDefaultProviders(),
+    imgGenSettings: {
+      enabled: true,
+      limitPerAccount: 10,
+      quotaMode: "daily", // "daily" (UTC reset) or "lifetime"
+      maxPromptChars: 500,
+    },
+    imgGenProviders: createDefaultImgGenProviders(),
+    imgGenStats: {
+      totalRequests: 0,
+      totalSucceeded: 0,
+      totalFailed: 0,
+    },
     users: {},
     deviceBindings: {},
     notifications: [],
@@ -421,9 +435,20 @@ function normalizeLoadedStore(parsed) {
     ? repairLegacyDefaultProviders(safeParsed.providers)
     : defaults.providers;
   return {
-    version: 4,
+    version: 6,
     settings: mergedSettings,
     providers,
+    imgGenSettings: {
+      ...defaults.imgGenSettings,
+      ...(safeParsed.imgGenSettings && typeof safeParsed.imgGenSettings === "object" ? safeParsed.imgGenSettings : {}),
+    },
+    imgGenProviders: Array.isArray(safeParsed.imgGenProviders)
+      ? safeParsed.imgGenProviders.slice(0, MAX_IMG_PROVIDERS)
+      : defaults.imgGenProviders,
+    imgGenStats: {
+      ...defaults.imgGenStats,
+      ...(safeParsed.imgGenStats && typeof safeParsed.imgGenStats === "object" ? safeParsed.imgGenStats : {}),
+    },
     users: safeParsed.users && typeof safeParsed.users === "object" && !Array.isArray(safeParsed.users) ? safeParsed.users : {},
     deviceBindings:
       safeParsed.deviceBindings && typeof safeParsed.deviceBindings === "object" && !Array.isArray(safeParsed.deviceBindings)
@@ -1454,6 +1479,9 @@ function getOrCreateUser(authUser) {
     chatDateKey: utcDateKey(),
     chatCountToday: 0,
     totalMessages: 0,
+    imgDateKey: utcDateKey(),
+    imgCountToday: 0,
+    imgTotalCount: 0,
     banned: false,
     createdAt: new Date().toISOString(),
     lastSeenAt: new Date().toISOString(),
@@ -1468,6 +1496,381 @@ function getTodayUsage(userRecord) {
     return 0;
   }
   return Number(userRecord.chatCountToday) || 0;
+}
+
+// --- AI Image Generator Helpers ---
+function createDefaultImgGenProviders() {
+  return [
+    {
+      id: "pollinations-flux-free",
+      name: "Pollinations Flux (Built-in Free)",
+      protocol: "pollinations_get",
+      baseUrl: "https://image.pollinations.ai/prompt",
+      model: "flux",
+      apiKeys: [],
+      priority: 90,
+      enabled: true,
+      timeoutMs: IMG_GEN_TIMEOUT_MS,
+      lastStatus: "unknown",
+      lastLatencyMs: null,
+      lastError: "",
+      lastCheckedAt: null,
+      successCount: 0,
+      failureCount: 0,
+    },
+  ];
+}
+
+const IMG_STYLE_SUFFIX = {
+  realistic: "photorealistic, ultra detailed photography, natural studio lighting, sharp focus, 8k",
+  anime: "high quality anime illustration, crisp cel shading, vibrant colors, studio anime art",
+  "3d_render": "3D octane render, stylized Pixar-grade materials, soft volumetric lighting, high detail",
+  digital_art: "masterpiece digital concept art, painterly brush strokes, rich composition, trending artstation",
+  cyberpunk: "cyberpunk neon aesthetic, rain-slicked reflections, futuristic cinematic lighting, high contrast",
+  minimal_logo: "minimalist vector logo design, clean geometric shapes, flat solid background, professional brand mark",
+  none: "",
+};
+
+const imgGenRateBuckets = new Map();
+
+function checkImgGenBurstRateLimit(uid) {
+  const now = Date.now();
+  const bucket = imgGenRateBuckets.get(uid);
+  if (!bucket || bucket.resetAt <= now) {
+    imgGenRateBuckets.set(uid, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  if (bucket.count >= 6) return false;
+  bucket.count += 1;
+  return true;
+}
+
+function getImgGenSettings() {
+  const raw = store.imgGenSettings || {};
+  const quotaMode = raw.quotaMode === "lifetime" ? "lifetime" : "daily";
+  const limitPerAccount = Math.max(1, Math.min(200, Number(raw.limitPerAccount) || 10));
+  const maxPromptChars = Math.max(60, Math.min(1000, Number(raw.maxPromptChars) || 500));
+  return {
+    enabled: raw.enabled !== false,
+    limitPerAccount,
+    quotaMode,
+    maxPromptChars,
+  };
+}
+
+function getImgGenUsage(userRecord) {
+  const cfg = getImgGenSettings();
+  const today = utcDateKey();
+  const usedToday = !userRecord.imgDateKey || today > userRecord.imgDateKey ? 0 : Number(userRecord.imgCountToday) || 0;
+  const totalUsed = Number(userRecord.imgTotalCount) || 0;
+  const used = cfg.quotaMode === "lifetime" ? totalUsed : usedToday;
+  return {
+    used,
+    usedToday,
+    totalUsed,
+    limit: cfg.limitPerAccount,
+    remaining: Math.max(0, cfg.limitPerAccount - used),
+    quotaMode: cfg.quotaMode,
+  };
+}
+
+function reserveImgGenQuota(userRecord) {
+  const today = utcDateKey();
+  if (!userRecord.imgDateKey || today > userRecord.imgDateKey) {
+    userRecord.imgDateKey = today;
+    userRecord.imgCountToday = 0;
+  }
+  userRecord.imgCountToday = (Number(userRecord.imgCountToday) || 0) + 1;
+  userRecord.imgTotalCount = (Number(userRecord.imgTotalCount) || 0) + 1;
+  scheduleSave();
+  return today;
+}
+
+function refundImgGenQuota(userRecord, reservedDateKey) {
+  if (userRecord.imgDateKey === reservedDateKey && (Number(userRecord.imgCountToday) || 0) > 0) {
+    userRecord.imgCountToday -= 1;
+  }
+  if ((Number(userRecord.imgTotalCount) || 0) > 0) {
+    userRecord.imgTotalCount -= 1;
+  }
+  scheduleSave();
+}
+
+function normalizeImgGenUrl(rawUrl) {
+  const s = String(rawUrl || "").trim();
+  if (!s) throw new Error("Provider endpoint URL is required.");
+  let parsed;
+  try {
+    parsed = new URL(s);
+  } catch {
+    throw new Error("Invalid endpoint URL.");
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error("Endpoint URL must start with https://");
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("Endpoint URL must not contain credentials.");
+  }
+  if (isBlockedHost(parsed.hostname)) {
+    throw new Error("Private or localhost URLs are not allowed.");
+  }
+  return parsed.toString();
+}
+
+function sanitizeImgGenProviderForAdmin(p) {
+  const keys = parseApiKeys([...(Array.isArray(p.apiKeys) ? p.apiKeys : []), p.apiKey || ""]);
+  const maskedList = keys.map(maskApiKey);
+  const now = Date.now();
+  const coolingKeys = keys.filter((k) => (keyCooldownUntilMs.get(keyCooldownId(`img:${p.id}`, k)) || 0) > now).length;
+  return {
+    id: p.id,
+    name: p.name,
+    protocol: p.protocol || "openai_images",
+    baseUrl: p.baseUrl,
+    model: p.model || "",
+    priority: Number(p.priority) || 0,
+    enabled: Boolean(p.enabled),
+    timeoutMs: Number(p.timeoutMs) || IMG_GEN_TIMEOUT_MS,
+    hasApiKey: keys.length > 0,
+    keyCount: keys.length,
+    coolingKeyCount: coolingKeys,
+    apiKeysMasked: maskedList,
+    apiKeyMasked:
+      maskedList.length === 0
+        ? ""
+        : maskedList.length === 1
+          ? maskedList[0]
+          : `${maskedList.length} keys (${maskedList.slice(0, 3).join(", ")}${maskedList.length > 3 ? ", ..." : ""})`,
+    lastStatus: p.lastStatus || "unknown",
+    lastLatencyMs: p.lastLatencyMs ?? null,
+    lastError: p.lastError || "",
+    lastCheckedAt: p.lastCheckedAt || null,
+    successCount: Number(p.successCount) || 0,
+    failureCount: Number(p.failureCount) || 0,
+  };
+}
+
+function getReadyImgGenProviders() {
+  if (!Array.isArray(store.imgGenProviders)) return [];
+  return store.imgGenProviders
+    .filter((p) => {
+      if (!p || !p.enabled || !p.baseUrl) return false;
+      if (p.protocol === "pollinations_get") return true;
+      const keys = parseApiKeys([...(Array.isArray(p.apiKeys) ? p.apiKeys : []), p.apiKey || ""]);
+      return keys.length > 0;
+    })
+    .sort((a, b) => (Number(a.priority) || 0) - (Number(b.priority) || 0));
+}
+
+function detectImageMime(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return { mime: "image/png", ext: "png" };
+  }
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { mime: "image/jpeg", ext: "jpg" };
+  }
+  if (buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
+      buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50) {
+    return { mime: "image/webp", ext: "webp" };
+  }
+  return null;
+}
+
+function dimensionsForAspect(aspectRatio, baseUrl) {
+  const isOpenAi = String(baseUrl || "").toLowerCase().includes("api.openai.com");
+  switch (String(aspectRatio || "1:1")) {
+    case "4:3":
+      return isOpenAi
+        ? { width: 1536, height: 1024, size: "1536x1024" }
+        : { width: 1024, height: 768, size: "1024x768" };
+    case "3:4":
+      return isOpenAi
+        ? { width: 1024, height: 1536, size: "1024x1536" }
+        : { width: 768, height: 1024, size: "768x1024" };
+    case "16:9":
+      return isOpenAi
+        ? { width: 1792, height: 1024, size: "1792x1024" }
+        : { width: 1280, height: 720, size: "1280x720" };
+    case "9:16":
+      return isOpenAi
+        ? { width: 1024, height: 1792, size: "1024x1792" }
+        : { width: 720, height: 1280, size: "720x1280" };
+    default:
+      return { width: 1024, height: 1024, size: "1024x1024" };
+  }
+}
+
+function orderKeysForImgGenProvider(provider, keys) {
+  const now = Date.now();
+  const mapKey = `img:${provider.id}`;
+  const startIdx = (keyCursorMap.get(mapKey) || 0) % keys.length;
+  keyCursorMap.set(mapKey, (startIdx + 1) % keys.length);
+  const rotated = [];
+  for (let i = 0; i < keys.length; i += 1) {
+    rotated.push(keys[(startIdx + i) % keys.length]);
+  }
+  const active = rotated.filter((k) => (keyCooldownUntilMs.get(keyCooldownId(mapKey, k)) || 0) <= now);
+  return active.length > 0 ? active : rotated;
+}
+
+const MAX_GENERATED_IMAGE_BYTES = 10 * 1024 * 1024;
+
+async function callSingleImgGenKey(provider, key, fullPrompt, dims) {
+  const started = Date.now();
+  const timeoutMs = Math.max(10000, Math.min(90000, Number(provider.timeoutMs) || IMG_GEN_TIMEOUT_MS));
+  const protocol = String(provider.protocol || "openai_images");
+  const model = String(provider.model || "").trim();
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    let targetUrl = provider.baseUrl;
+    const headers = {};
+    let method = "POST";
+    let body;
+
+    if (protocol === "pollinations_get") {
+      method = "GET";
+      const baseNoSlash = String(provider.baseUrl || "https://image.pollinations.ai/prompt").replace(/\/+$/, "");
+      const seed = Math.floor(Math.random() * 2147483000);
+      const qp = new URLSearchParams({
+        width: String(dims.width),
+        height: String(dims.height),
+        nologo: "true",
+        enhance: "true",
+        seed: String(seed),
+      });
+      if (model) qp.set("model", model);
+      targetUrl = `${baseNoSlash}/${encodeURIComponent(fullPrompt)}?${qp.toString()}`;
+      if (key) headers["Authorization"] = /^bearer\s+/i.test(key) ? key : `Bearer ${key}`;
+    } else if (protocol === "hf_inference") {
+      headers["Content-Type"] = "application/json";
+      headers["Accept"] = "image/png, image/jpeg, image/webp, */*";
+      headers["Authorization"] = /^bearer\s+/i.test(key) ? key : `Bearer ${key}`;
+      body = JSON.stringify({
+        inputs: fullPrompt,
+        parameters: { width: dims.width, height: dims.height },
+      });
+    } else {
+      // openai_images (works for OpenAI, Together AI, SiliconFlow, Fireworks, etc.)
+      headers["Content-Type"] = "application/json";
+      headers["Authorization"] = /^bearer\s+/i.test(key) ? key : `Bearer ${key}`;
+      const isOpenAi = targetUrl.toLowerCase().includes("api.openai.com");
+      const payload = {
+        prompt: fullPrompt,
+        n: 1,
+        size: dims.size,
+      };
+      if (model) payload.model = model;
+      if (!isOpenAi || model.startsWith("dall-e")) {
+        payload.response_format = "b64_json";
+      }
+      body = JSON.stringify(payload);
+    }
+
+    await assertPublicHost(targetUrl);
+    const resp = await fetch(targetUrl, {
+      method,
+      headers,
+      body,
+      redirect: "follow",
+      signal: ctrl.signal,
+    });
+    const latencyMs = Date.now() - started;
+    if (!resp.ok) {
+      const errTxt = (await resp.text().catch(() => "")).slice(0, 180);
+      return { ok: false, status: resp.status, latencyMs, error: `HTTP ${resp.status}${errTxt ? `: ${errTxt}` : ""}` };
+    }
+
+    const contentType = String(resp.headers.get("content-type") || "").toLowerCase();
+    if (contentType.startsWith("image/")) {
+      const outBuf = Buffer.from(await resp.arrayBuffer());
+      const meta = detectImageMime(outBuf);
+      if (!meta || outBuf.length < 512 || outBuf.length > MAX_GENERATED_IMAGE_BYTES) {
+        return { ok: false, status: resp.status, latencyMs, error: "Invalid or oversized image returned" };
+      }
+      return { ok: true, buffer: outBuf, mime: meta.mime, latencyMs };
+    }
+
+    const json = await resp.json().catch(() => null);
+    const first = Array.isArray(json?.data) ? json.data[0] : null;
+    const b64 = first?.b64_json || json?.image || json?.image_base64 || json?.b64_json || "";
+    if (typeof b64 === "string" && b64.length > 200) {
+      const cleaned = b64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, "");
+      const outBuf = Buffer.from(cleaned, "base64");
+      const meta = detectImageMime(outBuf);
+      if (meta && outBuf.length > 512 && outBuf.length <= MAX_GENERATED_IMAGE_BYTES) {
+        return { ok: true, buffer: outBuf, mime: meta.mime, latencyMs };
+      }
+    }
+    const imgUrl = first?.url || json?.url || "";
+    if (typeof imgUrl === "string" && /^https:\/\//i.test(imgUrl)) {
+      await assertPublicHost(imgUrl);
+      const imgResp = await fetch(imgUrl, { method: "GET", redirect: "follow", signal: ctrl.signal });
+      if (imgResp.ok) {
+        const outBuf = Buffer.from(await imgResp.arrayBuffer());
+        const meta = detectImageMime(outBuf);
+        if (meta && outBuf.length > 512 && outBuf.length <= MAX_GENERATED_IMAGE_BYTES) {
+          return { ok: true, buffer: outBuf, mime: meta.mime, latencyMs: Date.now() - started };
+        }
+      }
+    }
+    return { ok: false, status: resp.status, latencyMs, error: "Provider did not return an image." };
+  } catch (err) {
+    const latencyMs = Date.now() - started;
+    return {
+      ok: false,
+      status: 0,
+      latencyMs,
+      error: err.name === "AbortError" ? "Request timed out" : String(err.message || err).slice(0, 140),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callImgGenProvider(provider, fullPrompt, dims) {
+  const rawKeys = parseApiKeys([...(Array.isArray(provider.apiKeys) ? provider.apiKeys : []), provider.apiKey || ""]);
+  const isKeyless = provider.protocol === "pollinations_get" && rawKeys.length === 0;
+  if (!isKeyless && rawKeys.length === 0) {
+    return { ok: false, status: 0, latencyMs: 0, error: "No API keys configured" };
+  }
+  const ordered = isKeyless ? [""] : orderKeysForImgGenProvider(provider, rawKeys);
+  const mapKey = `img:${provider.id}`;
+  let lastResult = { ok: false, status: 0, latencyMs: 0, error: "All keys failed" };
+
+  for (const key of ordered) {
+    const res = await callSingleImgGenKey(provider, key, fullPrompt, dims);
+    lastResult = res;
+    if (res.ok) {
+      provider.lastStatus = "ok";
+      provider.lastLatencyMs = res.latencyMs;
+      provider.lastError = "";
+      provider.lastCheckedAt = new Date().toISOString();
+      provider.successCount = (Number(provider.successCount) || 0) + 1;
+      scheduleSave();
+      return res;
+    }
+    if (key) {
+      const cd =
+        res.status === 429
+          ? 300_000
+          : res.status === 401 || res.status === 402 || res.status === 403
+            ? 900_000
+            : 60_000;
+      keyCooldownUntilMs.set(keyCooldownId(mapKey, key), Date.now() + cd);
+    }
+    if (res.status === 400 || res.status === 404) break;
+  }
+
+  provider.lastStatus = lastResult.status ? `http_${lastResult.status}` : "error";
+  provider.lastLatencyMs = lastResult.latencyMs;
+  provider.lastError = lastResult.error;
+  provider.lastCheckedAt = new Date().toISOString();
+  provider.failureCount = (Number(provider.failureCount) || 0) + 1;
+  scheduleSave();
+  return lastResult;
 }
 
 function checkShortBurstRateLimit(uid) {
@@ -1687,6 +2090,10 @@ app.get("/api/config", (_req, res) => {
     latestNotificationId: latestNotif ? String(latestNotif.id || "") : "",
     notificationCount: Array.isArray(store.notifications) ? store.notifications.length : 0,
     busyMessage: store.settings.busyMessage || DEFAULT_BUSY_MESSAGE,
+    imgGenEnabled: getImgGenSettings().enabled,
+    imgGenLimitPerAccount: getImgGenSettings().limitPerAccount,
+    imgGenQuotaMode: getImgGenSettings().quotaMode,
+    imgGenReady: getReadyImgGenProviders().length > 0,
     serverEpochMs: Date.now(),
     resetsAtUtc: nextUtcMidnightIso(),
   });
@@ -1734,6 +2141,138 @@ app.post("/api/auth/bind-device", requireFirebaseUser, (req, res) => {
     dailyLimit,
     usedToday: getTodayUsage(userRecord),
     serverEpochMs: Date.now(),
+  });
+});
+
+// --- AI Image Generator Status & Generation (Firebase Google Auth Verified) ---
+app.get("/api/image-gen/status", requireFirebaseUser, (req, res) => {
+  const authUser = req.firebaseUser;
+  const userRecord = getOrCreateUser(authUser);
+  if (userRecord.banned) {
+    return res.status(403).json({ error: "Your account has been restricted.", code: "BANNED" });
+  }
+  const deviceBind = checkAndBindDevice(authUser, userRecord, req.headers["x-device-id"]);
+  if (!deviceBind.ok) {
+    return res.status(403).json({
+      error: deviceBind.error,
+      code: deviceBind.code,
+      boundEmailMasked: deviceBind.boundEmailMasked,
+    });
+  }
+  const cfg = getImgGenSettings();
+  const usage = getImgGenUsage(userRecord);
+  return res.set("Cache-Control", "no-store").json({
+    ok: true,
+    enabled: cfg.enabled,
+    ready: getReadyImgGenProviders().length > 0,
+    maxPromptChars: cfg.maxPromptChars,
+    ...usage,
+    resetsAtUtc: cfg.quotaMode === "daily" ? nextUtcMidnightIso() : null,
+    serverEpochMs: Date.now(),
+  });
+});
+
+app.post("/api/image-gen", requireFirebaseUser, async (req, res) => {
+  const authUser = req.firebaseUser;
+  const cfg = getImgGenSettings();
+  if (!cfg.enabled) {
+    return res.status(503).json({
+      ok: false,
+      code: "IMG_GEN_DISABLED",
+      error: "AI Image Generator is temporarily paused.",
+    });
+  }
+  if (!checkImgGenBurstRateLimit(authUser.uid)) {
+    return res.status(429).json({
+      ok: false,
+      code: "RATE_LIMIT",
+      error: "Please wait a few seconds before generating another image.",
+    });
+  }
+  const userRecord = getOrCreateUser(authUser);
+  if (userRecord.banned) {
+    return res.status(403).json({ ok: false, code: "BANNED", error: "Your account has been restricted." });
+  }
+  const deviceBind = checkAndBindDevice(authUser, userRecord, req.headers["x-device-id"]);
+  if (!deviceBind.ok) {
+    return res.status(403).json({
+      ok: false,
+      code: deviceBind.code,
+      boundEmailMasked: deviceBind.boundEmailMasked,
+      error: deviceBind.error,
+    });
+  }
+
+  const usageBefore = getImgGenUsage(userRecord);
+  if (usageBefore.used >= cfg.limitPerAccount) {
+    return res.status(429).json({
+      ok: false,
+      code: "IMG_GEN_LIMIT",
+      error: cfg.quotaMode === "lifetime"
+        ? `You have used all ${cfg.limitPerAccount} AI images on this account.`
+        : `Daily limit of ${cfg.limitPerAccount} AI images reached. Resets at UTC midnight.`,
+      ...usageBefore,
+      resetsAtUtc: cfg.quotaMode === "daily" ? nextUtcMidnightIso() : null,
+    });
+  }
+
+  const rawPrompt = typeof req.body?.prompt === "string" ? req.body.prompt.trim() : "";
+  if (rawPrompt.length < 3) {
+    return res.status(400).json({ ok: false, code: "INVALID_PROMPT", error: "Please enter a descriptive prompt (min 3 characters)." });
+  }
+  const cleanPrompt = rawPrompt.slice(0, cfg.maxPromptChars);
+  const styleKey = String(req.body?.style || "none").toLowerCase();
+  const styleSuffix = IMG_STYLE_SUFFIX[styleKey] || "";
+  const fullPrompt = styleSuffix ? `${cleanPrompt}, ${styleSuffix}` : cleanPrompt;
+  const aspectRatio = ["1:1", "4:3", "3:4", "16:9", "9:16"].includes(String(req.body?.aspectRatio || ""))
+    ? String(req.body.aspectRatio)
+    : "1:1";
+
+  const readyProviders = getReadyImgGenProviders();
+  if (readyProviders.length === 0) {
+    return res.status(503).json({
+      ok: false,
+      code: "NO_IMG_PROVIDER",
+      error: "No AI image providers are currently enabled.",
+      ...usageBefore,
+    });
+  }
+
+  if (!store.imgGenStats) store.imgGenStats = { totalRequests: 0, totalSucceeded: 0, totalFailed: 0 };
+  store.imgGenStats.totalRequests = (Number(store.imgGenStats.totalRequests) || 0) + 1;
+  const reservedDateKey = reserveImgGenQuota(userRecord);
+
+  for (const provider of readyProviders) {
+    const dims = dimensionsForAspect(aspectRatio, provider.baseUrl);
+    const attempt = await callImgGenProvider(provider, fullPrompt, dims);
+    if (attempt.ok && attempt.buffer) {
+      store.imgGenStats.totalSucceeded = (Number(store.imgGenStats.totalSucceeded) || 0) + 1;
+      scheduleSave();
+      const usageAfter = getImgGenUsage(userRecord);
+      return res.json({
+        ok: true,
+        providerName: provider.name,
+        mime: attempt.mime || "image/png",
+        aspectRatio,
+        width: dims.width,
+        height: dims.height,
+        imageBase64: attempt.buffer.toString("base64"),
+        ...usageAfter,
+        resetsAtUtc: cfg.quotaMode === "daily" ? nextUtcMidnightIso() : null,
+        serverEpochMs: Date.now(),
+      });
+    }
+  }
+
+  refundImgGenQuota(userRecord, reservedDateKey);
+  store.imgGenStats.totalFailed = (Number(store.imgGenStats.totalFailed) || 0) + 1;
+  scheduleSave();
+  const usageRefunded = getImgGenUsage(userRecord);
+  return res.status(503).json({
+    ok: false,
+    code: "IMG_GEN_FAILED",
+    error: "AI image servers are busy right now. Please try again in a moment.",
+    ...usageRefunded,
   });
 });
 
@@ -1975,6 +2514,7 @@ app.get("/api/admin/overview", requireAdmin, (_req, res) => {
 
   res.json({
     settings: store.settings,
+    imgGenSettings: getImgGenSettings(),
     stats: {
       totalUsers: userList.length,
       activeToday,
@@ -1982,6 +2522,10 @@ app.get("/api/admin/overview", requireAdmin, (_req, res) => {
       bannedUsers: userList.filter((u) => u.banned).length,
       totalProviders: store.providers.length,
       enabledProviders: store.providers.filter((p) => p.enabled).length,
+      imgGenProviders: Array.isArray(store.imgGenProviders) ? store.imgGenProviders.length : 0,
+      imgGenReadyProviders: getReadyImgGenProviders().length,
+      imgGenSucceeded: Number(store.imgGenStats?.totalSucceeded) || 0,
+      imgGenFailed: Number(store.imgGenStats?.totalFailed) || 0,
       openReports: store.reports.length,
       notificationsCount: Array.isArray(store.notifications) ? store.notifications.length : 0,
       boundDevices: Object.keys(store.deviceBindings || {}).length,
@@ -2259,18 +2803,24 @@ app.get("/api/admin/users", requireAdmin, (req, res) => {
         String(u.name || "").toLowerCase().includes(search)
       );
     })
-    .map((u) => ({
-      uid: u.uid,
-      email: u.email || "",
-      name: u.name || "",
-      usedToday: u.chatDateKey === today ? Number(u.chatCountToday) || 0 : 0,
-      dailyLimit: Number(store.settings.dailyLimit) || 25,
-      totalMessages: Number(u.totalMessages) || 0,
-      banned: Boolean(u.banned),
-      deviceId: u.deviceId || "",
-      lastSeenAt: u.lastSeenAt || null,
-      createdAt: u.createdAt || null,
-    }))
+    .map((u) => {
+      const img = getImgGenUsage(u);
+      return {
+        uid: u.uid,
+        email: u.email || "",
+        name: u.name || "",
+        usedToday: u.chatDateKey === today ? Number(u.chatCountToday) || 0 : 0,
+        dailyLimit: Number(store.settings.dailyLimit) || 25,
+        totalMessages: Number(u.totalMessages) || 0,
+        imgUsed: img.used,
+        imgLimit: img.limit,
+        imgQuotaMode: img.quotaMode,
+        banned: Boolean(u.banned),
+        deviceId: u.deviceId || "",
+        lastSeenAt: u.lastSeenAt || null,
+        createdAt: u.createdAt || null,
+      };
+    })
     .sort((a, b) => String(b.lastSeenAt || "").localeCompare(String(a.lastSeenAt || "")))
     .slice(0, 200);
   res.json({ users: list, utcDateKey: today });
@@ -2281,6 +2831,143 @@ app.post("/api/admin/users/:uid/reset", requireAdmin, (req, res) => {
   if (!user) return res.status(404).json({ error: "User not found." });
   user.chatDateKey = utcDateKey();
   user.chatCountToday = 0;
+  saveStoreImmediate(store);
+  res.json({ ok: true });
+});
+
+app.post("/api/admin/users/:uid/reset-img", requireAdmin, (req, res) => {
+  const user = store.users[req.params.uid];
+  if (!user) return res.status(404).json({ error: "User not found." });
+  user.imgDateKey = utcDateKey();
+  user.imgCountToday = 0;
+  user.imgTotalCount = 0;
+  saveStoreImmediate(store);
+  res.json({ ok: true });
+});
+
+// --- Admin AI Image Generator Settings & Providers ---
+app.get("/api/admin/img-providers", requireAdmin, (_req, res) => {
+  const ordered = (Array.isArray(store.imgGenProviders) ? [...store.imgGenProviders] : [])
+    .sort((a, b) => (Number(a.priority) || 0) - (Number(b.priority) || 0))
+    .map(sanitizeImgGenProviderForAdmin);
+  res.json({
+    imgGenSettings: getImgGenSettings(),
+    imgGenStats: store.imgGenStats || { totalRequests: 0, totalSucceeded: 0, totalFailed: 0 },
+    providers: ordered,
+  });
+});
+
+app.patch("/api/admin/img-settings", requireAdmin, (req, res) => {
+  const body = req.body || {};
+  if (!store.imgGenSettings) {
+    store.imgGenSettings = { enabled: true, limitPerAccount: 10, quotaMode: "daily", maxPromptChars: 500 };
+  }
+  if (body.enabled !== undefined) store.imgGenSettings.enabled = Boolean(body.enabled);
+  if (body.quotaMode !== undefined) {
+    store.imgGenSettings.quotaMode = body.quotaMode === "lifetime" ? "lifetime" : "daily";
+  }
+  if (body.limitPerAccount !== undefined && String(body.limitPerAccount).trim() !== "") {
+    const val = Number(body.limitPerAccount);
+    if (!Number.isInteger(val) || val < 1 || val > 200) {
+      return res.status(400).json({ error: "Limit per account must be a whole number between 1 and 200." });
+    }
+    store.imgGenSettings.limitPerAccount = val;
+  }
+  if (body.maxPromptChars !== undefined && String(body.maxPromptChars).trim() !== "") {
+    const val = Number(body.maxPromptChars);
+    if (!Number.isInteger(val) || val < 60 || val > 1000) {
+      return res.status(400).json({ error: "Max prompt characters must be between 60 and 1000." });
+    }
+    store.imgGenSettings.maxPromptChars = val;
+  }
+  saveStoreImmediate(store);
+  res.json({ ok: true, imgGenSettings: getImgGenSettings() });
+});
+
+app.post("/api/admin/img-providers", requireAdmin, (req, res) => {
+  try {
+    if (!Array.isArray(store.imgGenProviders)) store.imgGenProviders = [];
+    if (store.imgGenProviders.length >= MAX_IMG_PROVIDERS) {
+      return res.status(400).json({ error: `Maximum of ${MAX_IMG_PROVIDERS} image providers reached.` });
+    }
+    const body = req.body || {};
+    const name = String(body.name || "").trim().slice(0, 80);
+    if (!name) return res.status(400).json({ error: "Provider name is required." });
+    const protocol = ["openai_images", "hf_inference", "pollinations_get"].includes(body.protocol)
+      ? body.protocol
+      : "openai_images";
+    const baseUrl = normalizeImgGenUrl(body.baseUrl);
+    const model = String(body.model || "").trim().slice(0, 120);
+    const apiKeys = parseApiKeys([
+      ...(Array.isArray(body.apiKeys) ? body.apiKeys : [body.apiKeys || ""]),
+      body.apiKey || "",
+    ]);
+    if (protocol !== "pollinations_get" && apiKeys.length === 0) {
+      return res.status(400).json({ error: "At least one API key is required for this protocol." });
+    }
+    const priority = body.priority !== undefined && Number.isFinite(Number(body.priority)) ? Number(body.priority) : 10;
+    const provider = {
+      id: `img-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
+      name,
+      protocol,
+      baseUrl,
+      model,
+      apiKeys,
+      priority,
+      enabled: body.enabled !== false,
+      timeoutMs: Math.max(10000, Math.min(90000, Number(body.timeoutMs) || IMG_GEN_TIMEOUT_MS)),
+      lastStatus: "unknown",
+      lastLatencyMs: null,
+      lastError: "",
+      lastCheckedAt: null,
+      successCount: 0,
+      failureCount: 0,
+    };
+    store.imgGenProviders.push(provider);
+    saveStoreImmediate(store);
+    res.status(201).json({ ok: true, provider: sanitizeImgGenProviderForAdmin(provider) });
+  } catch (err) {
+    res.status(400).json({ error: err.message || "Invalid image provider config." });
+  }
+});
+
+app.patch("/api/admin/img-providers/:id", requireAdmin, (req, res) => {
+  if (!Array.isArray(store.imgGenProviders)) store.imgGenProviders = [];
+  const provider = store.imgGenProviders.find((p) => p.id === req.params.id);
+  if (!provider) return res.status(404).json({ error: "Image provider not found." });
+  try {
+    const body = req.body || {};
+    if (body.name !== undefined) provider.name = String(body.name).trim().slice(0, 80) || provider.name;
+    if (body.protocol !== undefined && ["openai_images", "hf_inference", "pollinations_get"].includes(body.protocol)) {
+      provider.protocol = body.protocol;
+    }
+    if (body.baseUrl !== undefined) provider.baseUrl = normalizeImgGenUrl(body.baseUrl);
+    if (body.model !== undefined) provider.model = String(body.model).trim().slice(0, 120);
+    if (body.priority !== undefined && Number.isFinite(Number(body.priority))) provider.priority = Number(body.priority);
+    if (body.enabled !== undefined) provider.enabled = Boolean(body.enabled);
+    if (body.appendApiKeys !== undefined && String(body.appendApiKeys).trim()) {
+      provider.apiKeys = parseApiKeys([...(provider.apiKeys || []), body.appendApiKeys]);
+    } else if (body.apiKeys !== undefined && String(Array.isArray(body.apiKeys) ? body.apiKeys.join(",") : body.apiKeys).trim()) {
+      provider.apiKeys = parseApiKeys(body.apiKeys);
+    }
+    for (const keyId of [...keyCooldownUntilMs.keys()]) {
+      if (keyId.startsWith(`img:${provider.id}:`)) keyCooldownUntilMs.delete(keyId);
+    }
+    saveStoreImmediate(store);
+    res.json({ ok: true, provider: sanitizeImgGenProviderForAdmin(provider) });
+  } catch (err) {
+    res.status(400).json({ error: err.message || "Invalid image provider update." });
+  }
+});
+
+app.delete("/api/admin/img-providers/:id", requireAdmin, (req, res) => {
+  if (!Array.isArray(store.imgGenProviders)) store.imgGenProviders = [];
+  const idx = store.imgGenProviders.findIndex((p) => p.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ error: "Image provider not found." });
+  store.imgGenProviders.splice(idx, 1);
+  for (const keyId of [...keyCooldownUntilMs.keys()]) {
+    if (keyId.startsWith(`img:${req.params.id}:`)) keyCooldownUntilMs.delete(keyId);
+  }
   saveStoreImmediate(store);
   res.json({ ok: true });
 });
@@ -2415,6 +3102,22 @@ app.get("/api/admin/export", requireAdmin, (req, res) => {
     exportedAt: new Date().toISOString(),
     includesApiKeys: includeKeys,
     settings: store.settings,
+    imgGenSettings: getImgGenSettings(),
+    imgGenProviders: (Array.isArray(store.imgGenProviders) ? store.imgGenProviders : []).map((p) => {
+      const directKeys = parseApiKeys([...(Array.isArray(p.apiKeys) ? p.apiKeys : []), p.apiKey || ""]);
+      const out = {
+        id: p.id,
+        name: p.name,
+        protocol: p.protocol || "openai_images",
+        baseUrl: p.baseUrl,
+        model: p.model || "",
+        priority: p.priority,
+        enabled: p.enabled,
+        timeoutMs: p.timeoutMs,
+      };
+      if (includeKeys && directKeys.length > 0) out.apiKeys = directKeys;
+      return out;
+    }),
     providers: store.providers.map((p) => {
       const directKeys = parseApiKeys([
         ...(Array.isArray(p.apiKeys) ? p.apiKeys : []),
@@ -2478,6 +3181,60 @@ app.post("/api/admin/import", requireAdmin, (req, res) => {
       }
       if (typeof s.dailyLimitMessage === "string" && s.dailyLimitMessage.trim()) {
         store.settings.dailyLimitMessage = s.dailyLimitMessage.trim().slice(0, 300);
+      }
+    }
+
+    if (body.imgGenSettings && typeof body.imgGenSettings === "object") {
+      const is = body.imgGenSettings;
+      if (!store.imgGenSettings) store.imgGenSettings = { enabled: true, limitPerAccount: 10, quotaMode: "daily", maxPromptChars: 500 };
+      if (is.enabled !== undefined) store.imgGenSettings.enabled = Boolean(is.enabled);
+      if (is.quotaMode === "daily" || is.quotaMode === "lifetime") store.imgGenSettings.quotaMode = is.quotaMode;
+      if (is.limitPerAccount !== undefined && Number.isInteger(Number(is.limitPerAccount))) {
+        store.imgGenSettings.limitPerAccount = Math.max(1, Math.min(200, Number(is.limitPerAccount)));
+      }
+      if (is.maxPromptChars !== undefined && Number.isInteger(Number(is.maxPromptChars))) {
+        store.imgGenSettings.maxPromptChars = Math.max(60, Math.min(1000, Number(is.maxPromptChars)));
+      }
+    }
+
+    if (Array.isArray(body.imgGenProviders)) {
+      if (!Array.isArray(store.imgGenProviders)) store.imgGenProviders = [];
+      for (const ip of body.imgGenProviders.slice(0, MAX_IMG_PROVIDERS)) {
+        if (!ip || typeof ip !== "object" || !ip.name || !ip.baseUrl) continue;
+        try {
+          const baseUrl = normalizeImgGenUrl(ip.baseUrl);
+          const id = String(ip.id || "").trim().slice(0, 80) || `img-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
+          const protocol = ["openai_images", "hf_inference", "pollinations_get"].includes(ip.protocol) ? ip.protocol : "openai_images";
+          const existingImg = store.imgGenProviders.find((p) => p.id === id);
+          const keys = parseApiKeys([...(Array.isArray(ip.apiKeys) ? ip.apiKeys : [ip.apiKeys || ""]), ip.apiKey || ""]);
+          if (existingImg) {
+            existingImg.name = String(ip.name).trim().slice(0, 80);
+            existingImg.baseUrl = baseUrl;
+            existingImg.model = String(ip.model || "").trim().slice(0, 120);
+            existingImg.protocol = protocol;
+            if (keys.length > 0) existingImg.apiKeys = keys;
+          } else if ((protocol === "pollinations_get" || keys.length > 0) && store.imgGenProviders.length < MAX_IMG_PROVIDERS) {
+            store.imgGenProviders.push({
+              id,
+              name: String(ip.name).trim().slice(0, 80),
+              protocol,
+              baseUrl,
+              model: String(ip.model || "").trim().slice(0, 120),
+              apiKeys: keys,
+              priority: Number.isFinite(Number(ip.priority)) ? Number(ip.priority) : 10,
+              enabled: ip.enabled !== false,
+              timeoutMs: Math.max(10000, Math.min(90000, Number(ip.timeoutMs) || IMG_GEN_TIMEOUT_MS)),
+              lastStatus: "unknown",
+              lastLatencyMs: null,
+              lastError: "",
+              lastCheckedAt: null,
+              successCount: 0,
+              failureCount: 0,
+            });
+          }
+        } catch {
+          // skip invalid entry
+        }
       }
     }
 

@@ -55,6 +55,11 @@ import com.example.ui.theme.softTint
 import com.google.firebase.auth.FirebaseUser
 import com.example.ui.theme.AppIcons
 
+private val GoogleBadgeBrush = Brush.linearGradient(
+    listOf(Color(0xFF4285F4), Color(0xFF34A853), Color(0xFFFBBC05), Color(0xFFEA4335))
+)
+private val ChatGateIconBrush = Brush.linearGradient(listOf(RojPurple, RojIndigo))
+
 @Composable
 fun GoogleSignInButton(
     text: String = "Continue with Google",
@@ -74,7 +79,6 @@ fun GoogleSignInButton(
             .testTag("google_sign_in_button"),
         shape = RoundedCornerShape(50),
         color = Color.White,
-        shadowElevation = 3.dp,
         border = BorderStroke(1.dp, Color(0xFFDADCE0)),
         enabled = !isLoading,
         onClick = {
@@ -113,11 +117,7 @@ fun GoogleSignInButton(
                     modifier = Modifier
                         .size(28.dp)
                         .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFF4285F4), Color(0xFF34A853), Color(0xFFFBBC05), Color(0xFFEA4335))
-                            )
-                        ),
+                        .background(GoogleBadgeBrush),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -179,7 +179,7 @@ fun ChatAuthGateScreen(
             modifier = Modifier
                 .size(88.dp)
                 .clip(RoundedCornerShape(28.dp))
-                .background(Brush.linearGradient(listOf(RojPurple, RojIndigo))),
+                .background(ChatGateIconBrush),
             contentAlignment = Alignment.Center
         ) {
             Icon(

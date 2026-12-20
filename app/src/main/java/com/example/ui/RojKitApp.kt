@@ -1,5 +1,8 @@
 package com.example.ui
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
@@ -13,30 +16,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.ui.theme.AppIcons
-import com.example.ui.theme.CatRedFg
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.example.data.attemptAutoSignIn
 import com.example.model.ToolCategoryId
 import com.example.ui.components.ChatAuthGateScreen
 import com.example.ui.components.MainTab
 import com.example.ui.components.RojKitBottomBar
 import com.example.ui.screens.AiChatScreen
+import com.example.ui.screens.AiImageGenScreen
 import com.example.ui.screens.CalculatorScreen
 import com.example.ui.screens.CategoriesScreen
 import com.example.ui.screens.FavoritesScreen
@@ -52,9 +50,14 @@ import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.QrToolsScreen
 import com.example.ui.screens.SecurityToolsScreen
 import com.example.ui.screens.TimeToolsScreen
+import com.example.ui.theme.AppIcons
+import com.example.ui.theme.CatRedFg
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 
 private const val ROUTE_PREMIUM = "screen_premium"
 private const val ROUTE_AI_CHAT = "screen_ai_chat"
+private const val ROUTE_AI_IMAGE_GEN = "screen_ai_image_gen"
 
 @Composable
 fun RojKitApp(vm: RojKitViewModel) {
@@ -62,47 +65,17 @@ fun RojKitApp(vm: RojKitViewModel) {
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route ?: MainTab.HOME.route
 
-    val prefs by vm.preferences.collectAsStateWithLifecycle()
-    val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
-    val calcHistory by vm.calcHistory.collectAsStateWithLifecycle()
-    val notes by vm.notes.collectAsStateWithLifecycle()
-    val todos by vm.todos.collectAsStateWithLifecycle()
-    val plannerItems by vm.plannerItems.collectAsStateWithLifecycle()
-    val alarms by vm.alarms.collectAsStateWithLifecycle()
-    val waterLogs by vm.waterLogs.collectAsStateWithLifecycle()
-    val calorieLogs by vm.calorieLogs.collectAsStateWithLifecycle()
-    val vaultUnlocked by vm.vaultUnlocked.collectAsStateWithLifecycle()
-    val vaultItems by vm.vaultItems.collectAsStateWithLifecycle()
-    val secureNotes by vm.secureNotes.collectAsStateWithLifecycle()
-    val qrHistory by vm.qrHistory.collectAsStateWithLifecycle()
-    val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
-    val notifications by vm.notifications.collectAsStateWithLifecycle()
-    val notificationsRefreshing by vm.notificationsRefreshing.collectAsStateWithLifecycle()
-    val announcementBanner by vm.announcementBanner.collectAsStateWithLifecycle()
+    // Only collect tiny root-level dialog state here; screen flows are scoped per route
+    // so Room/Firestore queries lazy-load and never recompose unrelated screens.
     val deviceLockError by vm.deviceLockError.collectAsStateWithLifecycle()
-    val currentUser by vm.currentUser.collectAsStateWithLifecycle()
-    val cloudAccount by vm.cloudAccount.collectAsStateWithLifecycle()
-    val chatMessages by vm.chatMessages.collectAsStateWithLifecycle()
-    val chatSending by vm.chatSending.collectAsStateWithLifecycle()
-    val chatError by vm.chatError.collectAsStateWithLifecycle()
-    val dailyChatLimit by vm.dailyChatLimitFlow.collectAsStateWithLifecycle()
-    val maxChatChars by vm.maxChatCharsFlow.collectAsStateWithLifecycle()
-    val proxyUsedToday by vm.proxyUsedToday.collectAsStateWithLifecycle()
-
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
 
+    // Restore an already-signed-in Firebase session silently without prompting Google Sign-In.
+    // New sign-ins only happen when the user explicitly taps "Sign in with Google".
     LaunchedEffect(Unit) {
-        vm.refreshLiveUpdates(force = true)
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = vm::onUserSignedIn,
-            onUnauthenticated = {},
-            scope = scope
-        )
+        Firebase.auth.currentUser?.let { existing ->
+            vm.onUserSignedIn(existing, refreshUpdates = false)
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -117,23 +90,29 @@ fun RojKitApp(vm: RojKitViewModel) {
 
     var showNotifications by remember { mutableStateOf(false) }
 
-    val openCategory: (ToolCategoryId, Int) -> Unit = { cat, tabIdx ->
-        navController.navigate("${cat.route}/$tabIdx") {
-            launchSingleTop = true
+    val openCategory: (ToolCategoryId, Int) -> Unit = remember(navController) {
+        { cat, tabIdx ->
+            navController.navigate("${cat.route}/$tabIdx") {
+                launchSingleTop = true
+            }
         }
     }
 
-    val safePopBack: () -> Unit = {
-        if (navController.previousBackStackEntry != null) {
-            navController.popBackStack()
+    val safePopBack: () -> Unit = remember(navController) {
+        {
+            if (navController.previousBackStackEntry != null) {
+                navController.popBackStack()
+            }
         }
     }
 
-    val navigateTab: (MainTab) -> Unit = { tab ->
-        navController.navigate(tab.route) {
-            popUpTo(MainTab.HOME.route) { saveState = true }
-            launchSingleTop = true
-            restoreState = true
+    val navigateTab: (MainTab) -> Unit = remember(navController) {
+        { tab ->
+            navController.navigate(tab.route) {
+                popUpTo(MainTab.HOME.route) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
         }
     }
 
@@ -150,10 +129,36 @@ fun RojKitApp(vm: RojKitViewModel) {
                     Text("OK")
                 }
             }
+
+            composable(ROUTE_AI_IMAGE_GEN) {
+                val currentUser by vm.currentUser.collectAsStateWithLifecycle()
+                val imgQuota by vm.imgGenQuota.collectAsStateWithLifecycle()
+                val imgGenerating by vm.imgGenGenerating.collectAsStateWithLifecycle()
+                val imgError by vm.imgGenError.collectAsStateWithLifecycle()
+                val imgHistory by vm.imgGenHistory.collectAsStateWithLifecycle()
+                LaunchedEffect(currentUser?.uid) {
+                    vm.refreshImgGenStatus()
+                }
+                AiImageGenScreen(
+                    currentUser = currentUser,
+                    quota = imgQuota,
+                    isGenerating = imgGenerating,
+                    errorMessage = imgError,
+                    history = imgHistory,
+                    onSignedIn = vm::onUserSignedIn,
+                    onRefreshQuota = vm::refreshImgGenStatus,
+                    onDismissError = vm::clearImgGenError,
+                    onGenerate = vm::generateAiImage,
+                    onSaveToGallery = vm.bgRemoverService::saveBitmapToGallery,
+                    onBack = safePopBack
+                )
+            }
         )
     }
 
     if (showNotifications) {
+        val notifications by vm.notifications.collectAsStateWithLifecycle()
+        val notificationsRefreshing by vm.notificationsRefreshing.collectAsStateWithLifecycle()
         NotificationsDialog(
             notifications = notifications,
             isRefreshing = notificationsRefreshing,
@@ -169,12 +174,20 @@ fun RojKitApp(vm: RojKitViewModel) {
         NavHost(
             navController = navController,
             startDestination = MainTab.HOME.route,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize(),
+            enterTransition = { fadeIn(tween(120)) },
+            exitTransition = { fadeOut(tween(90)) },
+            popEnterTransition = { fadeIn(tween(120)) },
+            popExitTransition = { fadeOut(tween(90)) }
         ) {
             composable(MainTab.HOME.route) {
+                val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
+                val hasUnread by vm.hasUnreadNotifications.collectAsStateWithLifecycle()
+                val dailyChatLimit by vm.dailyChatLimitFlow.collectAsStateWithLifecycle()
+                val announcementBanner by vm.announcementBanner.collectAsStateWithLifecycle()
                 HomeScreen(
                     searchQuery = searchQuery,
-                    hasUnreadNotifications = notifications.any { it.unread },
+                    hasUnreadNotifications = hasUnread,
                     dailyChatLimit = dailyChatLimit,
                     announcementBanner = announcementBanner,
                     onSearchChange = vm::updateSearchQuery,
@@ -185,12 +198,14 @@ fun RojKitApp(vm: RojKitViewModel) {
                     onOpenSettings = { navigateTab(MainTab.PROFILE) },
                     onOpenPremium = { navController.navigate(ROUTE_PREMIUM) { launchSingleTop = true } },
                     onOpenChat = { navController.navigate(ROUTE_AI_CHAT) { launchSingleTop = true } },
+                    onOpenImageGen = { navController.navigate(ROUTE_AI_IMAGE_GEN) { launchSingleTop = true } },
                     onViewAllTools = { navigateTab(MainTab.CATEGORIES) },
                     onOpenCategory = openCategory
                 )
             }
 
             composable(MainTab.CATEGORIES.route) {
+                val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
                 CategoriesScreen(
                     favoriteIds = favoriteIds,
                     onToggleFavorite = vm::toggleFavorite,
@@ -199,6 +214,7 @@ fun RojKitApp(vm: RojKitViewModel) {
             }
 
             composable(MainTab.FAVORITES.route) {
+                val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
                 FavoritesScreen(
                     favoriteIds = favoriteIds,
                     onToggleFavorite = vm::toggleFavorite,
@@ -208,6 +224,12 @@ fun RojKitApp(vm: RojKitViewModel) {
             }
 
             composable(MainTab.PROFILE.route) {
+                val prefs by vm.preferences.collectAsStateWithLifecycle()
+                val currentUser by vm.currentUser.collectAsStateWithLifecycle()
+                val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
+                val notes by vm.notes.collectAsStateWithLifecycle()
+                val todos by vm.todos.collectAsStateWithLifecycle()
+                val dailyChatLimit by vm.dailyChatLimitFlow.collectAsStateWithLifecycle()
                 ProfileScreen(
                     prefs = prefs,
                     currentUser = currentUser,
@@ -225,6 +247,7 @@ fun RojKitApp(vm: RojKitViewModel) {
             }
 
             composable(ROUTE_PREMIUM) {
+                val prefs by vm.preferences.collectAsStateWithLifecycle()
                 PremiumScreen(
                     isProUnlocked = prefs.isProUnlocked,
                     onToggleProPreview = vm::setProUnlocked,
@@ -233,6 +256,8 @@ fun RojKitApp(vm: RojKitViewModel) {
             }
 
             composable(ROUTE_AI_CHAT) {
+                val currentUser by vm.currentUser.collectAsStateWithLifecycle()
+                val dailyChatLimit by vm.dailyChatLimitFlow.collectAsStateWithLifecycle()
                 val user = currentUser
                 if (user == null) {
                     ChatAuthGateScreen(
@@ -242,8 +267,15 @@ fun RojKitApp(vm: RojKitViewModel) {
                     )
                 } else {
                     key(user.uid) {
+                        val prefs by vm.preferences.collectAsStateWithLifecycle()
+                        val cloudAccount by vm.cloudAccount.collectAsStateWithLifecycle()
+                        val chatMessages by vm.chatMessages.collectAsStateWithLifecycle()
+                        val chatSending by vm.chatSending.collectAsStateWithLifecycle()
+                        val chatError by vm.chatError.collectAsStateWithLifecycle()
+                        val maxChatChars by vm.maxChatCharsFlow.collectAsStateWithLifecycle()
+                        val proxyUsedToday by vm.proxyUsedToday.collectAsStateWithLifecycle()
                         LaunchedEffect(user.uid) {
-                            vm.refreshRemoteChatConfig()
+                            vm.refreshLiveUpdates(force = false)
                         }
                         AiChatScreen(
                             messages = chatMessages,
@@ -268,10 +300,36 @@ fun RojKitApp(vm: RojKitViewModel) {
                 }
             }
 
+            composable(ROUTE_AI_IMAGE_GEN) {
+                val currentUser by vm.currentUser.collectAsStateWithLifecycle()
+                val imgQuota by vm.imgGenQuota.collectAsStateWithLifecycle()
+                val imgGenerating by vm.imgGenGenerating.collectAsStateWithLifecycle()
+                val imgError by vm.imgGenError.collectAsStateWithLifecycle()
+                val imgHistory by vm.imgGenHistory.collectAsStateWithLifecycle()
+                LaunchedEffect(currentUser?.uid) {
+                    vm.refreshImgGenStatus()
+                }
+                AiImageGenScreen(
+                    currentUser = currentUser,
+                    quota = imgQuota,
+                    isGenerating = imgGenerating,
+                    errorMessage = imgError,
+                    history = imgHistory,
+                    onSignedIn = vm::onUserSignedIn,
+                    onRefreshQuota = vm::refreshImgGenStatus,
+                    onDismissError = vm::clearImgGenError,
+                    onGenerate = vm::generateAiImage,
+                    onSaveToGallery = vm.bgRemoverService::saveBitmapToGallery,
+                    onBack = safePopBack
+                )
+            }
+
             composable(
                 route = "${ToolCategoryId.CALCULATOR.route}/{tab}",
                 arguments = listOf(navArgument("tab") { type = NavType.IntType })
             ) { entry ->
+                val calcHistory by vm.calcHistory.collectAsStateWithLifecycle()
+                val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
                 CalculatorScreen(
                     initialTab = entry.arguments?.getInt("tab") ?: 0,
                     history = calcHistory,
@@ -287,6 +345,7 @@ fun RojKitApp(vm: RojKitViewModel) {
                 route = "${ToolCategoryId.PDF.route}/{tab}",
                 arguments = listOf(navArgument("tab") { type = NavType.IntType })
             ) { entry ->
+                val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
                 PdfToolsScreen(
                     initialTab = entry.arguments?.getInt("tab") ?: 0,
                     isFavorite = ToolCategoryId.PDF.route in favoriteIds,
@@ -299,9 +358,13 @@ fun RojKitApp(vm: RojKitViewModel) {
                 route = "${ToolCategoryId.IMAGE.route}/{tab}",
                 arguments = listOf(navArgument("tab") { type = NavType.IntType })
             ) { entry ->
+                val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
                 ImageToolsScreen(
                     initialTab = entry.arguments?.getInt("tab") ?: 0,
                     isFavorite = ToolCategoryId.IMAGE.route in favoriteIds,
+                    onRemoveBackgroundOnDevice = vm.bgRemoverService::removeBackgroundOnDevice,
+                    onCompositeBackdrop = vm.bgRemoverService::compositeBackground,
+                    onSaveToGallery = vm.bgRemoverService::saveBitmapToGallery,
                     onBack = safePopBack,
                     onToggleFavorite = { vm.toggleFavorite(ToolCategoryId.IMAGE.route) }
                 )
@@ -311,6 +374,8 @@ fun RojKitApp(vm: RojKitViewModel) {
                 route = "${ToolCategoryId.TIME.route}/{tab}",
                 arguments = listOf(navArgument("tab") { type = NavType.IntType })
             ) { entry ->
+                val alarms by vm.alarms.collectAsStateWithLifecycle()
+                val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
                 TimeToolsScreen(
                     initialTab = entry.arguments?.getInt("tab") ?: 0,
                     alarms = alarms,
@@ -327,6 +392,10 @@ fun RojKitApp(vm: RojKitViewModel) {
                 route = "${ToolCategoryId.HEALTH.route}/{tab}",
                 arguments = listOf(navArgument("tab") { type = NavType.IntType })
             ) { entry ->
+                val prefs by vm.preferences.collectAsStateWithLifecycle()
+                val waterLogs by vm.waterLogs.collectAsStateWithLifecycle()
+                val calorieLogs by vm.calorieLogs.collectAsStateWithLifecycle()
+                val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
                 HealthToolsScreen(
                     initialTab = entry.arguments?.getInt("tab") ?: 0,
                     prefs = prefs,
@@ -348,6 +417,11 @@ fun RojKitApp(vm: RojKitViewModel) {
                 route = "${ToolCategoryId.SECURITY.route}/{tab}",
                 arguments = listOf(navArgument("tab") { type = NavType.IntType })
             ) { entry ->
+                val prefs by vm.preferences.collectAsStateWithLifecycle()
+                val vaultUnlocked by vm.vaultUnlocked.collectAsStateWithLifecycle()
+                val vaultItems by vm.vaultItems.collectAsStateWithLifecycle()
+                val secureNotes by vm.secureNotes.collectAsStateWithLifecycle()
+                val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
                 SecurityToolsScreen(
                     initialTab = entry.arguments?.getInt("tab") ?: 0,
                     prefs = prefs,
@@ -371,6 +445,10 @@ fun RojKitApp(vm: RojKitViewModel) {
                 route = "${ToolCategoryId.PRODUCTIVITY.route}/{tab}",
                 arguments = listOf(navArgument("tab") { type = NavType.IntType })
             ) { entry ->
+                val todos by vm.todos.collectAsStateWithLifecycle()
+                val notes by vm.notes.collectAsStateWithLifecycle()
+                val plannerItems by vm.plannerItems.collectAsStateWithLifecycle()
+                val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
                 ProductivityScreen(
                     initialTab = entry.arguments?.getInt("tab") ?: 0,
                     todos = todos,
@@ -394,6 +472,7 @@ fun RojKitApp(vm: RojKitViewModel) {
                 route = "${ToolCategoryId.LANGUAGE.route}/{tab}",
                 arguments = listOf(navArgument("tab") { type = NavType.IntType })
             ) { entry ->
+                val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
                 LanguageToolsScreen(
                     initialTab = entry.arguments?.getInt("tab") ?: 0,
                     languages = vm.supportedLanguages,
@@ -409,6 +488,8 @@ fun RojKitApp(vm: RojKitViewModel) {
                 route = "${ToolCategoryId.QR.route}/{tab}",
                 arguments = listOf(navArgument("tab") { type = NavType.IntType })
             ) { entry ->
+                val qrHistory by vm.qrHistory.collectAsStateWithLifecycle()
+                val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
                 QrToolsScreen(
                     initialTab = entry.arguments?.getInt("tab") ?: 0,
                     history = qrHistory,

@@ -83,7 +83,7 @@
 
   async function loadAll() {
     try {
-      await Promise.all([loadOverview(), loadProviders(), loadNotifications(), loadUsers(), loadDevices(), loadReportsAndLogs()]);
+      await Promise.all([loadOverview(), loadProviders(), loadImgGen(), loadNotifications(), loadUsers(), loadDevices(), loadReportsAndLogs()]);
     } catch (err) {
       showToast(err.message || "Failed to load admin data", "err");
     }
@@ -123,6 +123,8 @@
       ["Bound Devices", s.boundDevices ?? 0],
       ["Live Notifications", s.notificationsCount ?? 0],
       ["Enabled Providers", `${s.enabledProviders ?? 0} / ${s.totalProviders ?? 0}`],
+      ["Image Providers", `${s.imgGenReadyProviders ?? 0} / ${s.imgGenProviders ?? 0}`],
+      ["AI Images Made", s.imgGenSucceeded ?? 0],
       ["Open Reports", s.openReports ?? 0],
       ["Total Succeeded", s.totalSucceeded ?? 0],
     ];
@@ -259,6 +261,113 @@
     renderProviders();
   }
 
+  async function loadImgGen() {
+    const list = $("imgProviderList");
+    if (!list) return;
+    const data = await apiFetch("/api/admin/img-providers");
+    const cfg = data.imgGenSettings || {};
+    const stats = data.imgGenStats || {};
+    const providers = Array.isArray(data.providers) ? data.providers : [];
+
+    if ($("imgLimitInput")) $("imgLimitInput").value = cfg.limitPerAccount ?? 10;
+    if ($("imgQuotaModeInput")) $("imgQuotaModeInput").value = cfg.quotaMode === "lifetime" ? "lifetime" : "daily";
+    if ($("imgMaxPromptInput")) $("imgMaxPromptInput").value = cfg.maxPromptChars ?? 500;
+    if ($("imgEnabledInput")) $("imgEnabledInput").checked = cfg.enabled !== false;
+    if ($("imgStatusBadge")) {
+      $("imgStatusBadge").textContent = `${cfg.limitPerAccount ?? 10} / ${cfg.quotaMode === "lifetime" ? "account" : "day"}`;
+    }
+    if ($("imgStatsSummary")) {
+      $("imgStatsSummary").textContent =
+        `Generated: ${stats.totalSucceeded ?? 0} succeeded • ${stats.totalFailed ?? 0} failed`;
+    }
+
+    list.replaceChildren();
+    if (providers.length === 0) {
+      list.appendChild(makeEl("p", "muted", "No AI image providers configured yet. Add one above (e.g. Pollinations Flux Keyless)."));
+      return;
+    }
+
+    for (const p of providers) {
+      const item = makeEl("div", "provider-item");
+      const meta = makeEl("div", "provider-meta");
+
+      const titleRow = makeEl("div", "provider-title");
+      titleRow.appendChild(makeEl("span", "", p.name));
+      titleRow.appendChild(makeEl("span", "badge", `Priority ${p.priority}`));
+      titleRow.appendChild(makeEl("span", "badge", p.protocol));
+      if (p.model) titleRow.appendChild(makeEl("span", "badge", p.model));
+      if (p.hasApiKey) {
+        const coolNote = p.coolingKeyCount > 0 ? ` • ${p.coolingKeyCount} cooling` : "";
+        titleRow.appendChild(makeEl("span", "badge badge-ok", `Keys: ${p.apiKeyMasked}${coolNote}`));
+      } else if (p.protocol === "pollinations_get") {
+        titleRow.appendChild(makeEl("span", "badge badge-ok", "Keyless"));
+      }
+      if (!p.enabled) {
+        titleRow.appendChild(makeEl("span", "badge badge-warn", "Disabled"));
+      } else if (p.lastStatus === "ok") {
+        titleRow.appendChild(makeEl("span", "badge badge-ok", `OK ${p.lastLatencyMs ?? "?"}ms`));
+      } else if (p.lastError) {
+        titleRow.appendChild(makeEl("span", "badge badge-err", p.lastError));
+      }
+
+      meta.append(
+        titleRow,
+        makeEl("div", "provider-url", `${p.protocol === "pollinations_get" ? "GET" : "POST"} ${p.baseUrl}`),
+        makeEl("div", "provider-url", `Success: ${p.successCount} • Failed: ${p.failureCount} • Last check: ${formatDate(p.lastCheckedAt)}`)
+      );
+
+      const actions = makeEl("div", "provider-actions");
+      const toggleBtn = makeEl("button", p.enabled ? "btn btn-outline btn-sm" : "btn btn-success btn-sm", p.enabled ? "Disable" : "Enable");
+      toggleBtn.type = "button";
+      toggleBtn.addEventListener("click", async () => {
+        try {
+          await apiFetch(`/api/admin/img-providers/${encodeURIComponent(p.id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ enabled: !p.enabled }),
+          });
+          showToast(`${p.name} ${!p.enabled ? "enabled" : "disabled"}.`, "ok");
+          await Promise.all([loadImgGen(), loadOverview()]);
+        } catch (err) {
+          showToast(err.message, "err");
+        }
+      });
+
+      const addKeyBtn = makeEl("button", "btn btn-outline btn-sm", "+ Add Key");
+      addKeyBtn.type = "button";
+      addKeyBtn.addEventListener("click", async () => {
+        const extra = window.prompt(`Paste additional API key(s) for ${p.name} (comma or newline separated):`);
+        if (!extra || !extra.trim()) return;
+        try {
+          await apiFetch(`/api/admin/img-providers/${encodeURIComponent(p.id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ appendApiKeys: extra.trim() }),
+          });
+          showToast("Keys appended & cooldowns cleared.", "ok");
+          await Promise.all([loadImgGen(), loadOverview()]);
+        } catch (err) {
+          showToast(err.message, "err");
+        }
+      });
+
+      const delBtn = makeEl("button", "btn btn-danger btn-sm", "Delete");
+      delBtn.type = "button";
+      delBtn.addEventListener("click", async () => {
+        if (!window.confirm(`Delete image provider "${p.name}"?`)) return;
+        try {
+          await apiFetch(`/api/admin/img-providers/${encodeURIComponent(p.id)}`, { method: "DELETE" });
+          showToast(`Deleted ${p.name}.`, "ok");
+          await Promise.all([loadImgGen(), loadOverview()]);
+        } catch (err) {
+          showToast(err.message, "err");
+        }
+      });
+
+      actions.append(toggleBtn, addKeyBtn, delBtn);
+      item.append(meta, actions);
+      list.appendChild(item);
+    }
+  }
+
   function openEditModal(p) {
     try {
       $("editProvId").value = p.id || "";
@@ -307,7 +416,7 @@
     if (users.length === 0) {
       const tr = makeEl("tr");
       const td = makeEl("td", "muted", "No chat users yet.");
-      td.colSpan = 6;
+      td.colSpan = 7;
       tr.appendChild(td);
       tbody.appendChild(tr);
       return;
@@ -325,6 +434,7 @@
       }
 
       const todayCell = makeEl("td", "", `${u.usedToday} / ${u.dailyLimit}`);
+      const bgCell = makeEl("td", "", `${u.imgUsed ?? 0} / ${u.imgLimit ?? 10} (${u.imgQuotaMode === "lifetime" ? "all" : "day"})`);
       const totalCell = makeEl("td", "", String(u.totalMessages));
       const statusCell = makeEl("td");
       statusCell.appendChild(makeEl("span", u.banned ? "badge badge-err" : "badge badge-ok", u.banned ? "Banned" : "Active"));
@@ -333,12 +443,12 @@
       const actionsCell = makeEl("td");
       const wrap = makeEl("div", "provider-actions");
 
-      const resetBtn = makeEl("button", "btn btn-outline btn-sm", "Reset Quota");
+      const resetBtn = makeEl("button", "btn btn-outline btn-sm", "Reset Chat");
       resetBtn.type = "button";
       resetBtn.addEventListener("click", async () => {
         try {
           await apiFetch(`/api/admin/users/${encodeURIComponent(u.uid)}/reset`, { method: "POST" });
-          showToast("User daily quota reset.", "ok");
+          showToast("User daily chat quota reset.", "ok");
           await loadUsers();
           await loadOverview();
         } catch (err) {
@@ -346,7 +456,20 @@
         }
       });
 
-      wrap.appendChild(resetBtn);
+      const resetImgBtn = makeEl("button", "btn btn-outline btn-sm", "Reset IMG");
+      resetImgBtn.type = "button";
+      resetImgBtn.addEventListener("click", async () => {
+        try {
+          await apiFetch(`/api/admin/users/${encodeURIComponent(u.uid)}/reset-img`, { method: "POST" });
+          showToast("User AI Image Gen quota reset.", "ok");
+          await loadUsers();
+          await loadOverview();
+        } catch (err) {
+          showToast(err.message, "err");
+        }
+      });
+
+      wrap.append(resetBtn, resetImgBtn);
 
       if (u.deviceId) {
         const unbindBtn = makeEl("button", "btn btn-outline btn-sm", "Unbind Device");
@@ -382,7 +505,7 @@
 
       wrap.appendChild(banBtn);
       actionsCell.appendChild(wrap);
-      tr.append(userCell, todayCell, totalCell, statusCell, lastCell, actionsCell);
+      tr.append(userCell, todayCell, bgCell, totalCell, statusCell, lastCell, actionsCell);
       tbody.appendChild(tr);
     }
   }
@@ -655,11 +778,147 @@
       document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       const target = btn.getAttribute("data-tab");
-      ["overview", "providers", "notifications", "users", "reports"].forEach((name) => {
+      ["overview", "providers", "imggen", "notifications", "users", "reports"].forEach((name) => {
         const sec = $(`tab-${name}`);
         if (sec) sec.classList.toggle("hidden", name !== target);
       });
     });
+  });
+
+  // --- AI Image Generator Presets & Forms ---
+  const IMG_PRESETS = {
+    pollinations: {
+      name: "Pollinations Flux",
+      protocol: "pollinations_get",
+      baseUrl: "https://image.pollinations.ai/prompt",
+      model: "flux",
+      priority: 90,
+      needsKey: false,
+    },
+    hf_flux: {
+      name: "Hugging Face FLUX.1-schnell",
+      protocol: "hf_inference",
+      baseUrl: "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
+      model: "black-forest-labs/FLUX.1-schnell",
+      priority: 10,
+      needsKey: true,
+    },
+    together: {
+      name: "Together AI FLUX Schnell",
+      protocol: "openai_images",
+      baseUrl: "https://api.together.xyz/v1/images/generations",
+      model: "black-forest-labs/FLUX.1-schnell-Free",
+      priority: 5,
+      needsKey: true,
+    },
+    siliconflow: {
+      name: "SiliconFlow FLUX",
+      protocol: "openai_images",
+      baseUrl: "https://api.siliconflow.cn/v1/images/generations",
+      model: "black-forest-labs/FLUX.1-schnell",
+      priority: 12,
+      needsKey: true,
+    },
+    openai: {
+      name: "OpenAI Images",
+      protocol: "openai_images",
+      baseUrl: "https://api.openai.com/v1/images/generations",
+      model: "gpt-image-1",
+      priority: 20,
+      needsKey: true,
+    },
+    fireworks: {
+      name: "Fireworks AI FLUX",
+      protocol: "openai_images",
+      baseUrl: "https://api.fireworks.ai/inference/v1/images/generations",
+      model: "accounts/fireworks/models/flux-1-schnell-fp8",
+      priority: 15,
+      needsKey: true,
+    },
+  };
+
+  document.querySelectorAll(".img-preset-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const preset = IMG_PRESETS[btn.getAttribute("data-preset")];
+      if (!preset) return;
+      $("imgProvName").value = preset.name;
+      $("imgProvProtocol").value = preset.protocol;
+      $("imgProvUrl").value = preset.baseUrl;
+      $("imgProvModel").value = preset.model;
+      $("imgProvPriority").value = String(preset.priority);
+      $("imgProvKeys").focus();
+      showToast(
+        preset.needsKey
+          ? `Preset loaded for ${preset.name}. Paste API key(s) and click Add.`
+          : `Preset loaded for ${preset.name} (keyless ready!). Click Add.`,
+        "ok"
+      );
+    });
+  });
+
+  $("imgSettingsForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/api/admin/img-settings", {
+        method: "PATCH",
+        body: JSON.stringify({
+          enabled: $("imgEnabledInput").checked,
+          limitPerAccount: Number($("imgLimitInput").value),
+          quotaMode: $("imgQuotaModeInput").value,
+          maxPromptChars: Number($("imgMaxPromptInput").value),
+        }),
+      });
+      showToast("AI Image Generator settings saved.", "ok");
+      await Promise.all([loadImgGen(), loadOverview(), loadUsers()]);
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  });
+
+  $("addImgProviderForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    showInlineError("addImgProviderError", "");
+    const name = $("imgProvName").value.trim();
+    const protocol = $("imgProvProtocol").value;
+    const baseUrl = $("imgProvUrl").value.trim();
+    const model = $("imgProvModel").value.trim();
+    const apiKeys = $("imgProvKeys").value.trim();
+    if (!name) return showInlineError("addImgProviderError", "Provider name is required.");
+    if (!/^https:\/\/\S+/i.test(baseUrl)) return showInlineError("addImgProviderError", "Endpoint URL must start with https://");
+    if (protocol !== "pollinations_get" && !apiKeys) {
+      return showInlineError("addImgProviderError", "Please paste at least one API key for this provider.");
+    }
+    const btn = $("addImgProvSubmitBtn");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Adding...";
+    }
+    try {
+      await apiFetch("/api/admin/img-providers", {
+        method: "POST",
+        body: JSON.stringify({
+          name,
+          protocol,
+          baseUrl,
+          model,
+          priority: Number($("imgProvPriority").value || 10),
+          apiKeys,
+          enabled: true,
+        }),
+      });
+      $("addImgProviderForm").reset();
+      $("imgProvPriority").value = "10";
+      showToast("AI image provider added!", "ok");
+      await Promise.all([loadImgGen(), loadOverview()]);
+    } catch (err) {
+      showInlineError("addImgProviderError", err.message);
+      showToast(err.message, "err");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Add Image Provider";
+      }
+    }
   });
 
   $("settingsForm").addEventListener("submit", async (e) => {

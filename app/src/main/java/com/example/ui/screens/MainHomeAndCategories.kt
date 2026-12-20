@@ -53,7 +53,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -86,6 +85,13 @@ import com.example.ui.theme.softTint
 import java.util.Calendar
 import com.example.ui.theme.AppIcons
 
+private val HeroBannerBrush = Brush.linearGradient(
+    colors = listOf(Color(0xFF4B39D6), Color(0xFF6453E6), Color(0xFF7B6CF2))
+)
+private val PremiumBannerBrush = Brush.horizontalGradient(listOf(RojPremiumBlue, RojPremiumViolet))
+private val RojPurpleIndigoBrush = Brush.linearGradient(listOf(RojPurple, RojIndigo))
+private val RojPurpleIndigoHorizontalBrush = Brush.horizontalGradient(listOf(RojPurple, RojIndigo))
+
 private fun greetingForCurrentHour(): String {
     val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     return when (hour) {
@@ -106,6 +112,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenPremium: () -> Unit,
     onOpenChat: () -> Unit,
+    onOpenImageGen: () -> Unit,
     onViewAllTools: () -> Unit,
     onOpenCategory: (ToolCategoryId, Int) -> Unit
 ) {
@@ -233,11 +240,7 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(24.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(Color(0xFF4B39D6), Color(0xFF6453E6), Color(0xFF7B6CF2))
-                        )
-                    )
+                    .background(HeroBannerBrush)
             ) {
                 Row(
                     modifier = Modifier
@@ -394,7 +397,7 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
-                    .background(Brush.horizontalGradient(listOf(RojPremiumBlue, RojPremiumViolet)))
+                    .background(PremiumBannerBrush)
                     .clickable(onClick = onOpenPremium)
                     .padding(horizontal = 16.dp, vertical = 15.dp)
                     .testTag("premium_banner_card")
@@ -541,7 +544,7 @@ fun HomeScreen(
                         modifier = Modifier
                             .size(50.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(Brush.linearGradient(listOf(RojPurple, RojIndigo))),
+                            .background(RojPurpleIndigoBrush),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -567,6 +570,110 @@ fun HomeScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                         contentDescription = "Open Chat",
+                        tint = RojPurple,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        // Featured AI Image Generator Card
+        item {
+            RojCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_ai_image_gen_card"),
+                cornerRadius = 22.dp,
+                onClick = onOpenImageGen
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Brush.linearGradient(listOf(Color(0xFF7B4BFF), Color(0xFFFF5C8A)))),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.AutoFixHigh,
+                            contentDescription = "AI Image Generator",
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "AI Image Generator",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Text to HD Art • Styles & Aspect Ratios",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = "Open AI Image Generator",
+                        tint = RojPurple,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        // Featured AI Image Generator Card
+        item {
+            RojCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_ai_image_gen_card"),
+                cornerRadius = 22.dp,
+                onClick = onOpenImageGen
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Brush.linearGradient(listOf(Color(0xFF7B4BFF), Color(0xFFFF5C8A)))),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.AutoFixHigh,
+                            contentDescription = "AI Image Generator",
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "AI Image Generator",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Text to HD Art • Styles & Aspect Ratios",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = "Open AI Image Generator",
                         tint = RojPurple,
                         modifier = Modifier.size(20.dp)
                     )
@@ -615,7 +722,7 @@ fun HomeScreen(
                             onClick = onViewAllTools,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(Brush.horizontalGradient(listOf(RojPurple, RojIndigo)))
+                                .background(RojPurpleIndigoHorizontalBrush)
                                 .testTag("special_promo_get_started")
                         ) {
                             Row(
@@ -707,6 +814,7 @@ fun CategoriesScreen(
     val displayedCategories = remember(selectedCategory) {
         selectedCategory?.let { listOf(it) } ?: ToolCategoryId.entries
     }
+    val favoriteSet = remember(favoriteIds) { favoriteIds.toHashSet() }
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     LazyColumn(
@@ -804,7 +912,7 @@ fun CategoriesScreen(
                 tools.forEach { tool ->
                     SubToolRowCard(
                         tool = tool,
-                        isFavorite = tool.id in favoriteIds || tool.category.route in favoriteIds,
+                        isFavorite = tool.id in favoriteSet || tool.category.route in favoriteSet,
                         showStar = true,
                         onClick = { onOpenCategory(tool.category, tool.tabIndex) },
                         onToggleFav = { onToggleFavorite(tool.id) }

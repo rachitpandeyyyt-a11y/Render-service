@@ -7,8 +7,16 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AiChatRepository
+import com.example.data.AiImageGenService
 import com.example.data.AlarmEntity
 import com.example.data.ApiResult
+import com.example.data.BgRemoverService
+import com.example.data.GeneratedImageItem
+import com.example.data.ImgGenAspectRatio
+import com.example.data.ImgGenQuotaState
+import com.example.data.ImgGenResult
+import com.example.data.ImgGenServiceException
+import com.example.data.ImgGenStyle
 import com.example.data.CalcHistoryEntity
 import com.example.data.CalorieLogEntity
 import com.example.data.ChatMessage
@@ -47,14 +55,18 @@ import com.example.data.DeviceBindResult
 import com.example.data.RemoteNotification
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -76,6 +88,9 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     val languageApi = LanguageApiService()
     val supportedLanguages: List<LanguageOption> = languageApi.supportedLanguages
     val chatRepo: AiChatRepository = KeylessMultiProviderChatRepository()
+    val bgRemoverService = BgRemoverService()
+    val aiImageGenService = AiImageGenService()
+    val aiImageGenService = AiImageGenService()
 
     private val _dailyChatLimit = MutableStateFlow(25)
     val dailyChatLimitFlow: StateFlow<Int> = _dailyChatLimit.asStateFlow()
@@ -113,6 +128,11 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
 
     val preferences: StateFlow<UserPreferences> = prefsRepo.preferences
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferences())
+
+    val isDarkTheme: StateFlow<Boolean> = prefsRepo.preferences
+        .map { it.darkTheme }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     val favoriteIds: StateFlow<List<String>> = repo.favoriteIds
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -162,6 +182,11 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     private val _notifications = MutableStateFlow(defaultNotifications)
     val notifications: StateFlow<List<AppNotification>> = _notifications.asStateFlow()
 
+    val hasUnreadNotifications: StateFlow<Boolean> = _notifications
+        .map { list -> list.any { it.unread } }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
     private val _notificationsRefreshing = MutableStateFlow(false)
     val notificationsRefreshing: StateFlow<Boolean> = _notificationsRefreshing.asStateFlow()
 
@@ -193,6 +218,102 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _chatError = MutableStateFlow<String?>(null)
     val chatError: StateFlow<String?> = _chatError.asStateFlow()
+
+    private val _imgGenQuota = MutableStateFlow(ImgGenQuotaState())
+    val imgGenQuota: StateFlow<ImgGenQuotaState> = _imgGenQuota.asStateFlow()
+
+    private val _imgGenGenerating = MutableStateFlow(false)
+    val imgGenGenerating: StateFlow<Boolean> = _imgGenGenerating.asStateFlow()
+
+    private val _imgGenError = MutableStateFlow<String?>(null)
+    val imgGenError: StateFlow<String?> = _imgGenError.asStateFlow()
+
+    private val _imgGenHistory = MutableStateFlow<List<GeneratedImageItem>>(emptyList())
+    val imgGenHistory: StateFlow<List<GeneratedImageItem>> = _imgGenHistory.asStateFlow()
+
+    fun clearImgGenError() {
+        _imgGenError.value = null
+    }
+
+    fun refreshImgGenStatus() {
+        val user = currentUser.value
+        if (user == null) {
+            _imgGenQuota.value = ImgGenQuotaState()
+            _imgGenError.value = null
+            return
+        }
+        viewModelScope.launch {
+            val deviceId = resolveDeviceId()
+            aiImageGenService.fetchStatus(deviceId)
+                .onSuccess { serverQuota ->
+                    _imgGenQuota.value = serverQuota
+                }
+                .onFailure { err ->
+                    if (err is ImgGenServiceException && err.code == "DEVICE_LOCKED") {
+                        _deviceLockError.value = err.message
+                        Firebase.auth.signOut()
+                        return@launch
+                    }
+                    if (err is ImgGenServiceException && err.code == "BANNED") {
+                        _imgGenError.value = err.message
+                    }
+                }
+        }
+    }
+
+    fun generateAiImage(
+        prompt: String,
+        style: ImgGenStyle,
+        aspect: ImgGenAspectRatio,
+        onSuccess: (GeneratedImageItem) -> Unit
+    ) {
+        if (_imgGenGenerating.value) return
+        val user = currentUser.value
+        if (user == null) {
+            _imgGenError.value = "Please sign in with Google to generate images."
+            return
+        }
+        val clean = prompt.trim()
+        if (clean.length < 3) {
+            _imgGenError.value = "Please describe what you want to create (min 3 characters)."
+            return
+        }
+        _imgGenError.value = null
+        _imgGenGenerating.value = true
+        viewModelScope.launch {
+            try {
+                val deviceId = resolveDeviceId()
+                when (val result = aiImageGenService.generateImage(clean, style, aspect, deviceId)) {
+                    is ImgGenResult.Success -> {
+                        _imgGenQuota.value = result.quota
+                        _imgGenHistory.value = (listOf(result.item) + _imgGenHistory.value).take(6)
+                        onSuccess(result.item)
+                    }
+                    is ImgGenResult.LimitReached -> {
+                        _imgGenQuota.value = result.quota
+                        _imgGenError.value = result.message
+                    }
+                    is ImgGenResult.DeviceLocked -> {
+                        _deviceLockError.value = result.message
+                        Firebase.auth.signOut()
+                    }
+                    is ImgGenResult.Banned -> {
+                        _imgGenError.value = result.message
+                    }
+                    is ImgGenResult.Error -> {
+                        result.quota?.let { _imgGenQuota.value = it }
+                        _imgGenError.value = result.message
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _imgGenError.value = "Could not generate image: ${e.message ?: "Please retry."}"
+            } finally {
+                _imgGenGenerating.value = false
+            }
+        }
+    }
 
     private suspend fun resolveDeviceId(): String {
         cachedDeviceId?.let { return it }
@@ -279,31 +400,30 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     fun refreshLiveUpdates(force: Boolean = false) {
         if (!chatRepo.usesServerProxy) return
         val nowElapsed = SystemClock.elapsedRealtime()
-        if (!force && lastLiveSyncElapsedMs > 0L && (nowElapsed - lastLiveSyncElapsedMs) < 15_000L) {
+        if (!force && lastLiveSyncElapsedMs > 0L && (nowElapsed - lastLiveSyncElapsedMs) < 30_000L) {
             return
         }
         lastLiveSyncElapsedMs = nowElapsed
         viewModelScope.launch {
             _notificationsRefreshing.value = true
             try {
-                if (force) {
-                    chatRepo.warmUpServer()
+                // Fetch config and notifications concurrently (config call also wakes Render)
+                val (remote, notifPayload) = coroutineScope {
+                    val configDeferred = async { chatRepo.fetchRemoteConfig() }
+                    val notifDeferred = async { chatRepo.fetchNotifications() }
+                    configDeferred.await() to notifDeferred.await()
                 }
-                val remote = chatRepo.fetchRemoteConfig()
-                val notifPayload = chatRepo.fetchNotifications()
                 val currentLimit = remote?.dailyLimit ?: _dailyChatLimit.value
                 if (remote != null) {
                     _dailyChatLimit.value = remote.dailyLimit
                     _maxChatChars.value = remote.maxPromptChars
                     _maintenanceMode.value = remote.maintenanceMode
                     _announcementBanner.value = remote.announcementText
-                    if (_chatMessages.value.size == 1 && _chatMessages.value.first().id == 1L) {
+                    val greetingText = "Hi! I am RojKit AI. Ask me anything — you have ${remote.dailyLimit} messages every day."
+                    val existingMsgs = _chatMessages.value
+                    if (existingMsgs.size == 1 && existingMsgs.first().id == 1L && existingMsgs.first().text != greetingText) {
                         _chatMessages.value = listOf(
-                            ChatMessage(
-                                id = 1L,
-                                text = "Hi! I am RojKit AI. Ask me anything — you have ${remote.dailyLimit} messages every day.",
-                                isUser = false
-                            )
+                            ChatMessage(id = 1L, text = greetingText, isUser = false)
                         )
                     }
                     remote.serverEpochMs?.let { prefsRepo.syncServerTime(it) }
@@ -314,7 +434,9 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     val readIds = prefsRepo.preferences.first().readNotificationIds
                     _notifications.value = mergeNotifications(notifPayload.notifications, readIds, currentLimit)
-                    notifPayload.serverEpochMs?.let { prefsRepo.syncServerTime(it) }
+                    if (remote?.serverEpochMs == null) {
+                        notifPayload.serverEpochMs?.let { prefsRepo.syncServerTime(it) }
+                    }
                 } else if (remote != null) {
                     _notifications.value = _notifications.value.map { n ->
                         if (n.id == 2 && n.remoteId == null) {
@@ -330,10 +452,12 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun onUserSignedIn(user: FirebaseUser) {
+    fun onUserSignedIn(user: FirebaseUser, refreshUpdates: Boolean = true) {
         _chatError.value = null
         _deviceLockError.value = null
-        refreshLiveUpdates(force = true)
+        if (refreshUpdates) {
+            refreshLiveUpdates(force = true)
+        }
         viewModelScope.launch {
             if (chatRepo.usesServerProxy) {
                 val deviceId = resolveDeviceId()
@@ -362,6 +486,9 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     fun onUserSignedOut() {
         _proxyUsedToday.value = null
         _proxyDateKey.value = ""
+        _imgGenQuota.value = ImgGenQuotaState()
+        _imgGenError.value = null
+        _imgGenHistory.value = emptyList()
         clearChat()
     }
 

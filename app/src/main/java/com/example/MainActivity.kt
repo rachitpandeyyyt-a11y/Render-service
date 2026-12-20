@@ -20,9 +20,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val vm: RojKitViewModel = viewModel()
-            val prefs by vm.preferences.collectAsStateWithLifecycle()
-            LaunchedEffect(prefs.darkTheme) {
-                if (prefs.darkTheme) {
+            val isDarkTheme by vm.isDarkTheme.collectAsStateWithLifecycle()
+            LaunchedEffect(isDarkTheme) {
+                if (isDarkTheme) {
                     enableEdgeToEdge(
                         statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
                         navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
-            RojKitTheme(darkTheme = prefs.darkTheme) {
+            RojKitTheme(darkTheme = isDarkTheme) {
                 RojKitApp(vm = vm)
             }
         }
