@@ -129,30 +129,6 @@ fun RojKitApp(vm: RojKitViewModel) {
                     Text("OK")
                 }
             }
-
-            composable(ROUTE_AI_IMAGE_GEN) {
-                val currentUser by vm.currentUser.collectAsStateWithLifecycle()
-                val imgQuota by vm.imgGenQuota.collectAsStateWithLifecycle()
-                val imgGenerating by vm.imgGenGenerating.collectAsStateWithLifecycle()
-                val imgError by vm.imgGenError.collectAsStateWithLifecycle()
-                val imgHistory by vm.imgGenHistory.collectAsStateWithLifecycle()
-                LaunchedEffect(currentUser?.uid) {
-                    vm.refreshImgGenStatus()
-                }
-                AiImageGenScreen(
-                    currentUser = currentUser,
-                    quota = imgQuota,
-                    isGenerating = imgGenerating,
-                    errorMessage = imgError,
-                    history = imgHistory,
-                    onSignedIn = vm::onUserSignedIn,
-                    onRefreshQuota = vm::refreshImgGenStatus,
-                    onDismissError = vm::clearImgGenError,
-                    onGenerate = vm::generateAiImage,
-                    onSaveToGallery = vm.bgRemoverService::saveBitmapToGallery,
-                    onBack = safePopBack
-                )
-            }
         )
     }
 

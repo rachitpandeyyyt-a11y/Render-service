@@ -629,58 +629,6 @@ fun HomeScreen(
             }
         }
 
-        // Featured AI Image Generator Card
-        item {
-            RojCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("home_ai_image_gen_card"),
-                cornerRadius = 22.dp,
-                onClick = onOpenImageGen
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(50.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Brush.linearGradient(listOf(Color(0xFF7B4BFF), Color(0xFFFF5C8A)))),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.AutoFixHigh,
-                            contentDescription = "AI Image Generator",
-                            tint = Color.White,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "AI Image Generator",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Text to HD Art • Styles & Aspect Ratios",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                        contentDescription = "Open AI Image Generator",
-                        tint = RojPurple,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-        }
-
         // 7. Special Promo Card
         item {
             RojCard(

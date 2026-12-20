@@ -90,7 +90,6 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     val chatRepo: AiChatRepository = KeylessMultiProviderChatRepository()
     val bgRemoverService = BgRemoverService()
     val aiImageGenService = AiImageGenService()
-    val aiImageGenService = AiImageGenService()
 
     private val _dailyChatLimit = MutableStateFlow(25)
     val dailyChatLimitFlow: StateFlow<Int> = _dailyChatLimit.asStateFlow()

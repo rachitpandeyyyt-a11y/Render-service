@@ -349,6 +349,29 @@
         }
       });
 
+      const testBtn = makeEl("button", "btn btn-outline btn-sm", "Test");
+      testBtn.type = "button";
+      testBtn.addEventListener("click", async () => {
+        testBtn.disabled = true;
+        testBtn.textContent = "Testing...";
+        try {
+          const result = await apiFetch(`/api/admin/img-providers/${encodeURIComponent(p.id)}/test`, {
+            method: "POST",
+          });
+          if (result.ok) {
+            showToast(`${p.name} OK in ${result.latencyMs}ms (${Math.round((result.bytes || 0) / 1024)} KB)`, "ok");
+          } else {
+            showToast(`${p.name} failed: ${result.error}`, "err");
+          }
+          await loadImgGen();
+        } catch (err) {
+          showToast(err.message, "err");
+        } finally {
+          testBtn.disabled = false;
+          testBtn.textContent = "Test";
+        }
+      });
+
       const delBtn = makeEl("button", "btn btn-danger btn-sm", "Delete");
       delBtn.type = "button";
       delBtn.addEventListener("click", async () => {
@@ -362,7 +385,7 @@
         }
       });
 
-      actions.append(toggleBtn, addKeyBtn, delBtn);
+      actions.append(toggleBtn, testBtn, addKeyBtn, delBtn);
       item.append(meta, actions);
       list.appendChild(item);
     }

@@ -1596,6 +1596,17 @@ function refundImgGenQuota(userRecord, reservedDateKey) {
   scheduleSave();
 }
 
+function isBlockedHost(hostname) {
+  const host = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host || host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) {
+    return true;
+  }
+  if (net.isIP(host) && isPrivateOrReservedIp(host)) {
+    return true;
+  }
+  return false;
+}
+
 function normalizeImgGenUrl(rawUrl) {
   const s = String(rawUrl || "").trim();
   if (!s) throw new Error("Provider endpoint URL is required.");
@@ -1795,16 +1806,45 @@ async function callSingleImgGenKey(provider, key, fullPrompt, dims) {
 
     const json = await resp.json().catch(() => null);
     const first = Array.isArray(json?.data) ? json.data[0] : null;
-    const b64 = first?.b64_json || json?.image || json?.image_base64 || json?.b64_json || "";
-    if (typeof b64 === "string" && b64.length > 200) {
-      const cleaned = b64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, "");
+    const firstImg = Array.isArray(json?.images) ? json.images[0] : null;
+    const firstOut = Array.isArray(json?.output) ? json.output[0] : null;
+    const rawCandidate =
+      first?.b64_json ||
+      json?.image ||
+      json?.image_base64 ||
+      json?.b64_json ||
+      first?.url ||
+      json?.url ||
+      json?.imageUrl ||
+      json?.image_url ||
+      (typeof firstImg === "string" ? firstImg : firstImg?.b64_json || firstImg?.url) ||
+      (typeof firstOut === "string" ? firstOut : firstOut?.url) ||
+      "";
+    if (typeof rawCandidate === "string" && /^data:image\/[a-zA-Z0-9+.-]+;base64,/i.test(rawCandidate)) {
+      const cleaned = rawCandidate.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/i, "");
       const outBuf = Buffer.from(cleaned, "base64");
       const meta = detectImageMime(outBuf);
       if (meta && outBuf.length > 512 && outBuf.length <= MAX_GENERATED_IMAGE_BYTES) {
         return { ok: true, buffer: outBuf, mime: meta.mime, latencyMs };
       }
     }
-    const imgUrl = first?.url || json?.url || "";
+    const b64 = first?.b64_json || json?.image || json?.image_base64 || json?.b64_json || "";
+    if (typeof b64 === "string" && b64.length > 200 && !/^https?:\/\//i.test(b64)) {
+      const cleaned = b64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/i, "");
+      const outBuf = Buffer.from(cleaned, "base64");
+      const meta = detectImageMime(outBuf);
+      if (meta && outBuf.length > 512 && outBuf.length <= MAX_GENERATED_IMAGE_BYTES) {
+        return { ok: true, buffer: outBuf, mime: meta.mime, latencyMs };
+      }
+    }
+    const imgUrl =
+      first?.url ||
+      json?.url ||
+      json?.imageUrl ||
+      json?.image_url ||
+      (typeof firstImg === "string" ? firstImg : firstImg?.url) ||
+      (typeof firstOut === "string" ? firstOut : firstOut?.url) ||
+      "";
     if (typeof imgUrl === "string" && /^https:\/\//i.test(imgUrl)) {
       await assertPublicHost(imgUrl);
       const imgResp = await fetch(imgUrl, { method: "GET", redirect: "follow", signal: ctrl.signal });
@@ -2970,6 +3010,27 @@ app.delete("/api/admin/img-providers/:id", requireAdmin, (req, res) => {
   }
   saveStoreImmediate(store);
   res.json({ ok: true });
+});
+
+app.post("/api/admin/img-providers/:id/test", requireAdmin, async (req, res) => {
+  if (!Array.isArray(store.imgGenProviders)) store.imgGenProviders = [];
+  const provider = store.imgGenProviders.find((p) => p.id === req.params.id);
+  if (!provider) return res.status(404).json({ error: "Image provider not found." });
+
+  for (const keyId of [...keyCooldownUntilMs.keys()]) {
+    if (keyId.startsWith(`img:${provider.id}:`)) keyCooldownUntilMs.delete(keyId);
+  }
+  const dims = dimensionsForAspect("1:1", provider.baseUrl);
+  const outcome = await callImgGenProvider(provider, "minimalist glowing crystal cube on dark desk", dims);
+  saveStoreImmediate(store);
+  res.json({
+    ok: outcome.ok,
+    latencyMs: outcome.latencyMs,
+    mime: outcome.ok ? outcome.mime : "",
+    bytes: outcome.ok && outcome.buffer ? outcome.buffer.length : 0,
+    error: outcome.ok ? "" : outcome.error,
+    provider: sanitizeImgGenProviderForAdmin(provider),
+  });
 });
 
 app.post("/api/admin/users/:uid/ban", requireAdmin, (req, res) => {
