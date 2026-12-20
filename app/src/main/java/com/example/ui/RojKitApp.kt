@@ -127,6 +127,7 @@ fun RojKitApp(vm: RojKitViewModel) {
                 HomeScreen(
                     searchQuery = searchQuery,
                     hasUnreadNotifications = notifications.any { it.unread },
+                    dailyChatLimit = dailyChatLimit,
                     onSearchChange = vm::updateSearchQuery,
                     onOpenNotifications = { showNotifications = true },
                     onOpenSettings = { navigateTab(MainTab.PROFILE) },

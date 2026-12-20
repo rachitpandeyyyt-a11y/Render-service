@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -90,14 +91,17 @@ fun AiChatScreen(
     var reportReason by remember { mutableStateOf("INACCURATE") }
     var reportNote by remember { mutableStateOf("") }
     var reportNotice by remember { mutableStateOf<String?>(null) }
+    var copiedMsgId by remember { mutableStateOf<Long?>(null) }
     val listState = rememberLazyListState()
 
-    val reportReasons = listOf(
-        "INACCURATE" to "Inaccurate information",
-        "INAPPROPRIATE" to "Inappropriate content",
-        "UNSAFE" to "Harmful or unsafe",
-        "OTHER" to "Other issue"
-    )
+    val reportReasons = remember {
+        listOf(
+            "INACCURATE" to "Inaccurate information",
+            "INAPPROPRIATE" to "Inappropriate content",
+            "UNSAFE" to "Harmful or unsafe",
+            "OTHER" to "Other issue"
+        )
+    }
 
     if (reportingMessage != null) {
         AlertDialog(
@@ -150,7 +154,9 @@ fun AiChatScreen(
         }
     }
 
-    val quickPrompts = listOf("Plan my day", "Write a quick email", "Password tips", "Study schedule")
+    val quickPrompts = remember {
+        listOf("Plan my day", "Write a quick email", "Password tips", "Study schedule")
+    }
     val limitReached = remainingToday <= 0
 
     Column(
@@ -304,7 +310,8 @@ fun AiChatScreen(
                                 bottomEnd = if (msg.isUser) 4.dp else 18.dp
                             ),
                             color = if (msg.isUser) RojPurple else MaterialTheme.colorScheme.surface,
-                            tonalElevation = if (msg.isUser) 0.dp else 2.dp,
+                            border = if (msg.isUser) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            tonalElevation = 0.dp,
                             modifier = Modifier.widthIn(max = 285.dp)
                         ) {
                             Text(
@@ -315,14 +322,18 @@ fun AiChatScreen(
                             )
                         }
                         if (!msg.isUser && msg.id != 1L) {
+                            val isCopied = copiedMsgId == msg.id
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
-                                    onClick = { clipboard.setText(AnnotatedString(msg.text)) }
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(msg.text))
+                                        copiedMsgId = msg.id
+                                    }
                                 ) {
                                     Icon(
-                                        Icons.Rounded.ContentCopy,
-                                        contentDescription = "Copy reply",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        if (isCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                        contentDescription = if (isCopied) "Copied" else "Copy reply",
+                                        tint = if (isCopied) RojPurple else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -378,7 +389,8 @@ fun AiChatScreen(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 4.dp
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            tonalElevation = 0.dp
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
                 Row(

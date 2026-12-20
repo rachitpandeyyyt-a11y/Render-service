@@ -1,8 +1,8 @@
 (() => {
   "use strict";
 
-  // Held strictly in JS memory (never written to localStorage or sessionStorage).
-  let adminToken = "";
+  // Auth uses a 30-day HttpOnly cookie set by the server (never localStorage/sessionStorage).
+  let isAuthenticated = false;
   let cachedProviders = [];
   let toastTimer = null;
 
@@ -36,14 +36,14 @@
   async function apiFetch(url, options = {}) {
     const headers = {
       Accept: "application/json",
+      "X-Requested-With": "RojKitAdmin",
       ...(options.body ? { "Content-Type": "application/json" } : {}),
-      ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
       ...(options.headers || {}),
     };
-    const res = await fetch(url, { ...options, headers });
+    const res = await fetch(url, { ...options, headers, credentials: "same-origin" });
     const data = await res.json().catch(() => ({}));
-    if (res.status === 401 && adminToken) {
-      logout("Session expired. Please sign in again.");
+    if (res.status === 401 && isAuthenticated) {
+      showLogin("Session expired. Please sign in again.");
       throw new Error(data.error || "Unauthorized");
     }
     if (!res.ok) {
@@ -53,18 +53,32 @@
   }
 
   function showApp() {
+    isAuthenticated = true;
     $("loginView").classList.add("hidden");
     $("appView").classList.remove("hidden");
     loadAll();
   }
 
-  function logout(msg) {
-    adminToken = "";
+  function showLogin(msg) {
+    isAuthenticated = false;
     cachedProviders = [];
     $("adminPasswordInput").value = "";
     $("appView").classList.add("hidden");
     $("loginView").classList.remove("hidden");
     if (msg) showToast(msg, "err");
+  }
+
+  async function logout(msg) {
+    try {
+      await fetch("/api/admin/logout", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "X-Requested-With": "RojKitAdmin" },
+      });
+    } catch {
+      // ignore network errors during sign-out
+    }
+    showLogin(msg);
   }
 
   async function loadAll() {
@@ -126,7 +140,8 @@
       titleRow.appendChild(makeEl("span", "badge", `Priority ${p.priority}`));
       if (p.model) titleRow.appendChild(makeEl("span", "badge", p.model));
       if (p.hasApiKey) {
-        titleRow.appendChild(makeEl("span", "badge badge-ok", `Key: ${p.apiKeyMasked} (${p.apiKeySource})`));
+        const coolNote = p.coolingKeyCount > 0 ? ` • ${p.coolingKeyCount} cooling` : "";
+        titleRow.appendChild(makeEl("span", "badge badge-ok", `Keys: ${p.apiKeyMasked} (${p.apiKeySource})${coolNote}`));
       } else {
         titleRow.appendChild(makeEl("span", "badge", "Keyless"));
       }
@@ -227,12 +242,14 @@
     $("editProvModel").value = p.model || "";
     $("editProvTimeout").value = p.timeoutMs || 22000;
     $("editProvMaxTokens").value = p.maxTokens || 800;
+    $("editProvTemp").value = typeof p.temperature === "number" ? p.temperature : "";
     $("editProvKey").value = "";
+    $("editAppendKeys").checked = true;
     $("editClearKey").checked = false;
     $("editProvEnabled").checked = Boolean(p.enabled);
     $("editProvKeyHint").textContent = p.hasApiKey
-      ? `Current key: ${p.apiKeyMasked} (source: ${p.apiKeySource})`
-      : "No API key currently set (keyless).";
+      ? `Saved (${p.keyCount}): ${Array.isArray(p.apiKeysMasked) ? p.apiKeysMasked.join(", ") : p.apiKeyMasked} (source: ${p.apiKeySource})`
+      : "No API keys currently set (keyless).";
     $("editModal").classList.remove("hidden");
   }
 
@@ -387,14 +404,18 @@
     try {
       const res = await fetch("/api/admin/login", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "X-Requested-With": "RojKitAdmin",
+        },
         body: JSON.stringify({ password: $("adminPasswordInput").value }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.token) {
+      if (!res.ok || !data.ok) {
         throw new Error(data.error || "Sign-in failed.");
       }
-      adminToken = data.token;
       $("adminPasswordInput").value = "";
       showApp();
     } catch (err) {
@@ -469,8 +490,9 @@
           type: $("newProvType").value,
           baseUrl: $("newProvUrl").value,
           model: $("newProvModel").value,
-          apiKey: $("newProvKey").value,
+          apiKeys: $("newProvKey").value,
           priority: Number($("newProvPriority").value),
+          temperature: $("newProvTemp").value.trim() === "" ? null : Number($("newProvTemp").value),
           enabled: true,
         }),
       });
@@ -487,21 +509,28 @@
   $("editProviderForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const id = $("editProvId").value;
+    const rawKeys = $("editProvKey").value.trim();
+    const appendMode = $("editAppendKeys").checked;
     try {
+      const payload = {
+        name: $("editProvName").value,
+        type: $("editProvType").value,
+        baseUrl: $("editProvUrl").value,
+        model: $("editProvModel").value,
+        priority: Number($("editProvPriority").value),
+        timeoutMs: Number($("editProvTimeout").value),
+        maxTokens: Number($("editProvMaxTokens").value),
+        temperature: $("editProvTemp").value.trim() === "" ? null : Number($("editProvTemp").value),
+        clearApiKey: $("editClearKey").checked,
+        enabled: $("editProvEnabled").checked,
+      };
+      if (rawKeys && !$("editClearKey").checked) {
+        if (appendMode) payload.appendApiKeys = rawKeys;
+        else payload.apiKeys = rawKeys;
+      }
       await apiFetch(`/api/admin/providers/${encodeURIComponent(id)}`, {
         method: "PATCH",
-        body: JSON.stringify({
-          name: $("editProvName").value,
-          type: $("editProvType").value,
-          baseUrl: $("editProvUrl").value,
-          model: $("editProvModel").value,
-          priority: Number($("editProvPriority").value),
-          timeoutMs: Number($("editProvTimeout").value),
-          maxTokens: Number($("editProvMaxTokens").value),
-          apiKey: $("editProvKey").value,
-          clearApiKey: $("editClearKey").checked,
-          enabled: $("editProvEnabled").checked,
-        }),
+        body: JSON.stringify(payload),
       });
       closeEditModal();
       showToast("Provider updated.", "ok");
@@ -536,4 +565,18 @@
       showToast(err.message, "err");
     }
   });
+  // Auto-restore 30-day HttpOnly cookie session on page load (no password re-entry needed!)
+  (async function checkSession() {
+    try {
+      const res = await fetch("/api/admin/me", {
+        credentials: "same-origin",
+        headers: { Accept: "application/json", "X-Requested-With": "RojKitAdmin" },
+      });
+      if (res.ok) {
+        showApp();
+      }
+    } catch {
+      // stay on login form
+    }
+  })();
 })();

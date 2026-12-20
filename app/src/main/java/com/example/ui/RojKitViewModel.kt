@@ -194,6 +194,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     fun refreshRemoteChatConfig() {
         if (!chatRepo.usesServerProxy) return
         viewModelScope.launch {
+            chatRepo.warmUpServer()
             val remote = chatRepo.fetchRemoteConfig() ?: return@launch
             _dailyChatLimit.value = remote.dailyLimit
             _maxChatChars.value = remote.maxPromptChars

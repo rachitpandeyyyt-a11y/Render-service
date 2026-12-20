@@ -83,18 +83,12 @@ fun RojCard(
     cornerRadius: Dp = 20.dp,
     onClick: (() -> Unit)? = null,
     containerColor: Color = MaterialTheme.colorScheme.surface,
-    border: BorderStroke? = null,
+    border: BorderStroke? = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     content: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     Surface(
         modifier = modifier
-            .shadow(
-                elevation = 8.dp,
-                shape = shape,
-                ambientColor = RojPurple.copy(alpha = 0.08f),
-                spotColor = RojPurple.copy(alpha = 0.12f)
-            )
             .clip(shape)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         shape = shape,
@@ -118,10 +112,10 @@ fun CircleIconButton(
     Surface(
         modifier = modifier
             .size(48.dp)
-            .shadow(6.dp, CircleShape, ambientColor = RojPurple.copy(alpha = 0.1f), spotColor = RojPurple.copy(alpha = 0.14f))
             .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         onClick = onClick
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -129,14 +123,14 @@ fun CircleIconButton(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(21.dp)
             )
             if (showBadgeDot) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .offset(x = (-11).dp, y = 11.dp)
-                        .size(9.dp)
+                        .size(8.dp)
                         .clip(CircleShape)
                         .background(RojBadgeRed)
                 )
@@ -186,10 +180,10 @@ fun ToolSuiteTopBar(
         Surface(
             modifier = Modifier
                 .size(48.dp)
-                .shadow(6.dp, CircleShape, ambientColor = RojPurple.copy(alpha = 0.08f))
                 .testTag("tool_favorite_button"),
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             onClick = onToggleFavorite
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -197,7 +191,7 @@ fun ToolSuiteTopBar(
                     imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
                     contentDescription = if (isFavorite) "Remove favorite" else "Add to favorites",
                     tint = if (isFavorite) Color(0xFFF5B041) else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(21.dp)
                 )
             }
         }
@@ -254,46 +248,51 @@ fun RojKitBottomBar(
     onSelectTab: (MainTab) -> Unit
 ) {
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .shadow(
-                elevation = 16.dp,
-                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                ambientColor = RojPurple.copy(alpha = 0.14f),
-                spotColor = RojPurple.copy(alpha = 0.18f)
-            ),
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        color = MaterialTheme.colorScheme.surface
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
             MainTab.entries.forEach { tab ->
                 val selected = tab == currentTab
                 val tint by animateColorAsState(
-                    targetValue = if (selected) RojPurple else MaterialTheme.colorScheme.onSurfaceVariant,
+                    targetValue = if (selected) RojIndigo else MaterialTheme.colorScheme.onSurfaceVariant,
                     label = "tabTint"
+                )
+                val pillBg by animateColorAsState(
+                    targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                    label = "tabPill"
                 )
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable { onSelectTab(tab) }
-                        .padding(vertical = 6.dp)
+                        .padding(vertical = 4.dp)
                         .testTag("bottom_nav_${tab.name.lowercase()}"),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(
-                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                        contentDescription = tab.label,
-                        tint = tint,
-                        modifier = Modifier.size(24.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(pillBg)
+                            .padding(horizontal = 16.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                            contentDescription = tab.label,
+                            tint = tint,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                     Spacer(Modifier.height(3.dp))
                     Text(
                         text = tab.label,
@@ -303,14 +302,6 @@ fun RojKitBottomBar(
                         ),
                         color = tint,
                         maxLines = 1
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(24.dp)
-                            .height(3.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(if (selected) RojPurple else Color.Transparent)
                     )
                 }
             }

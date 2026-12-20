@@ -292,7 +292,7 @@
       <button type="submit" id="loginBtn" class="btn btn-primary" style="width: 100%; margin-top: 6px;">Sign In</button>
       <div id="loginError" class="error-text hidden"></div>
       <p class="muted" style="margin-top: 14px; font-size: 12px;">
-        Session token stays strictly in page memory and clears on refresh for security.
+        Stays signed in for 30 days using a secure HttpOnly cookie — no need to re-type your password on refresh.
       </p>
     </form>
   </div>
@@ -388,13 +388,17 @@
               <input id="newProvModel" type="text" placeholder="e.g. gpt-4o-mini or llama-3" />
             </div>
             <div class="field">
-              <label for="newProvKey">API Key (optional, stored server-side)</label>
-              <input id="newProvKey" type="password" placeholder="sk-... (leave blank if keyless)" />
-            </div>
-            <div class="field">
               <label for="newProvPriority">Priority (0 runs first)</label>
               <input id="newProvPriority" type="number" value="5" />
             </div>
+            <div class="field">
+              <label for="newProvTemp">Temperature (optional; blank = auto)</label>
+              <input id="newProvTemp" type="number" min="0" max="2" step="0.1" placeholder="auto (leave blank)" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="newProvKey">API Key(s) — optional, 1 per line or comma-separated (auto-rotates on rate limit!)</label>
+            <textarea id="newProvKey" style="min-height: 70px;" placeholder="sk-key1&#10;sk-key2&#10;(leave blank if keyless)"></textarea>
           </div>
           <button type="submit" class="btn btn-primary">Add Provider</button>
         </form>
@@ -533,15 +537,23 @@
           <label for="editProvMaxTokens">Max Tokens</label>
           <input id="editProvMaxTokens" type="number" min="64" max="4096" />
         </div>
+        <div class="field">
+          <label for="editProvTemp">Temperature (blank = auto)</label>
+          <input id="editProvTemp" type="number" min="0" max="2" step="0.1" placeholder="auto" />
+        </div>
       </div>
       <div class="field">
-        <label for="editProvKey">New API Key (leave blank to keep existing key)</label>
-        <input id="editProvKey" type="password" placeholder="Enter new key to replace" />
+        <label for="editProvKey">API Key(s) — paste 1 per line or comma-separated (leave blank to keep existing)</label>
+        <textarea id="editProvKey" style="min-height: 70px;" placeholder="sk-key1&#10;sk-key2"></textarea>
         <div id="editProvKeyHint" class="muted"></div>
       </div>
       <div class="checkbox-row">
+        <input id="editAppendKeys" type="checkbox" checked />
+        <label for="editAppendKeys" style="color: var(--text);">Add these keys to existing keys (uncheck to replace all)</label>
+      </div>
+      <div class="checkbox-row">
         <input id="editClearKey" type="checkbox" />
-        <label for="editClearKey" style="color: var(--danger);">Clear saved API key</label>
+        <label for="editClearKey" style="color: var(--danger);">Clear all saved API keys</label>
       </div>
       <div class="checkbox-row">
         <input id="editProvEnabled" type="checkbox" />

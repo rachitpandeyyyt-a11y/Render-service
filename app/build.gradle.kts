@@ -20,8 +20,8 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    // Set to your deployed Render backend URL (e.g. https://rojkit-ai-backend.onrender.com)
-    buildConfigField("String", "CHAT_PROXY_URL", "\"\"")
+    // Public Render backend URL (no API keys stored in the APK)
+    buildConfigField("String", "CHAT_PROXY_URL", "\"https://render-service-dzbh.onrender.com\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -44,8 +44,9 @@ android {
 
   buildTypes {
     release {
-      isCrunchPngs = false
-      isMinifyEnabled = false
+      isCrunchPngs = true
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -139,5 +140,5 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
-  "ksp"(libs.moshi.kotlin.codegen)
+  // "ksp"(libs.moshi.kotlin.codegen)
 }

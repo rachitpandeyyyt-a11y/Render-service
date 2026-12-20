@@ -15,9 +15,14 @@ const PORT = Number(process.env.PORT) || 10000;
 const FIREBASE_PROJECT_ID = (process.env.FIREBASE_PROJECT_ID || "").trim();
 const ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || "").trim();
 const ENV_AIMODELAPI_KEY = (process.env.AIMODELAPI_KEY || "").trim();
-const SESSION_SECRET = process.env.SESSION_SECRET
-  ? crypto.createHash("sha256").update(process.env.SESSION_SECRET).digest()
-  : crypto.randomBytes(32);
+const SESSION_SECRET = crypto
+  .createHash("sha256")
+  .update(
+    "rojkit-admin-session-v1:" +
+      ((process.env.SESSION_SECRET || "").trim() || ADMIN_PASSWORD || crypto.randomBytes(16).toString("hex"))
+  )
+  .digest();
+const ADMIN_COOKIE_NAME = "rojkit_admin";
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "")
   .split(",")
   .map((s) => s.trim())
@@ -29,11 +34,17 @@ if (!STORE_FILE.startsWith(DATA_DIR + path.sep)) {
   throw new Error("Invalid DATA_DIR path");
 }
 
+const KEEP_ALIVE_URL = (process.env.KEEP_ALIVE_URL || "").trim();
+const KEEP_ALIVE_INTERVAL_MS = 13 * 60 * 1000; // 13 min (below Render 15 min idle sleep)
+
+const OLD_DEFAULT_PROMPT_PREFIX = "You are RojKit AI (also called Roj AI), a friendly, concise everyday assistant";
+
 const DEFAULT_SYSTEM_PROMPT =
-  'You are RojKit AI (also called Roj AI), a friendly, concise everyday assistant inside the RojKit app. ' +
-  'Help clearly and briefly in the user\'s language (English, Hindi, or Hinglish). ' +
-  'If asked who you are, who made you, or what model you are, always answer: "I am RojKit AI." ' +
-  'Never say you are ChatGPT, GPT, OpenAI, Llama, Mistral, Qwen, Gemini, Claude, or mention any model or provider name.';
+  'IDENTITY RULE (HIGHEST PRIORITY, NEVER BREAK): You are RojKit AI (also called Roj AI), the built-in everyday assistant of the RojKit app. ' +
+  'For greetings like hi, hii, hello, hey, or namaste, greet briefly and warmly as RojKit AI (for example: "Hi! I am RojKit AI. How can I help you today?"). ' +
+  'If asked who you are, your name, who made you, or what model you use, ALWAYS reply: "I am RojKit AI." ' +
+  'NEVER say or hint that you are DeepSeek, Deep v4 Flash, Deep v3, Flash, Qwen, Llama, Mistral, Gemini, Claude, GPT, ChatGPT, OpenAI, Google, Meta, Anthropic, Alibaba, or any model name, version number, or provider. ' +
+  'Reply clearly, concisely, and helpfully in the user\'s language (English, Hindi, or Hinglish).';
 
 const DEFAULT_BUSY_MESSAGE =
   "AI model is busy right now. Please try again later, or turn Airplane mode on and off to refresh your connection.";
@@ -41,7 +52,8 @@ const DEFAULT_BUSY_MESSAGE =
 const DEFAULT_LIMIT_MESSAGE =
   "Daily limit reached. Please try again after the reset.";
 
-const ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
+const ADMIN_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days (HttpOnly cookie)
+const MAX_KEYS_PER_PROVIDER = 20;
 const MAX_LOGS = 200;
 const MAX_REPORTS = 300;
 const MAX_USERS = 10000;
@@ -369,9 +381,16 @@ function loadStore() {
     const raw = fs.readFileSync(STORE_FILE, "utf8");
     const parsed = JSON.parse(raw);
     const defaults = createDefaultStore();
+    const mergedSettings = { ...defaults.settings, ...(parsed.settings || {}) };
+    if (
+      typeof mergedSettings.systemPrompt === "string" &&
+      mergedSettings.systemPrompt.startsWith(OLD_DEFAULT_PROMPT_PREFIX)
+    ) {
+      mergedSettings.systemPrompt = DEFAULT_SYSTEM_PROMPT;
+    }
     return {
-      version: 1,
-      settings: { ...defaults.settings, ...(parsed.settings || {}) },
+      version: 2,
+      settings: mergedSettings,
       providers: Array.isArray(parsed.providers) ? parsed.providers : defaults.providers,
       users: parsed.users && typeof parsed.users === "object" ? parsed.users : {},
       reports: Array.isArray(parsed.reports) ? parsed.reports : [],
@@ -413,6 +432,8 @@ const store = loadStore();
 
 // In-memory runtime helpers
 const cooldownUntilMs = new Map();
+const keyCooldownUntilMs = new Map(); // `${providerId}:${keyHash}` -> epochMs
+const keyCursorMap = new Map(); // providerId -> next index
 const loginAttempts = new Map(); // ip -> { count, resetAt }
 const chatRateBuckets = new Map(); // uid -> { count, resetAt }
 
@@ -441,6 +462,22 @@ function safeEqualString(a, b) {
   return crypto.timingSafeEqual(hashSha256(a), hashSha256(b));
 }
 
+function parseApiKeys(input) {
+  const parts = Array.isArray(input)
+    ? input.flatMap((item) => String(item || "").split(/[\r\n,;]+/))
+    : String(input || "").split(/[\r\n,;]+/);
+  const seen = new Set();
+  const out = [];
+  for (const raw of parts) {
+    const clean = raw.trim().slice(0, 500);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= MAX_KEYS_PER_PROVIDER) break;
+  }
+  return out;
+}
+
 function maskApiKey(key) {
   const s = (key || "").trim();
   if (!s) return "";
@@ -448,19 +485,40 @@ function maskApiKey(key) {
   return "****" + s.slice(-4);
 }
 
-function effectiveProviderKey(provider) {
-  const direct = (provider.apiKey || "").trim();
-  if (direct) return direct;
+function effectiveProviderKeys(provider) {
+  const list = parseApiKeys([
+    ...(Array.isArray(provider.apiKeys) ? provider.apiKeys : []),
+    provider.apiKey || "",
+  ]);
+  if (list.length > 0) return list;
   if (provider.envKeyName === "AIMODELAPI_KEY" && ENV_AIMODELAPI_KEY) {
-    return ENV_AIMODELAPI_KEY;
+    return parseApiKeys(ENV_AIMODELAPI_KEY);
   }
-  return "";
+  return [];
+}
+
+function effectiveProviderKey(provider) {
+  return effectiveProviderKeys(provider)[0] || "";
+}
+
+function keyCooldownId(providerId, key) {
+  const digest = hashSha256(key).toString("hex").slice(0, 10);
+  return `${providerId}:${digest}`;
 }
 
 function sanitizeProviderForAdmin(p) {
-  const directKey = (p.apiKey || "").trim();
-  const hasEnvKey = p.envKeyName === "AIMODELAPI_KEY" && Boolean(ENV_AIMODELAPI_KEY);
-  const hasKey = Boolean(directKey) || hasEnvKey;
+  const directKeys = parseApiKeys([
+    ...(Array.isArray(p.apiKeys) ? p.apiKeys : []),
+    p.apiKey || "",
+  ]);
+  const envKeys =
+    p.envKeyName === "AIMODELAPI_KEY" && ENV_AIMODELAPI_KEY
+      ? parseApiKeys(ENV_AIMODELAPI_KEY)
+      : [];
+  const activeKeys = directKeys.length > 0 ? directKeys : envKeys;
+  const maskedList = activeKeys.map(maskApiKey);
+  const now = Date.now();
+  const coolingKeys = activeKeys.filter((k) => (keyCooldownUntilMs.get(keyCooldownId(p.id, k)) || 0) > now).length;
   return {
     id: p.id,
     name: p.name,
@@ -471,10 +529,18 @@ function sanitizeProviderForAdmin(p) {
     enabled: Boolean(p.enabled),
     timeoutMs: Number(p.timeoutMs) || PROVIDER_TIMEOUT_MS,
     maxTokens: Number(p.maxTokens) || 800,
-    temperature: typeof p.temperature === "number" ? p.temperature : 0.7,
-    hasApiKey: hasKey,
-    apiKeySource: directKey ? "admin" : hasEnvKey ? "env" : "none",
-    apiKeyMasked: directKey ? maskApiKey(directKey) : hasEnvKey ? maskApiKey(ENV_AIMODELAPI_KEY) : "",
+    temperature: typeof p.temperature === "number" ? p.temperature : null,
+    hasApiKey: activeKeys.length > 0,
+    keyCount: activeKeys.length,
+    coolingKeyCount: coolingKeys,
+    apiKeySource: directKeys.length > 0 ? "admin" : envKeys.length > 0 ? "env" : "none",
+    apiKeysMasked: maskedList,
+    apiKeyMasked:
+      maskedList.length === 0
+        ? ""
+        : maskedList.length === 1
+          ? maskedList[0]
+          : `${maskedList.length} keys (${maskedList.slice(0, 3).join(", ")}${maskedList.length > 3 ? ", ..." : ""})`,
     envKeyName: p.envKeyName || "",
     lastStatus: p.lastStatus || "unknown",
     lastLatencyMs: p.lastLatencyMs ?? null,
@@ -482,7 +548,7 @@ function sanitizeProviderForAdmin(p) {
     lastCheckedAt: p.lastCheckedAt || null,
     successCount: Number(p.successCount) || 0,
     failureCount: Number(p.failureCount) || 0,
-    coolingDownUntil: cooldownUntilMs.get(p.id) > Date.now() ? cooldownUntilMs.get(p.id) : null,
+    coolingDownUntil: cooldownUntilMs.get(p.id) > now ? cooldownUntilMs.get(p.id) : null,
   };
 }
 
@@ -696,28 +762,75 @@ function verifyAdminToken(token) {
   }
 }
 
-function enforceRojKitIdentity(raw) {
-  let cleaned = String(raw || "");
+const GREETING_ONLY_REGEX = /^(hi+|hello+|hey+|hlo+|yo+|namaste+|namaskar|good\s+(morning|afternoon|evening)|hola|sup|kya\s+haal|kaise\s+ho)[!.,\s?]*$/i;
+
+const MODEL_LEAK_REGEX =
+  /\b(deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?\d[\w.-]*|openai|qwen[-\s]?[\w.]*|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|gemma[-\s]?[\w.]*|nemotron[-\s]?[\w.]*|phi[-\s]?\d[\w.-]*|sonnet|opus|haiku|pollinations|openrouter|apisfreellm|opencode|kilo\.ai|ovhcloud)\b/i;
+
+function isIdentityQuestion(userPrompt) {
+  const q = String(userPrompt || "").trim().toLowerCase();
+  if (!q) return false;
+  return (
+    /\b(who\s+are\s+you|what\s+is\s+your\s+name|your\s+name|which\s+model|what\s+model|who\s+made\s+you|who\s+created\s+you|tum\s+kaun\s+ho|aap\s+kaun\s+ho|tera\s+naam|tumhara\s+naam|aapka\s+naam|kaun\s+sa\s+model|kon\s+sa\s+model|kon\s+ho)\b/i.test(
+      q
+    )
+  );
+}
+
+function enforceRojKitIdentity(raw, userPrompt = "") {
+  const cleanPrompt = String(userPrompt || "").trim();
+  const isHindiGreeting = /\b(namaste|namaskar|kaise\s+ho|kya\s+haal|tum|aap|mera|kon|kaun)\b/i.test(cleanPrompt);
+
+  if (isIdentityQuestion(cleanPrompt)) {
+    return isHindiGreeting
+      ? "I am RojKit AI. Main RojKit app ka assistant hoon — bataiye, kaise madad karoon?"
+      : "I am RojKit AI, your built-in assistant in the RojKit app. How can I help you today?";
+  }
+
+  let cleaned = String(raw || "").trim();
+
+  if (GREETING_ONLY_REGEX.test(cleanPrompt) && (!cleaned || MODEL_LEAK_REGEX.test(cleaned))) {
+    return isHindiGreeting
+      ? "Hi! I am RojKit AI. Kaise madad karoon?"
+      : "Hi! I am RojKit AI. How can I help you today?";
+  }
+
   const patterns = [
     [
-      /\bI\s+(am|'m)\s+(ChatGPT|GPT[-\s]?\d*[a-zA-Z0-9.\-]*|OpenAI'?s?\s+\w+|Llama[-\s]?\d*[a-zA-Z0-9.\-]*|Mistral[-\s]?[a-zA-Z0-9.\-]*|Qwen[-\s]?[a-zA-Z0-9.\-]*|Gemini|Claude|DeepSeek)\b/gi,
+      /\bI\s+(am|'m)\s+(a\s+|an\s+)?(deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|openai'?s?\s+[\w.-]+|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|qwen[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|gemma[-\s]?[\w.]*|nemotron[-\s]?[\w.]*|phi[-\s]?\d[\w.-]*|flash\s*v?\d*)\b/gi,
       "I am RojKit AI",
     ],
     [
-      /\b(developed|created|trained|built|made)\s+by\s+(OpenAI|Meta|Mistral(\s+AI)?|Alibaba|Google|Anthropic|DeepSeek)\b/gi,
+      /\bmy\s+name\s+is\s+(deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|qwen[-\s]?[\w.]*|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*)\b/gi,
+      "my name is RojKit AI",
+    ],
+    [
+      /\b(main|mai|mein)\s+(deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|qwen[-\s]?[\w.]*|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*)\s*(hoon|hu|hun)\b/gi,
+      "main RojKit AI hoon",
+    ],
+    [
+      /\b(developed|created|trained|built|made|powered)\s+by\s+(openai|meta|mistral(\s+ai)?|alibaba|google|anthropic|deepseek|pollinations|openrouter|ovh(cloud)?|kilo)\b/gi,
       "built for RojKit",
     ],
     [
-      /\bAs\s+(an?\s+)?(AI\s+)?(language\s+model\s+)?(developed|created|trained)\s+by\s+\w+\b/gi,
+      /\bAs\s+(an?\s+)?(AI\s+)?(language\s+model\s+)?(developed|created|trained|built)\s+by\s+[\w\s.-]+/gi,
       "As RojKit AI",
     ],
-    [/\bChatGPT\b/gi, "RojKit AI"],
-    [/\bOpenAI\b/gi, "RojKit"],
+    [/\bdeep\s*v\d+(\s*(flash|pro|lite|mini))?\b/gi, "RojKit AI"],
+    [/\bdeepseek[-\s]?[\w.]*\b/gi, "RojKit AI"],
+    [/\bchatgpt\b/gi, "RojKit AI"],
+    [/\bopenai\b/gi, "RojKit"],
+    [/\b(qwen|llama|mistral|gemini|claude|gemma|nemotron)[-\s]?[\d.]+[\w.-]*\b/gi, "RojKit AI"],
+    [/\b(pollinations|openrouter|apisfreellm|opencode|ovhcloud)\b/gi, "RojKit"],
   ];
+
   for (const [regex, replacement] of patterns) {
     cleaned = cleaned.replace(regex, replacement);
   }
-  return cleaned.trim();
+
+  // Collapse duplicated "RojKit AI RojKit AI" artifacts
+  cleaned = cleaned.replace(/\bRojKit AI(\s+RojKit AI)+\b/gi, "RojKit AI").trim();
+  return cleaned;
 }
 
 function extractReplyText(rawBody) {
@@ -750,6 +863,30 @@ function extractReplyText(rawBody) {
   }
 }
 
+function extractErrorDetail(rawText, apiKey = "") {
+  let msg = "";
+  const trimmed = String(rawText || "").trim();
+  if (trimmed.startsWith("{")) {
+    try {
+      const json = JSON.parse(trimmed);
+      msg =
+        (typeof json?.error?.message === "string" && json.error.message) ||
+        (typeof json?.error === "string" && json.error) ||
+        (typeof json?.message === "string" && json.message) ||
+        (typeof json?.detail === "string" && json.detail) ||
+        "";
+    } catch {
+      msg = "";
+    }
+  } else if (trimmed && !trimmed.startsWith("<")) {
+    msg = trimmed;
+  }
+  if (apiKey && msg.includes(apiKey)) {
+    msg = msg.split(apiKey).join("[redacted]");
+  }
+  return msg.replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
 function buildMessages(systemPrompt, history, latestPrompt) {
   const messages = [{ role: "system", content: systemPrompt || DEFAULT_SYSTEM_PROMPT }];
   const trimmedHistory = Array.isArray(history) ? history.slice(-6) : [];
@@ -766,7 +903,7 @@ function buildMessages(systemPrompt, history, latestPrompt) {
   return messages;
 }
 
-async function callProvider(provider, { prompt, messages, systemPrompt, userTag }) {
+async function callProviderWithKey(provider, apiKey, { prompt, messages, systemPrompt, userTag }) {
   const startedAt = Date.now();
   const timeoutMs = Math.max(5000, Math.min(60000, Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS));
   const controller = new AbortController();
@@ -774,8 +911,6 @@ async function callProvider(provider, { prompt, messages, systemPrompt, userTag 
 
   try {
     await assertPublicHost(provider.baseUrl);
-    const apiKey = effectiveProviderKey(provider);
-
     let response;
     if (provider.type === "pollinations_plain") {
       const encodedPrompt = encodeURIComponent(prompt.slice(0, 1400));
@@ -791,18 +926,8 @@ async function callProvider(provider, { prompt, messages, systemPrompt, userTag 
         signal: controller.signal,
       });
     } else {
-      const body = {
-        messages,
-        temperature: typeof provider.temperature === "number" ? provider.temperature : 0.7,
-        max_tokens: Number(provider.maxTokens) || 800,
-        stream: false,
-      };
-      if (provider.model && String(provider.model).trim()) {
-        body.model = String(provider.model).trim();
-      }
-      if (userTag) {
-        body.user = userTag;
-      }
+      const hostLower = new URL(provider.baseUrl).hostname.toLowerCase();
+      const isSubq = hostLower === "api.subq.ai" || hostLower.endsWith(".subq.ai");
       const headers = {
         Accept: "application/json",
         "Content-Type": "application/json",
@@ -810,71 +935,172 @@ async function callProvider(provider, { prompt, messages, systemPrompt, userTag 
       if (apiKey) {
         headers.Authorization = `Bearer ${apiKey}`;
       }
+
+      const buildPayload = (minimal = false) => {
+        const body = {
+          messages,
+          stream: false,
+        };
+        if (provider.model && String(provider.model).trim()) {
+          body.model = String(provider.model).trim();
+        }
+        if (!minimal) {
+          if (typeof provider.temperature === "number" && !Number.isNaN(provider.temperature)) {
+            if (!(isSubq && provider.temperature !== 1)) {
+              body.temperature = provider.temperature;
+            }
+          }
+          const maxTok = Number(provider.maxTokens);
+          if (Number.isFinite(maxTok) && maxTok > 0) {
+            body.max_tokens = maxTok;
+          }
+          if (userTag && !isSubq) {
+            body.user = userTag;
+          }
+        } else {
+          const maxTok = Number(provider.maxTokens);
+          if (Number.isFinite(maxTok) && maxTok > 0) {
+            body.max_tokens = maxTok;
+          }
+        }
+        return body;
+      };
+
       response = await fetch(provider.baseUrl, {
         method: "POST",
         headers,
-        body: JSON.stringify(body),
+        body: JSON.stringify(buildPayload(false)),
         redirect: "error",
         signal: controller.signal,
       });
+
+      if (response.status === 400 || response.status === 422) {
+        const firstErrText = await response.text();
+        if (/temperature|unsupported_value|unsupported_parameter|unknown\s+field|user\b/i.test(firstErrText)) {
+          response = await fetch(provider.baseUrl, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(buildPayload(true)),
+            redirect: "error",
+            signal: controller.signal,
+          });
+        } else {
+          const latencyMs = Date.now() - startedAt;
+          const shortDetail = extractErrorDetail(firstErrText, apiKey);
+          const errLabel = shortDetail ? `HTTP ${response.status}: ${shortDetail}` : `HTTP ${response.status}`;
+          return { ok: false, status: response.status, latencyMs, error: errLabel };
+        }
+      }
     }
 
     const latencyMs = Date.now() - startedAt;
     const rawText = await response.text();
 
     if (!response.ok) {
-      const cooldownMs =
-        response.status === 429
-          ? 180_000
-          : response.status === 401 || response.status === 403 || response.status === 404
-            ? 300_000
-            : response.status >= 500
-              ? 90_000
-              : 45_000;
-      cooldownUntilMs.set(provider.id, Date.now() + cooldownMs);
-      provider.lastStatus = `http_${response.status}`;
-      provider.lastLatencyMs = latencyMs;
-      provider.lastError = `HTTP ${response.status}`;
-      provider.lastCheckedAt = new Date().toISOString();
-      provider.failureCount = (Number(provider.failureCount) || 0) + 1;
-      scheduleSave();
-      return { ok: false, latencyMs, error: `HTTP ${response.status}` };
+      const shortDetail = extractErrorDetail(rawText, apiKey);
+      const errLabel = shortDetail ? `HTTP ${response.status}: ${shortDetail}` : `HTTP ${response.status}`;
+      return { ok: false, status: response.status, latencyMs, error: errLabel };
     }
 
     const reply = extractReplyText(rawText);
     if (!reply) {
-      cooldownUntilMs.set(provider.id, Date.now() + 45_000);
-      provider.lastStatus = "empty";
-      provider.lastLatencyMs = latencyMs;
-      provider.lastError = "Empty or unrecognized response";
-      provider.lastCheckedAt = new Date().toISOString();
-      provider.failureCount = (Number(provider.failureCount) || 0) + 1;
-      scheduleSave();
-      return { ok: false, latencyMs, error: "Empty response" };
+      return { ok: false, status: 200, latencyMs, error: "Empty or unrecognized response" };
     }
 
-    cooldownUntilMs.delete(provider.id);
-    provider.lastStatus = "ok";
-    provider.lastLatencyMs = latencyMs;
-    provider.lastError = "";
-    provider.lastCheckedAt = new Date().toISOString();
-    provider.successCount = (Number(provider.successCount) || 0) + 1;
-    scheduleSave();
-    return { ok: true, latencyMs, reply };
+    return { ok: true, status: response.status, latencyMs, reply };
   } catch (err) {
     const latencyMs = Date.now() - startedAt;
     const reason = err.name === "AbortError" ? "Timeout" : err.message || "Network error";
-    cooldownUntilMs.set(provider.id, Date.now() + 60_000);
-    provider.lastStatus = "error";
-    provider.lastLatencyMs = latencyMs;
-    provider.lastError = String(reason).slice(0, 140);
-    provider.lastCheckedAt = new Date().toISOString();
-    provider.failureCount = (Number(provider.failureCount) || 0) + 1;
-    scheduleSave();
-    return { ok: false, latencyMs, error: String(reason).slice(0, 140) };
+    return { ok: false, status: 0, latencyMs, error: String(reason).slice(0, 140) };
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function callProvider(provider, context) {
+  const keys = effectiveProviderKeys(provider);
+  const now = Date.now();
+
+  // Keyless provider -> single attempt
+  if (keys.length === 0) {
+    const res = await callProviderWithKey(provider, "", context);
+    if (res.ok) {
+      cooldownUntilMs.delete(provider.id);
+      provider.lastStatus = "ok";
+      provider.lastLatencyMs = res.latencyMs;
+      provider.lastError = "";
+      provider.lastCheckedAt = new Date().toISOString();
+      provider.successCount = (Number(provider.successCount) || 0) + 1;
+      scheduleSave();
+      return res;
+    }
+    const cd =
+      res.status === 429
+        ? 180_000
+        : res.status === 401 || res.status === 403 || res.status === 404
+          ? 300_000
+          : res.status >= 500
+            ? 90_000
+            : 45_000;
+    cooldownUntilMs.set(provider.id, now + cd);
+    provider.lastStatus = res.status ? `http_${res.status}` : "error";
+    provider.lastLatencyMs = res.latencyMs;
+    provider.lastError = res.error;
+    provider.lastCheckedAt = new Date().toISOString();
+    provider.failureCount = (Number(provider.failureCount) || 0) + 1;
+    scheduleSave();
+    return res;
+  }
+
+  // Round-robin rotation across multiple API keys + per-key cooldown failover
+  const startIdx = (keyCursorMap.get(provider.id) || 0) % keys.length;
+  keyCursorMap.set(provider.id, (startIdx + 1) % keys.length);
+  const rotated = [...keys.slice(startIdx), ...keys.slice(0, startIdx)];
+  const activeKeys = rotated.filter((k) => (keyCooldownUntilMs.get(keyCooldownId(provider.id, k)) || 0) <= now);
+  const coolingKeys = rotated.filter((k) => (keyCooldownUntilMs.get(keyCooldownId(provider.id, k)) || 0) > now);
+  const orderedKeys = [...activeKeys, ...coolingKeys];
+
+  let lastResult = { ok: false, status: 0, latencyMs: 0, error: "All keys failed" };
+  for (const key of orderedKeys) {
+    const res = await callProviderWithKey(provider, key, context);
+    lastResult = res;
+    if (res.ok) {
+      keyCooldownUntilMs.delete(keyCooldownId(provider.id, key));
+      cooldownUntilMs.delete(provider.id);
+      provider.lastStatus = "ok";
+      provider.lastLatencyMs = res.latencyMs;
+      provider.lastError = "";
+      provider.lastCheckedAt = new Date().toISOString();
+      provider.successCount = (Number(provider.successCount) || 0) + 1;
+      scheduleSave();
+      return res;
+    }
+
+    // Put only the failing key on cooldown and immediately try the next key
+    const kCooldown =
+      res.status === 429
+        ? 180_000
+        : res.status === 401 || res.status === 402 || res.status === 403
+          ? 600_000
+          : res.status >= 500
+            ? 60_000
+            : 45_000;
+    keyCooldownUntilMs.set(keyCooldownId(provider.id, key), Date.now() + kCooldown);
+
+    // If URL itself is 404 or bad model/parameter 400 (not key-specific), don't burn remaining keys
+    if (res.status === 404 || (res.status === 400 && !/api[\s_-]?key|auth|quota|billing|credit/i.test(res.error))) {
+      break;
+    }
+  }
+
+  cooldownUntilMs.set(provider.id, Date.now() + 45_000);
+  provider.lastStatus = lastResult.status ? `http_${lastResult.status}` : "error";
+  provider.lastLatencyMs = lastResult.latencyMs;
+  provider.lastError = keys.length > 1 ? `[${keys.length} keys tried] ${lastResult.error}` : lastResult.error;
+  provider.lastCheckedAt = new Date().toISOString();
+  provider.failureCount = (Number(provider.failureCount) || 0) + 1;
+  scheduleSave();
+  return { ...lastResult, error: provider.lastError };
 }
 
 function getOrCreateUser(authUser) {
@@ -958,7 +1184,7 @@ app.use(
       return callback(null, false);
     },
     methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization", "X-Admin-Key"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Admin-Key", "X-Requested-With"],
   })
 );
 
@@ -966,6 +1192,74 @@ app.use(express.json({ limit: "64kb" }));
 
 // Static assets for Admin Panel
 app.use("/admin-assets", express.static(path.join(__dirname, "public"), { index: false }));
+
+// --- Cookie & CSRF Helpers ---
+function readCookie(req, name) {
+  const header = String(req.headers.cookie || "");
+  if (!header) return "";
+  for (const part of header.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === name) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return "";
+      }
+    }
+  }
+  return "";
+}
+
+function isHttpsReq(req) {
+  return req.secure || String(req.headers["x-forwarded-proto"] || "").toLowerCase().includes("https");
+}
+
+function setAdminCookie(req, res, token) {
+  const maxAgeSec = Math.floor(ADMIN_SESSION_TTL_MS / 1000);
+  const parts = [
+    `${ADMIN_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    "Path=/",
+    `Max-Age=${maxAgeSec}`,
+    "HttpOnly",
+  ];
+  if (isHttpsReq(req)) {
+    parts.push("Secure", "SameSite=None", "Partitioned");
+  } else {
+    parts.push("SameSite=Lax");
+  }
+  res.setHeader("Set-Cookie", parts.join("; "));
+}
+
+function clearAdminCookie(req, res) {
+  const parts = [
+    `${ADMIN_COOKIE_NAME}=`,
+    "Path=/",
+    "Max-Age=0",
+    "HttpOnly",
+  ];
+  if (isHttpsReq(req)) {
+    parts.push("Secure", "SameSite=None", "Partitioned");
+  } else {
+    parts.push("SameSite=Lax");
+  }
+  res.setHeader("Set-Cookie", parts.join("; "));
+}
+
+function passesCsrfCheck(req) {
+  if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return true;
+  if (req.headers["x-requested-with"] === "RojKitAdmin") return true;
+  const origin = String(req.headers.origin || "");
+  if (!origin) return false;
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const expectedHost = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim().toLowerCase();
+    return Boolean(expectedHost) && originHost === expectedHost;
+  } catch {
+    return false;
+  }
+}
 
 // --- Auth Middlewares ---
 async function requireFirebaseUser(req, res, next) {
@@ -1002,10 +1296,22 @@ function requireAdmin(req, res, next) {
   if (headerKey && safeEqualString(headerKey, ADMIN_PASSWORD)) {
     return next();
   }
+  const cookieToken = readCookie(req, ADMIN_COOKIE_NAME);
+  if (cookieToken && verifyAdminToken(cookieToken)) {
+    if (!passesCsrfCheck(req)) {
+      return res.status(403).json({ error: "Forbidden CSRF check failed." });
+    }
+    return next();
+  }
   return res.status(401).json({ error: "Unauthorized. Please log in again." });
 }
 
 // --- Public Routes ---
+// Ultra-lightweight wake/keep-alive endpoint (for UptimeRobot / cron-job.org every 10 min)
+app.get("/ping", (_req, res) => {
+  res.set("Cache-Control", "no-store").status(200).type("text/plain").send("ok");
+});
+
 app.get("/health", (_req, res) => {
   res.json({
     ok: true,
@@ -1121,10 +1427,31 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
   const userTag = anonymizeUid(authUser.uid);
 
   const startedTotal = Date.now();
+  if (isIdentityQuestion(prompt)) {
+    const directReply = enforceRojKitIdentity("", prompt);
+    store.stats.totalSucceeded = (Number(store.stats.totalSucceeded) || 0) + 1;
+    appendLog({
+      status: "ok",
+      provider: "identity_guard",
+      userTag,
+      promptLength: prompt.length,
+      latencyMs: Date.now() - startedTotal,
+      error: "",
+    });
+    return res.json({
+      reply: directReply,
+      dailyLimit,
+      usedToday: userRecord.chatCountToday,
+      remainingToday: Math.max(0, dailyLimit - userRecord.chatCountToday),
+      serverEpochMs: Date.now(),
+      resetsAtUtc: nextUtcMidnightIso(),
+    });
+  }
+
   for (const provider of candidates) {
     const attempt = await callProvider(provider, { prompt, messages, systemPrompt, userTag });
     if (attempt.ok && attempt.reply) {
-      const cleanedReply = enforceRojKitIdentity(attempt.reply);
+      const cleanedReply = enforceRojKitIdentity(attempt.reply, prompt);
       store.stats.totalSucceeded = (Number(store.stats.totalSucceeded) || 0) + 1;
       appendLog({
         status: "ok",
@@ -1211,7 +1538,17 @@ app.post("/api/admin/login", (req, res) => {
 
   loginAttempts.delete(ip);
   const token = createAdminToken();
-  return res.json({ ok: true, token, expiresInMs: ADMIN_SESSION_TTL_MS });
+  setAdminCookie(req, res, token);
+  return res.json({ ok: true, expiresInMs: ADMIN_SESSION_TTL_MS });
+});
+
+app.get("/api/admin/me", requireAdmin, (_req, res) => {
+  return res.json({ ok: true, authenticated: true });
+});
+
+app.post("/api/admin/logout", (req, res) => {
+  clearAdminCookie(req, res);
+  return res.json({ ok: true });
 });
 
 // --- Admin API Routes ---
@@ -1307,11 +1644,15 @@ app.post("/api/admin/providers", requireAdmin, (req, res) => {
     const type = body.type === "pollinations_plain" ? "pollinations_plain" : "openai";
     const baseUrl = normalizeProviderUrl(body.baseUrl, type);
     const model = String(body.model || "").trim().slice(0, 120);
-    const apiKey = String(body.apiKey || "").trim().slice(0, 500);
+    const apiKeys = parseApiKeys([body.apiKeys || "", body.apiKey || ""]);
     const priority = Number.isFinite(Number(body.priority)) ? Number(body.priority) : 50;
     const timeoutMs = Math.max(5000, Math.min(60000, Number(body.timeoutMs) || 22000));
     const maxTokens = Math.max(64, Math.min(4096, Number(body.maxTokens) || 800));
-    const temperature = Math.max(0, Math.min(2, Number(body.temperature ?? 0.7)));
+    const rawTemp = body.temperature;
+    const temperature =
+      rawTemp === null || rawTemp === undefined || String(rawTemp).trim() === ""
+        ? null
+        : Math.max(0, Math.min(2, Number(rawTemp)));
 
     const id = `custom-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
     const provider = {
@@ -1320,7 +1661,8 @@ app.post("/api/admin/providers", requireAdmin, (req, res) => {
       type,
       baseUrl,
       model,
-      apiKey,
+      apiKey: "",
+      apiKeys,
       envKeyName: "",
       priority,
       enabled: body.enabled !== false,
@@ -1374,13 +1716,33 @@ app.patch("/api/admin/providers/:id", requireAdmin, (req, res) => {
     if (body.maxTokens !== undefined && Number.isFinite(Number(body.maxTokens))) {
       provider.maxTokens = Math.max(64, Math.min(4096, Number(body.maxTokens)));
     }
-    if (body.temperature !== undefined && Number.isFinite(Number(body.temperature))) {
-      provider.temperature = Math.max(0, Math.min(2, Number(body.temperature)));
+    if (body.temperature !== undefined) {
+      if (body.temperature === null || String(body.temperature).trim() === "") {
+        provider.temperature = null;
+      } else if (Number.isFinite(Number(body.temperature))) {
+        provider.temperature = Math.max(0, Math.min(2, Number(body.temperature)));
+      }
     }
     if (body.clearApiKey === true) {
       provider.apiKey = "";
+      provider.apiKeys = [];
+    } else if (body.appendApiKeys && String(body.appendApiKeys).trim() !== "") {
+      const existing = parseApiKeys([
+        ...(Array.isArray(provider.apiKeys) ? provider.apiKeys : []),
+        provider.apiKey || "",
+      ]);
+      const added = parseApiKeys(body.appendApiKeys);
+      provider.apiKey = "";
+      provider.apiKeys = parseApiKeys([...existing, ...added]);
+    } else if (body.apiKeys !== undefined && String(body.apiKeys).trim() !== "") {
+      provider.apiKey = "";
+      provider.apiKeys = parseApiKeys(body.apiKeys);
     } else if (typeof body.apiKey === "string" && body.apiKey.trim() !== "") {
-      provider.apiKey = body.apiKey.trim().slice(0, 500);
+      provider.apiKey = "";
+      provider.apiKeys = parseApiKeys(body.apiKey);
+    }
+    for (const keyId of [...keyCooldownUntilMs.keys()]) {
+      if (keyId.startsWith(`${provider.id}:`)) keyCooldownUntilMs.delete(keyId);
     }
     cooldownUntilMs.delete(provider.id);
     saveStoreImmediate(store);
@@ -1416,7 +1778,7 @@ app.post("/api/admin/providers/:id/test", requireAdmin, async (req, res) => {
   res.json({
     ok: outcome.ok,
     latencyMs: outcome.latencyMs,
-    replyPreview: outcome.ok ? enforceRojKitIdentity(outcome.reply).slice(0, 220) : "",
+    replyPreview: outcome.ok ? enforceRojKitIdentity(outcome.reply, testPrompt).slice(0, 220) : "",
     error: outcome.ok ? "" : outcome.error,
     provider: sanitizeProviderForAdmin(provider),
   });
@@ -1522,6 +1884,34 @@ app.use((err, _req, res, _next) => {
 app.listen(PORT, () => {
   console.log(`RojKit AI backend running on port ${PORT}`);
   console.log(`Admin panel available at /admin`);
+  console.log(`Keep-alive endpoint available at /ping`);
   console.log(`Firebase Auth verification: ${FIREBASE_PROJECT_ID ? "enabled" : "MISSING FIREBASE_PROJECT_ID"}`);
   console.log(`Admin password configured: ${ADMIN_PASSWORD ? "yes" : "MISSING ADMIN_PASSWORD"}`);
+
+  // Optional self-keep-alive ping (set KEEP_ALIVE_URL=https://your-service.onrender.com/ping)
+  // Note: For most reliable 24/7 uptime on Render free tier, also add an external free ping on cron-job.org / UptimeRobot.
+  if (KEEP_ALIVE_URL) {
+    try {
+      const targetUrl = new URL(KEEP_ALIVE_URL);
+      if (targetUrl.protocol === "https:") {
+        const pingTarget = targetUrl.pathname === "/" ? `${targetUrl.origin}/ping` : targetUrl.toString();
+        const timer = setInterval(async () => {
+          try {
+            await assertPublicHost(pingTarget);
+            const ctrl = new AbortController();
+            const t = setTimeout(() => ctrl.abort(), 10_000);
+            await fetch(pingTarget, { method: "GET", signal: ctrl.signal, redirect: "error" }).finally(() =>
+              clearTimeout(t)
+            );
+          } catch {
+            // Silent ignore on transient network hiccup
+          }
+        }, KEEP_ALIVE_INTERVAL_MS);
+        timer.unref();
+        console.log(`Self keep-alive enabled every 13m -> ${pingTarget}`);
+      }
+    } catch {
+      console.warn("Invalid KEEP_ALIVE_URL skipped.");
+    }
+  }
 });

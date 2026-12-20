@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -90,6 +92,7 @@ private fun greetingForCurrentHour(): String {
 fun HomeScreen(
     searchQuery: String,
     hasUnreadNotifications: Boolean,
+    dailyChatLimit: Int = 25,
     onSearchChange: (String) -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -99,6 +102,7 @@ fun HomeScreen(
     onOpenCategory: (ToolCategoryId, Int) -> Unit
 ) {
     val greeting = remember { greetingForCurrentHour() }
+    val categoryRows = remember { ToolCategoryId.entries.chunked(3) }
     val searchResults = remember(searchQuery) {
         val q = searchQuery.trim().lowercase()
         if (q.isEmpty()) emptyList()
@@ -116,8 +120,8 @@ fun HomeScreen(
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 110.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Top Header
-        item {
+        // 1. Editorial Top Header
+        item(key = "home_header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -129,22 +133,37 @@ fun HomeScreen(
                     painter = painterResource(R.drawable.ic_rojkit_logo),
                     contentDescription = "RojKit Logo",
                     modifier = Modifier
-                        .size(46.dp)
-                        .shadow(8.dp, RoundedCornerShape(14.dp), ambientColor = RojPurple.copy(alpha = 0.25f))
-                        .clip(RoundedCornerShape(14.dp)),
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(13.dp)),
                     contentScale = ContentScale.Crop
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(
+                            text = "RojKit",
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = 23.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.5).sp
+                            ),
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = ".",
+                            style = MaterialTheme.typography.headlineMedium.copy(fontSize = 23.sp),
+                            color = RojPurple
+                        )
+                    }
                     Text(
-                        text = "RojKit.",
-                        style = MaterialTheme.typography.headlineMedium.copy(fontSize = 24.sp),
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = stringResource(R.string.app_tagline),
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                        color = RojPurple
+                        text = stringResource(R.string.app_tagline).uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            letterSpacing = 1.1.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 CircleIconButton(
@@ -164,72 +183,92 @@ fun HomeScreen(
             }
         }
 
-        // 2. Greeting Hero Banner
-        item {
+        // 2. Editorial Greeting Hero Banner (zero blur shadow for silky 60fps scrolling)
+        item(key = "home_hero") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .shadow(16.dp, RoundedCornerShape(24.dp), ambientColor = RojPurple.copy(alpha = 0.28f), spotColor = RojIndigo.copy(alpha = 0.28f))
                     .clip(RoundedCornerShape(24.dp))
                     .background(
                         Brush.linearGradient(
-                            colors = listOf(Color(0xFF5D4CE6), Color(0xFF6C5CE7), Color(0xFF7D6EF2))
+                            colors = listOf(Color(0xFF4B39D6), Color(0xFF6453E6), Color(0xFF7B6CF2))
                         )
                     )
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 22.dp, top = 14.dp, bottom = 14.dp, end = 10.dp),
+                        .padding(start = 20.dp, top = 16.dp, bottom = 16.dp, end = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color.White.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "DAILY WORKSPACE",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    letterSpacing = 1.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
                         Text(
                             text = greeting,
-                            style = MaterialTheme.typography.headlineMedium.copy(fontSize = 23.sp, fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.4).sp
+                            ),
                             color = Color.White
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Make your day more\nproductive!",
-                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
-                            color = Color.White.copy(alpha = 0.92f)
+                            text = "Make your day calm & productive.",
+                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 19.sp),
+                            color = Color.White.copy(alpha = 0.88f)
                         )
                     }
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(10.dp))
                     Image(
                         painter = painterResource(R.drawable.img_hero_rocket),
                         contentDescription = "Rocket illustration",
                         modifier = Modifier
-                            .size(118.dp)
-                            .clip(RoundedCornerShape(20.dp)),
+                            .size(104.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(18.dp)),
                         contentScale = ContentScale.Crop
                     )
                 }
             }
         }
 
-        // 3. Pill Search Bar
-        item {
+        // 3. Clean Editorial Pill Search Bar (48dp touch target, zero shadow blur)
+        item(key = "home_search") {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
-                    .shadow(10.dp, RoundedCornerShape(50), ambientColor = RojPurple.copy(alpha = 0.08f)),
+                    .height(56.dp),
                 shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surface
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = 18.dp, end = 6.dp),
+                        .padding(start = 18.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(10.dp))
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
@@ -259,7 +298,7 @@ fun HomeScreen(
                         }
                     }
                     Surface(
-                        modifier = Modifier.size(44.dp),
+                        modifier = Modifier.size(48.dp),
                         shape = CircleShape,
                         color = RojPurple,
                         onClick = { if (searchResults.isNotEmpty()) onOpenCategory(searchResults.first().category, searchResults.first().tabIndex) }
@@ -277,9 +316,9 @@ fun HomeScreen(
             }
         }
 
-        // Live Search Results
-        item {
-            AnimatedVisibility(visible = searchQuery.isNotBlank()) {
+        // Live Search Results (emitted only when typing so there is no phantom gap!)
+        if (searchQuery.isNotBlank()) {
+            item(key = "home_search_results") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = if (searchResults.isEmpty()) "No matching tools found" else "Matches (${searchResults.size})",
@@ -299,16 +338,15 @@ fun HomeScreen(
             }
         }
 
-        // 4. Premium Banner
-        item {
+        // 4. Premium Banner (flat crisp gradient, zero blur overhead)
+        item(key = "home_premium_banner") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .shadow(12.dp, RoundedCornerShape(22.dp), ambientColor = RojPremiumBlue.copy(alpha = 0.25f))
                     .clip(RoundedCornerShape(22.dp))
                     .background(Brush.horizontalGradient(listOf(RojPremiumBlue, RojPremiumViolet)))
                     .clickable(onClick = onOpenPremium)
-                    .padding(horizontal = 16.dp, vertical = 16.dp)
+                    .padding(horizontal = 16.dp, vertical = 15.dp)
                     .testTag("premium_banner_card")
             ) {
                 Row(
@@ -414,12 +452,11 @@ fun HomeScreen(
             }
         }
 
-        // 6. Tools Grid (3-column)
-        val rows = ToolCategoryId.entries.chunked(3)
-        items(rows) { rowCats ->
+        // 6. Tools Grid (3-column, keyed for minimal recomposition)
+        items(items = categoryRows, key = { row -> row.joinToString("_") { it.name } }) { rowCats ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 rowCats.forEach { category ->
                     ToolCategoryGridCard(
@@ -471,7 +508,7 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "RojKit AI • 25 messages/day",
+                            text = "RojKit AI • $dailyChatLimit messages/day",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -663,7 +700,7 @@ fun CategoriesScreen(
                         )
                     )
                 }
-                items(ToolCategoryId.entries) { cat ->
+                items(ToolCategoryId.entries, key = { it.name }) { cat ->
                     FilterChip(
                         selected = selectedCategory == cat,
                         onClick = { selectedCategory = cat },
@@ -678,7 +715,7 @@ fun CategoriesScreen(
             }
         }
 
-        items(displayedCategories) { cat ->
+        items(displayedCategories, key = { it.route }) { cat ->
             val tools = ToolCatalog.byCategory(cat)
             Column(
                 modifier = Modifier.padding(horizontal = 18.dp),
