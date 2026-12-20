@@ -434,17 +434,27 @@ function normalizeLoadedStore(parsed) {
   const providers = Array.isArray(safeParsed.providers)
     ? repairLegacyDefaultProviders(safeParsed.providers)
     : defaults.providers;
+  let imgGenProviders = Array.isArray(safeParsed.imgGenProviders)
+    ? safeParsed.imgGenProviders.slice(0, MAX_IMG_PROVIDERS)
+    : defaults.imgGenProviders;
+  if (
+    Array.isArray(safeParsed.imgGenProviders) &&
+    Number(safeParsed.version || 0) < 7 &&
+    !imgGenProviders.some((p) => p && p.id === "traxdinosaur-free") &&
+    imgGenProviders.length < MAX_IMG_PROVIDERS
+  ) {
+    const trax = defaults.imgGenProviders.find((p) => p.id === "traxdinosaur-free");
+    if (trax) imgGenProviders = [...imgGenProviders, trax];
+  }
   return {
-    version: 6,
+    version: 7,
     settings: mergedSettings,
     providers,
     imgGenSettings: {
       ...defaults.imgGenSettings,
       ...(safeParsed.imgGenSettings && typeof safeParsed.imgGenSettings === "object" ? safeParsed.imgGenSettings : {}),
     },
-    imgGenProviders: Array.isArray(safeParsed.imgGenProviders)
-      ? safeParsed.imgGenProviders.slice(0, MAX_IMG_PROVIDERS)
-      : defaults.imgGenProviders,
+    imgGenProviders,
     imgGenStats: {
       ...defaults.imgGenStats,
       ...(safeParsed.imgGenStats && typeof safeParsed.imgGenStats === "object" ? safeParsed.imgGenStats : {}),
@@ -1499,8 +1509,31 @@ function getTodayUsage(userRecord) {
 }
 
 // --- AI Image Generator Helpers ---
+const IMG_GEN_PROTOCOLS = ["openai_images", "hf_inference", "pollinations_get", "simple_post_prompt"];
+
+function isKeylessImgGenProtocol(protocol) {
+  return protocol === "pollinations_get" || protocol === "simple_post_prompt";
+}
+
 function createDefaultImgGenProviders() {
   return [
+    {
+      id: "traxdinosaur-free",
+      name: "TraxDinosaur Image AI (Built-in Free)",
+      protocol: "simple_post_prompt",
+      baseUrl: "https://apiimagestrax.vercel.app/api/genimage",
+      model: "",
+      apiKeys: [],
+      priority: 50,
+      enabled: true,
+      timeoutMs: IMG_GEN_TIMEOUT_MS,
+      lastStatus: "unknown",
+      lastLatencyMs: null,
+      lastError: "",
+      lastCheckedAt: null,
+      successCount: 0,
+      failureCount: 0,
+    },
     {
       id: "pollinations-flux-free",
       name: "Pollinations Flux (Built-in Free)",
@@ -1666,7 +1699,7 @@ function getReadyImgGenProviders() {
   return store.imgGenProviders
     .filter((p) => {
       if (!p || !p.enabled || !p.baseUrl) return false;
-      if (p.protocol === "pollinations_get") return true;
+      if (isKeylessImgGenProtocol(p.protocol)) return true;
       const keys = parseApiKeys([...(Array.isArray(p.apiKeys) ? p.apiKeys : []), p.apiKey || ""]);
       return keys.length > 0;
     })
@@ -1755,6 +1788,13 @@ async function callSingleImgGenKey(provider, key, fullPrompt, dims) {
       if (model) qp.set("model", model);
       targetUrl = `${baseNoSlash}/${encodeURIComponent(fullPrompt)}?${qp.toString()}`;
       if (key) headers["Authorization"] = /^bearer\s+/i.test(key) ? key : `Bearer ${key}`;
+    } else if (protocol === "simple_post_prompt") {
+      headers["Content-Type"] = "application/json";
+      headers["Accept"] = "image/png, image/jpeg, image/webp, application/json, */*";
+      if (key) headers["Authorization"] = /^bearer\s+/i.test(key) ? key : `Bearer ${key}`;
+      const payload = { prompt: fullPrompt };
+      if (model) payload.model = model;
+      body = JSON.stringify(payload);
     } else if (protocol === "hf_inference") {
       headers["Content-Type"] = "application/json";
       headers["Accept"] = "image/png, image/jpeg, image/webp, */*";
@@ -1795,16 +1835,21 @@ async function callSingleImgGenKey(provider, key, fullPrompt, dims) {
     }
 
     const contentType = String(resp.headers.get("content-type") || "").toLowerCase();
+    const rawBuf = Buffer.from(await resp.arrayBuffer());
+    const directMeta = detectImageMime(rawBuf);
+    if (directMeta && rawBuf.length >= 512 && rawBuf.length <= MAX_GENERATED_IMAGE_BYTES) {
+      return { ok: true, buffer: rawBuf, mime: directMeta.mime, latencyMs };
+    }
     if (contentType.startsWith("image/")) {
-      const outBuf = Buffer.from(await resp.arrayBuffer());
-      const meta = detectImageMime(outBuf);
-      if (!meta || outBuf.length < 512 || outBuf.length > MAX_GENERATED_IMAGE_BYTES) {
-        return { ok: false, status: resp.status, latencyMs, error: "Invalid or oversized image returned" };
-      }
-      return { ok: true, buffer: outBuf, mime: meta.mime, latencyMs };
+      return { ok: false, status: resp.status, latencyMs, error: "Invalid or oversized image returned" };
     }
 
-    const json = await resp.json().catch(() => null);
+    let json = null;
+    try {
+      json = JSON.parse(rawBuf.toString("utf8"));
+    } catch {
+      json = null;
+    }
     const first = Array.isArray(json?.data) ? json.data[0] : null;
     const firstImg = Array.isArray(json?.images) ? json.images[0] : null;
     const firstOut = Array.isArray(json?.output) ? json.output[0] : null;
@@ -1872,7 +1917,7 @@ async function callSingleImgGenKey(provider, key, fullPrompt, dims) {
 
 async function callImgGenProvider(provider, fullPrompt, dims) {
   const rawKeys = parseApiKeys([...(Array.isArray(provider.apiKeys) ? provider.apiKeys : []), provider.apiKey || ""]);
-  const isKeyless = provider.protocol === "pollinations_get" && rawKeys.length === 0;
+  const isKeyless = isKeylessImgGenProtocol(provider.protocol) && rawKeys.length === 0;
   if (!isKeyless && rawKeys.length === 0) {
     return { ok: false, status: 0, latencyMs: 0, error: "No API keys configured" };
   }
@@ -2933,7 +2978,7 @@ app.post("/api/admin/img-providers", requireAdmin, (req, res) => {
     const body = req.body || {};
     const name = String(body.name || "").trim().slice(0, 80);
     if (!name) return res.status(400).json({ error: "Provider name is required." });
-    const protocol = ["openai_images", "hf_inference", "pollinations_get"].includes(body.protocol)
+    const protocol = IMG_GEN_PROTOCOLS.includes(body.protocol)
       ? body.protocol
       : "openai_images";
     const baseUrl = normalizeImgGenUrl(body.baseUrl);
@@ -2942,7 +2987,7 @@ app.post("/api/admin/img-providers", requireAdmin, (req, res) => {
       ...(Array.isArray(body.apiKeys) ? body.apiKeys : [body.apiKeys || ""]),
       body.apiKey || "",
     ]);
-    if (protocol !== "pollinations_get" && apiKeys.length === 0) {
+    if (!isKeylessImgGenProtocol(protocol) && apiKeys.length === 0) {
       return res.status(400).json({ error: "At least one API key is required for this protocol." });
     }
     const priority = body.priority !== undefined && Number.isFinite(Number(body.priority)) ? Number(body.priority) : 10;
@@ -2978,7 +3023,7 @@ app.patch("/api/admin/img-providers/:id", requireAdmin, (req, res) => {
   try {
     const body = req.body || {};
     if (body.name !== undefined) provider.name = String(body.name).trim().slice(0, 80) || provider.name;
-    if (body.protocol !== undefined && ["openai_images", "hf_inference", "pollinations_get"].includes(body.protocol)) {
+    if (body.protocol !== undefined && IMG_GEN_PROTOCOLS.includes(body.protocol)) {
       provider.protocol = body.protocol;
     }
     if (body.baseUrl !== undefined) provider.baseUrl = normalizeImgGenUrl(body.baseUrl);

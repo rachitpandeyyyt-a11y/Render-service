@@ -491,6 +491,7 @@
         <h2>Add AI Image Provider</h2>
         <p class="muted" style="margin-top: 0;">Pick a quick preset below or enter any HTTPS image generation endpoint. Paste multiple API keys (1 per line) for automatic rotation when a key hits its limit.</p>
         <div class="provider-actions" style="margin-bottom: 12px;">
+          <button type="button" class="btn btn-outline btn-sm img-preset-btn" data-preset="traxdinosaur">TraxDinosaur (Keyless)</button>
           <button type="button" class="btn btn-outline btn-sm img-preset-btn" data-preset="pollinations">Pollinations Flux (Keyless)</button>
           <button type="button" class="btn btn-outline btn-sm img-preset-btn" data-preset="hf_flux">Hugging Face FLUX</button>
           <button type="button" class="btn btn-outline btn-sm img-preset-btn" data-preset="together">Together AI</button>
@@ -509,6 +510,7 @@
               <select id="imgProvProtocol">
                 <option value="openai_images">OpenAI-Compatible (/v1/images/generations)</option>
                 <option value="hf_inference">Hugging Face Inference API</option>
+                <option value="simple_post_prompt">Simple POST { prompt } (Keyless / Optional Key)</option>
                 <option value="pollinations_get">Pollinations GET (Keyless / Optional Key)</option>
               </select>
             </div>
@@ -526,7 +528,7 @@
             </div>
           </div>
           <div class="field">
-            <label for="imgProvKeys">API Key(s) — 1 per line or comma-separated (optional for Pollinations, auto-rotates!)</label>
+            <label for="imgProvKeys">API Key(s) — 1 per line or comma-separated (optional for Pollinations / Simple POST, auto-rotates!)</label>
             <textarea id="imgProvKeys" style="min-height: 70px;" placeholder="key_1&#10;key_2"></textarea>
           </div>
           <div id="addImgProviderError" class="error-text hidden" style="margin-bottom: 10px;"></div>
@@ -796,6 +798,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/admin-assets/admin.js?v=7"></script>
+  <script src="/admin-assets/admin.js?v=8"></script>
 </body>
 </html>

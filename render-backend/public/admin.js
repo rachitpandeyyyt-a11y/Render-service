@@ -299,7 +299,7 @@
       if (p.hasApiKey) {
         const coolNote = p.coolingKeyCount > 0 ? ` • ${p.coolingKeyCount} cooling` : "";
         titleRow.appendChild(makeEl("span", "badge badge-ok", `Keys: ${p.apiKeyMasked}${coolNote}`));
-      } else if (p.protocol === "pollinations_get") {
+      } else if (p.protocol === "pollinations_get" || p.protocol === "simple_post_prompt") {
         titleRow.appendChild(makeEl("span", "badge badge-ok", "Keyless"));
       }
       if (!p.enabled) {
@@ -810,6 +810,14 @@
 
   // --- AI Image Generator Presets & Forms ---
   const IMG_PRESETS = {
+    traxdinosaur: {
+      name: "TraxDinosaur Image AI",
+      protocol: "simple_post_prompt",
+      baseUrl: "https://apiimagestrax.vercel.app/api/genimage",
+      model: "",
+      priority: 50,
+      needsKey: false,
+    },
     pollinations: {
       name: "Pollinations Flux",
       protocol: "pollinations_get",
@@ -908,7 +916,7 @@
     const apiKeys = $("imgProvKeys").value.trim();
     if (!name) return showInlineError("addImgProviderError", "Provider name is required.");
     if (!/^https:\/\/\S+/i.test(baseUrl)) return showInlineError("addImgProviderError", "Endpoint URL must start with https://");
-    if (protocol !== "pollinations_get" && !apiKeys) {
+    if (protocol !== "pollinations_get" && protocol !== "simple_post_prompt" && !apiKeys) {
       return showInlineError("addImgProviderError", "Please paste at least one API key for this provider.");
     }
     const btn = $("addImgProvSubmitBtn");
