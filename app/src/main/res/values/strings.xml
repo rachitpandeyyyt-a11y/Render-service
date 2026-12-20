@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">RojKit</string>
+    <string name="app_tagline">Your Everyday Toolkit</string>
+    <string name="search_tools_hint">Search tools...</string>
+    <string name="premium_tools">Premium Tools</string>
+    <string name="premium_subtitle">Unlock more powerful features</string>
+    <string name="explore">Explore</string>
+    <string name="all_tools">All Tools</string>
+    <string name="view_all">View All</string>
+    <string name="special_for_you">Special for You!</string>
+    <string name="special_promo_sub">Explore amazing tools and boost your productivity.</string>
+    <string name="get_started">Get Started</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_categories">Categories</string>
+    <string name="nav_favorites">Favorites</string>
+    <string name="nav_profile">Profile</string>
+</resources>

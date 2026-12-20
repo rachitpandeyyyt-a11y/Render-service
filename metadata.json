@@ -1,0 +1,6 @@
+{
+  "name": "RojKit",
+  "description": "Your Everyday Toolkit — an all-in-one utility app for calculations, PDF & image tools, time, health, security, productivity, language translation, and QR codes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

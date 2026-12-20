@@ -1,0 +1,103 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated Google user profile and daily RojKit AI message quota.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name from Google profile."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Optional user email from Google profile (private to owner)."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional user avatar URL from Google profile."
+        },
+        "chatDateKey": {
+          "type": "string",
+          "description": "UTC date string in YYYY-MM-DD format for the current daily quota window."
+        },
+        "chatCountToday": {
+          "type": "integer",
+          "description": "Number of chat messages consumed during chatDateKey (0 to 25)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account doc was created (clients submit FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account doc was last updated (clients submit FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "chatDateKey",
+        "chatCountToday",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AiReport": {
+      "title": "AiReport",
+      "description": "Immutable user report flagging an inappropriate or inaccurate RojKit AI reply.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated reporter Firebase UID."
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["INACCURATE", "INAPPROPRIATE", "UNSAFE", "OTHER"],
+          "description": "Category of the reported AI reply."
+        },
+        "messageSnippet": {
+          "type": "string",
+          "description": "Excerpt of the flagged AI reply (max 500 chars)."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional user explanation (max 300 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when report was submitted (clients submit FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "reason",
+        "messageSnippet",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserAccount"
+      },
+      "description": "Per-user private document holding Google profile info and daily RojKit AI quota."
+    },
+    "/ai_reports/{reportId}": {
+      "schema": {
+        "$ref": "#/entities/AiReport"
+      },
+      "description": "Immutable user-submitted reports flagging RojKit AI responses."
+    }
+  }
+}

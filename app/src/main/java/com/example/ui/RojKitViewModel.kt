@@ -1,0 +1,479 @@
+package com.example.ui
+
+import android.app.Application
+import android.os.SystemClock
+import android.provider.Settings
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.AiChatRepository
+import com.example.data.AlarmEntity
+import com.example.data.ApiResult
+import com.example.data.CalcHistoryEntity
+import com.example.data.CalorieLogEntity
+import com.example.data.ChatMessage
+import com.example.data.ChatResult
+import com.example.data.DictionaryEntry
+import com.example.data.KeylessMultiProviderChatRepository
+import com.example.data.LanguageApiService
+import com.example.data.LanguageOption
+import com.example.data.NoteEntity
+import com.example.data.PlannerItemEntity
+import com.example.data.PreferencesRepository
+import com.example.data.QrHistoryEntity
+import com.example.data.RojKitDatabase
+import com.example.data.RojKitRepository
+import com.example.data.SecureNoteEntity
+import com.example.data.TodoEntity
+import com.example.data.TranslationResult
+import com.example.data.UserAccount
+import com.example.data.UserCloudRepository
+import com.example.data.UserPreferences
+import com.example.data.VaultItemEntity
+import com.example.data.WaterLogEntity
+import com.example.data.authStateFlow
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestoreException
+import java.security.MessageDigest
+import java.util.Calendar
+import java.util.TimeZone
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class AppNotification(
+    val id: Int,
+    val title: String,
+    val message: String,
+    val timeLabel: String,
+    val unread: Boolean = true
+)
+
+class RojKitViewModel(application: Application) : AndroidViewModel(application) {
+    val db = RojKitDatabase.getInstance(application)
+    val repo = RojKitRepository(db)
+    val prefsRepo = PreferencesRepository(application)
+    val userCloudRepo = UserCloudRepository(application)
+    val languageApi = LanguageApiService()
+    val supportedLanguages: List<LanguageOption> = languageApi.supportedLanguages
+    val chatRepo: AiChatRepository = KeylessMultiProviderChatRepository()
+
+    private val _dailyChatLimit = MutableStateFlow(25)
+    val dailyChatLimitFlow: StateFlow<Int> = _dailyChatLimit.asStateFlow()
+    val dailyChatLimit: Int get() = _dailyChatLimit.value
+
+    private val _maxChatChars = MutableStateFlow(chatRepo.maxPromptChars)
+    val maxChatCharsFlow: StateFlow<Int> = _maxChatChars.asStateFlow()
+    val maxChatChars: Int get() = _maxChatChars.value
+
+    private val _proxyDateKey = MutableStateFlow("")
+    private val _proxyUsedToday = MutableStateFlow<Int?>(null)
+    val proxyUsedToday: StateFlow<Int?> = _proxyUsedToday.asStateFlow()
+
+    val currentUser: StateFlow<FirebaseUser?> = Firebase.auth.authStateFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Firebase.auth.currentUser)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val cloudAccount: StateFlow<UserAccount?> = currentUser
+        .flatMapLatest { user ->
+            if (user == null) {
+                flowOf(null)
+            } else {
+                userCloudRepo.observeUserAccount(user.uid)
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        Log.w("RojKitVM", "Error observing user account", firestoreError ?: error)
+                        emit(null)
+                    }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val preferences: StateFlow<UserPreferences> = prefsRepo.preferences
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferences())
+
+    val favoriteIds: StateFlow<List<String>> = repo.favoriteIds
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val calcHistory: StateFlow<List<CalcHistoryEntity>> = repo.calcHistory
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val notes: StateFlow<List<NoteEntity>> = repo.notes
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val todos: StateFlow<List<TodoEntity>> = repo.todos
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val plannerItems: StateFlow<List<PlannerItemEntity>> = repo.plannerItems
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val alarms: StateFlow<List<AlarmEntity>> = repo.alarms
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val waterLogs: StateFlow<List<WaterLogEntity>> = repo.todayWater()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val calorieLogs: StateFlow<List<CalorieLogEntity>> = repo.todayCalories()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val vaultItems: StateFlow<List<VaultItemEntity>> = repo.vaultItems
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val secureNotes: StateFlow<List<SecureNoteEntity>> = repo.secureNotes
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val qrHistory: StateFlow<List<QrHistoryEntity>> = repo.qrHistory
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _vaultUnlocked = MutableStateFlow(false)
+    val vaultUnlocked: StateFlow<Boolean> = _vaultUnlocked.asStateFlow()
+
+    private val _notifications = MutableStateFlow(
+        listOf(
+            AppNotification(1, "Welcome to RojKit", "All everyday tools are ready to use right away.", "Just now", true),
+            AppNotification(2, "New: RojKit AI", "Ask anything directly — up to 25 messages per day.", "Today", true),
+            AppNotification(3, "Live Language Tools", "Translator & Dictionary connect directly to live online services.", "Today", false)
+        )
+    )
+    val notifications: StateFlow<List<AppNotification>> = _notifications.asStateFlow()
+
+    private val _chatMessages = MutableStateFlow<List<ChatMessage>>(
+        listOf(
+            ChatMessage(
+                id = 1L,
+                text = "Hi! I am RojKit AI. Ask me anything — you have 25 messages every day.",
+                isUser = false
+            )
+        )
+    )
+    val chatMessages: StateFlow<List<ChatMessage>> = _chatMessages.asStateFlow()
+
+    private val _chatSending = MutableStateFlow(false)
+    val chatSending: StateFlow<Boolean> = _chatSending.asStateFlow()
+
+    private val _chatError = MutableStateFlow<String?>(null)
+    val chatError: StateFlow<String?> = _chatError.asStateFlow()
+
+    private val anonymousDeviceId: String by lazy {
+        val raw = Settings.Secure.getString(application.contentResolver, Settings.Secure.ANDROID_ID)
+            ?.takeIf { it.isNotBlank() && it != "9774d56d682e549c" }
+            ?: UUID.randomUUID().toString()
+        val digest = MessageDigest.getInstance("SHA-256").digest("rojkit:$raw".toByteArray(Charsets.UTF_8))
+        digest.joinToString("") { "%02x".format(it) }.take(24)
+    }
+
+    private fun effectiveNowUtcMs(p: UserPreferences): Long {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        return if (p.chatServerEpochMs > 0L && nowElapsed >= p.chatServerElapsedMs) {
+            p.chatServerEpochMs + (nowElapsed - p.chatServerElapsedMs)
+        } else {
+            System.currentTimeMillis()
+        }
+    }
+
+    fun todayDateKey(p: UserPreferences = preferences.value): String =
+        PreferencesRepository.utcDateKeyFor(effectiveNowUtcMs(p))
+
+    fun refreshRemoteChatConfig() {
+        if (!chatRepo.usesServerProxy) return
+        viewModelScope.launch {
+            val remote = chatRepo.fetchRemoteConfig() ?: return@launch
+            _dailyChatLimit.value = remote.dailyLimit
+            _maxChatChars.value = remote.maxPromptChars
+            remote.serverEpochMs?.let { prefsRepo.syncServerTime(it) }
+        }
+    }
+
+    fun onUserSignedIn(user: FirebaseUser) {
+        _chatError.value = null
+        refreshRemoteChatConfig()
+        viewModelScope.launch {
+            userCloudRepo.ensureUserDocument(user, todayDateKey())
+        }
+    }
+
+    fun onUserSignedOut() {
+        _proxyUsedToday.value = null
+        _proxyDateKey.value = ""
+        clearChat()
+    }
+
+    fun remainingChatMessages(
+        p: UserPreferences,
+        account: UserAccount? = cloudAccount.value,
+        limitOverride: Int = dailyChatLimit,
+        serverUsedOverride: Int? = _proxyUsedToday.value
+    ): Int {
+        val today = todayDateKey(p)
+        val used = if (chatRepo.usesServerProxy && serverUsedOverride != null && _proxyDateKey.value == today) {
+            serverUsedOverride
+        } else if (account != null) {
+            when {
+                account.chatDateKey.isBlank() -> 0
+                today > account.chatDateKey -> 0
+                else -> account.chatCountToday.toInt()
+            }
+        } else {
+            when {
+                p.chatDateKey.isBlank() -> 0
+                today > p.chatDateKey -> 0
+                else -> p.chatCountToday
+            }
+        }
+        return (limitOverride - used).coerceAtLeast(0)
+    }
+
+    fun chatResetLabel(p: UserPreferences): String {
+        val nowUtc = effectiveNowUtcMs(p)
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            timeInMillis = nowUtc
+            add(Calendar.DAY_OF_YEAR, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val remainingMs = (cal.timeInMillis - nowUtc).coerceAtLeast(60_000L)
+        val hours = remainingMs / 3_600_000L
+        val minutes = (remainingMs % 3_600_000L) / 60_000L
+        return if (hours > 0) "Resets in ${hours}h ${minutes}m" else "Resets in ${minutes}m"
+    }
+
+    fun dismissChatError() {
+        _chatError.value = null
+    }
+
+    fun sendChatMessage(text: String) {
+        val clean = text.trim().take(maxChatChars)
+        if (clean.isEmpty() || _chatSending.value) return
+        val user = Firebase.auth.currentUser
+        if (user == null) {
+            _chatError.value = "Please sign in with Google to use RojKit Chat."
+            return
+        }
+        val currentPrefs = preferences.value
+        val dateKey = todayDateKey(currentPrefs)
+        val userHash = MessageDigest.getInstance("SHA-256")
+            .digest("rojkit:${user.uid}".toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+            .take(24)
+
+        viewModelScope.launch {
+            _chatError.value = null
+            _chatSending.value = true
+            var reservedLocally = false
+            try {
+                if (!chatRepo.usesServerProxy) {
+                    val reserveResult = userCloudRepo.reserveChatMessage(user, dateKey, dailyChatLimit)
+                    val allowed = reserveResult.getOrElse {
+                        _chatError.value = "AI model is busy right now. Please try again later, or turn Airplane mode on and off to refresh your connection."
+                        return@launch
+                    }
+                    if (!allowed) {
+                        _chatError.value = "Daily limit of $dailyChatLimit messages reached. ${chatResetLabel(preferences.value)}."
+                        return@launch
+                    }
+                    reservedLocally = true
+                }
+                val userMsg = ChatMessage(id = System.currentTimeMillis(), text = clean, isUser = true)
+                _chatMessages.value = _chatMessages.value + userMsg
+                when (val result = chatRepo.sendMessage(clean, _chatMessages.value, userHash)) {
+                    is ChatResult.Success -> {
+                        result.serverEpochMs?.let { prefsRepo.syncServerTime(it) }
+                        result.dailyLimit?.let { _dailyChatLimit.value = it }
+                        if (result.usedToday != null) {
+                            _proxyDateKey.value = dateKey
+                            _proxyUsedToday.value = result.usedToday
+                        }
+                        _chatMessages.value = _chatMessages.value + ChatMessage(
+                            id = System.currentTimeMillis() + 1L,
+                            text = result.reply,
+                            isUser = false
+                        )
+                    }
+                    is ChatResult.Error -> {
+                        result.serverEpochMs?.let { prefsRepo.syncServerTime(it) }
+                        result.dailyLimit?.let { _dailyChatLimit.value = it }
+                        if (result.usedToday != null) {
+                            _proxyDateKey.value = dateKey
+                            _proxyUsedToday.value = result.usedToday
+                        }
+                        if (reservedLocally && !result.handledByProxy) {
+                            userCloudRepo.refundChatMessage(user.uid, dateKey)
+                        }
+                        _chatError.value = if (result.dailyLimitReached) {
+                            "Daily limit of $dailyChatLimit messages reached. ${chatResetLabel(preferences.value)}."
+                        } else {
+                            result.message
+                        }
+                    }
+                }
+            } finally {
+                _chatSending.value = false
+            }
+        }
+    }
+
+    fun reportAiMessage(messageText: String, reason: String, note: String, onComplete: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            if (chatRepo.usesServerProxy) {
+                val proxyRes = chatRepo.submitReport(messageSnippet = messageText, reason = reason, note = note)
+                if (proxyRes.isSuccess) {
+                    onComplete(true)
+                    return@launch
+                }
+            }
+            val res = userCloudRepo.submitAiReport(messageSnippet = messageText, reason = reason, note = note)
+            onComplete(res.isSuccess)
+        }
+    }
+
+    suspend fun deleteCloudAccountData(uid: String): Result<Unit> =
+        userCloudRepo.deleteAccountData(uid)
+
+    fun clearChat() {
+        _chatError.value = null
+        _chatMessages.value = listOf(
+            ChatMessage(
+                id = 1L,
+                text = "Chat cleared! Ask me anything to start fresh.",
+                isUser = false
+            )
+        )
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun markNotificationsRead() {
+        _notifications.value = _notifications.value.map { it.copy(unread = false) }
+    }
+
+    fun toggleFavorite(toolId: String) {
+        viewModelScope.launch {
+            val isFav = toolId in favoriteIds.value
+            repo.toggleFavorite(toolId, isFav)
+        }
+    }
+
+    fun setDarkTheme(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setDarkTheme(enabled) }
+    }
+
+    fun setDisplayName(name: String) {
+        viewModelScope.launch { prefsRepo.setDisplayName(name) }
+    }
+
+    fun setProUnlocked(unlocked: Boolean) {
+        viewModelScope.launch { prefsRepo.setProUnlocked(unlocked) }
+    }
+
+    // Calculator
+    fun addCalcHistory(expr: String, res: String) {
+        viewModelScope.launch { repo.addCalcHistory(expr, res) }
+    }
+
+    fun clearCalcHistory() {
+        viewModelScope.launch { repo.clearCalcHistory() }
+    }
+
+    // Productivity
+    fun saveNote(note: NoteEntity) { viewModelScope.launch { repo.saveNote(note) } }
+    fun deleteNote(id: Int) { viewModelScope.launch { repo.deleteNote(id) } }
+    fun saveTodo(todo: TodoEntity) { viewModelScope.launch { repo.saveTodo(todo) } }
+    fun toggleTodo(todo: TodoEntity) { viewModelScope.launch { repo.updateTodo(todo.copy(isDone = !todo.isDone)) } }
+    fun deleteTodo(id: Int) { viewModelScope.launch { repo.deleteTodo(id) } }
+    fun addPlannerItem(slot: String, time: String, task: String) {
+        viewModelScope.launch { repo.addPlannerItem(PlannerItemEntity(slot = slot, timeLabel = time, task = task)) }
+    }
+    fun togglePlannerItem(item: PlannerItemEntity) {
+        viewModelScope.launch { repo.updatePlannerItem(item.copy(isDone = !item.isDone)) }
+    }
+    fun deletePlannerItem(id: Int) { viewModelScope.launch { repo.deletePlannerItem(id) } }
+
+    // Time
+    fun addAlarm(hour: Int, minute: Int, label: String) {
+        viewModelScope.launch { repo.addAlarm(AlarmEntity(hour = hour, minute = minute, label = label)) }
+    }
+    fun toggleAlarm(alarm: AlarmEntity) {
+        viewModelScope.launch { repo.updateAlarm(alarm.copy(enabled = !alarm.enabled)) }
+    }
+    fun deleteAlarm(id: Int) { viewModelScope.launch { repo.deleteAlarm(id) } }
+
+    // Health
+    fun addWater(ml: Int) { viewModelScope.launch { repo.addWater(ml) } }
+    fun resetWater() { viewModelScope.launch { repo.resetWater() } }
+    fun setWaterGoal(ml: Int) { viewModelScope.launch { prefsRepo.setWaterGoal(ml) } }
+    fun addManualSteps(delta: Int) { viewModelScope.launch { prefsRepo.addManualSteps(delta) } }
+    fun resetManualSteps() { viewModelScope.launch { prefsRepo.resetManualSteps() } }
+    fun setStepGoal(goal: Int) { viewModelScope.launch { prefsRepo.setStepGoal(goal) } }
+    fun addCalorie(name: String, kcal: Int, meal: String) {
+        viewModelScope.launch { repo.addCalorie(name, kcal, meal) }
+    }
+    fun deleteCalorie(id: Int) { viewModelScope.launch { repo.deleteCalorie(id) } }
+    fun setCalorieGoal(goal: Int) { viewModelScope.launch { prefsRepo.setCalorieGoal(goal) } }
+
+    // Security Vault
+    fun setVaultPin(pin: String) {
+        viewModelScope.launch {
+            prefsRepo.setVaultPin(pin)
+            _vaultUnlocked.value = true
+        }
+    }
+
+    fun tryUnlockVault(pin: String): Boolean {
+        val p = preferences.value
+        val ok = prefsRepo.verifyVaultPin(pin, p.vaultPinHash, p.vaultPinSalt)
+        if (ok) _vaultUnlocked.value = true
+        return ok
+    }
+
+    fun lockVault() {
+        _vaultUnlocked.value = false
+    }
+
+    fun addVaultItem(title: String, category: String, secret: String) {
+        viewModelScope.launch {
+            repo.addVaultItem(VaultItemEntity(title = title, category = category, secretValue = secret))
+        }
+    }
+    fun deleteVaultItem(id: Int) { viewModelScope.launch { repo.deleteVaultItem(id) } }
+
+    fun addSecureNote(title: String, content: String) {
+        viewModelScope.launch {
+            repo.addSecureNote(SecureNoteEntity(title = title, content = content))
+        }
+    }
+    fun deleteSecureNote(id: Int) { viewModelScope.launch { repo.deleteSecureNote(id) } }
+
+    // QR History
+    fun addQrHistory(payload: String, type: String) {
+        viewModelScope.launch { repo.addQrHistory(payload, type) }
+    }
+    fun deleteQrHistory(id: Int) { viewModelScope.launch { repo.deleteQrHistory(id) } }
+
+    // Live Online Language API wrappers
+    suspend fun translateText(text: String, sourceCode: String, targetCode: String): ApiResult<TranslationResult> =
+        languageApi.translate(text, sourceCode, targetCode)
+
+    suspend fun lookupWord(word: String): ApiResult<DictionaryEntry> =
+        languageApi.lookupWord(word)
+}
