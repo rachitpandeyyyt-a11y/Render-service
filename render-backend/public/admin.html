@@ -277,6 +277,27 @@
       padding: 8px;
       border-radius: 8px;
     }
+    .storage-banner {
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin-bottom: 14px;
+      font-size: 13px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .storage-banner.warn {
+      background: var(--warning-bg);
+      border: 1px solid #f2d08a;
+      color: #6b4100;
+    }
+    .storage-banner.ok {
+      background: var(--success-bg);
+      border: 1px solid #b7ebd6;
+      color: #0b5d40;
+    }
   </style>
 </head>
 <body>
@@ -363,10 +384,19 @@
     </section>
 
     <section id="tab-providers" class="hidden">
+      <div id="storageBanner" class="storage-banner warn">
+        <div id="storageBannerText">Checking storage mode...</div>
+        <div class="provider-actions">
+          <button id="exportFullBtn" class="btn btn-outline btn-sm" type="button">Backup w/ Keys</button>
+          <button id="importBackupBtn" class="btn btn-primary btn-sm" type="button">Restore Backup</button>
+          <input id="importFileInput" type="file" accept="application/json,.json" class="hidden" />
+        </div>
+      </div>
+
       <div class="card">
         <h2>Add Custom Provider / API Key</h2>
         <p class="muted" style="margin-top: 0;">Add any OpenAI-compatible provider (lower priority runs first, e.g. 0 = primary). Leave API Key blank for keyless endpoints.</p>
-        <form id="addProviderForm">
+        <form id="addProviderForm" novalidate>
           <div class="form-grid">
             <div class="field">
               <label for="newProvName">Provider Name</label>
@@ -389,18 +419,19 @@
             </div>
             <div class="field">
               <label for="newProvPriority">Priority (0 runs first)</label>
-              <input id="newProvPriority" type="number" value="5" />
+              <input id="newProvPriority" type="number" step="1" value="5" />
             </div>
             <div class="field">
               <label for="newProvTemp">Temperature (optional; blank = auto)</label>
-              <input id="newProvTemp" type="number" min="0" max="2" step="0.1" placeholder="auto (leave blank)" />
+              <input id="newProvTemp" type="number" min="0" max="2" step="any" placeholder="auto (leave blank)" />
             </div>
           </div>
           <div class="field">
             <label for="newProvKey">API Key(s) — optional, 1 per line or comma-separated (auto-rotates on rate limit!)</label>
             <textarea id="newProvKey" style="min-height: 70px;" placeholder="sk-key1&#10;sk-key2&#10;(leave blank if keyless)"></textarea>
           </div>
-          <button type="submit" class="btn btn-primary">Add Provider</button>
+          <div id="addProviderError" class="error-text hidden" style="margin-bottom: 10px;"></div>
+          <button id="addProvSubmitBtn" type="submit" class="btn btn-primary">Add Provider</button>
         </form>
       </div>
 
@@ -497,7 +528,7 @@
   </div>
 
   <div id="editModal" class="modal-backdrop hidden">
-    <form id="editProviderForm" class="modal">
+    <form id="editProviderForm" class="modal" novalidate>
       <div class="row-between">
         <h2>Edit Provider</h2>
         <button id="closeEditModalBtn" class="btn btn-outline btn-sm" type="button">Close</button>
@@ -516,8 +547,8 @@
           </select>
         </div>
         <div class="field">
-          <label for="editProvPriority">Priority</label>
-          <input id="editProvPriority" type="number" required />
+          <label for="editProvPriority">Priority (0 runs first)</label>
+          <input id="editProvPriority" type="number" step="1" />
         </div>
       </div>
       <div class="field">
@@ -530,16 +561,16 @@
       </div>
       <div class="form-grid">
         <div class="field">
-          <label for="editProvTimeout">Timeout (ms)</label>
-          <input id="editProvTimeout" type="number" min="5000" max="60000" />
+          <label for="editProvTimeout">Timeout (ms, 5000-60000)</label>
+          <input id="editProvTimeout" type="number" min="5000" max="60000" step="1" />
         </div>
         <div class="field">
-          <label for="editProvMaxTokens">Max Tokens</label>
-          <input id="editProvMaxTokens" type="number" min="64" max="4096" />
+          <label for="editProvMaxTokens">Max Tokens (64-4096)</label>
+          <input id="editProvMaxTokens" type="number" min="64" max="4096" step="1" />
         </div>
         <div class="field">
           <label for="editProvTemp">Temperature (blank = auto)</label>
-          <input id="editProvTemp" type="number" min="0" max="2" step="0.1" placeholder="auto" />
+          <input id="editProvTemp" type="number" min="0" max="2" step="any" placeholder="auto" />
         </div>
       </div>
       <div class="field">
@@ -559,14 +590,15 @@
         <input id="editProvEnabled" type="checkbox" />
         <label for="editProvEnabled" style="color: var(--text);">Enabled</label>
       </div>
+      <div id="editModalError" class="error-text hidden" style="margin-bottom: 8px;"></div>
       <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px;">
         <button id="cancelEditBtn" class="btn btn-outline" type="button">Cancel</button>
-        <button type="submit" class="btn btn-primary">Save Changes</button>
+        <button id="saveEditBtn" type="submit" class="btn btn-primary">Save Changes</button>
       </div>
     </form>
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/admin-assets/admin.js"></script>
+  <script src="/admin-assets/admin.js?v=3"></script>
 </body>
 </html>

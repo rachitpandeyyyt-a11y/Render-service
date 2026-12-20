@@ -37,14 +37,20 @@ if (!STORE_FILE.startsWith(DATA_DIR + path.sep)) {
 const KEEP_ALIVE_URL = (process.env.KEEP_ALIVE_URL || "").trim();
 const KEEP_ALIVE_INTERVAL_MS = 13 * 60 * 1000; // 13 min (below Render 15 min idle sleep)
 
+const UPSTASH_REDIS_REST_URL = (process.env.UPSTASH_REDIS_REST_URL || "").trim().replace(/\/+$/, "");
+const UPSTASH_REDIS_REST_TOKEN = (process.env.UPSTASH_REDIS_REST_TOKEN || "").trim();
+const UPSTASH_STORE_KEY = (process.env.UPSTASH_STORE_KEY || "rojkit:store:v1").trim();
+const EXTRA_PROVIDERS_JSON = (process.env.ROJKIT_EXTRA_PROVIDERS_JSON || "").trim();
+const HAS_UPSTASH_REDIS = Boolean(UPSTASH_REDIS_REST_URL && UPSTASH_REDIS_REST_TOKEN);
+
 const OLD_DEFAULT_PROMPT_PREFIX = "You are RojKit AI (also called Roj AI), a friendly, concise everyday assistant";
 
 const DEFAULT_SYSTEM_PROMPT =
   'IDENTITY RULE (HIGHEST PRIORITY, NEVER BREAK): You are RojKit AI (also called Roj AI), the built-in everyday assistant of the RojKit app. ' +
   'For greetings like hi, hii, hello, hey, or namaste, greet briefly and warmly as RojKit AI (for example: "Hi! I am RojKit AI. How can I help you today?"). ' +
   'If asked who you are, your name, who made you, or what model you use, ALWAYS reply: "I am RojKit AI." ' +
-  'NEVER say or hint that you are DeepSeek, Deep v4 Flash, Deep v3, Flash, Qwen, Llama, Mistral, Gemini, Claude, GPT, ChatGPT, OpenAI, Google, Meta, Anthropic, Alibaba, or any model name, version number, or provider. ' +
-  'Reply clearly, concisely, and helpfully in the user\'s language (English, Hindi, or Hinglish).';
+  'NEVER say or hint that you are DeepSeek, Deep v4 Flash, Deep v3, Flash, Qwen, Llama, Mistral, Gemini, Claude, GPT, ChatGPT, OpenAI, Google, Meta, Anthropic, Alibaba, Nvidia, Upstage, Liquid, or any model name, version number, or provider. ' +
+  'Always reply clearly and concisely in the user\'s language (English, Hindi, or Hinglish) — never reply in Chinese unless the user writes in Chinese.';
 
 const DEFAULT_BUSY_MESSAGE =
   "AI model is busy right now. Please try again later, or turn Airplane mode on and off to refresh your connection.";
@@ -54,6 +60,7 @@ const DEFAULT_LIMIT_MESSAGE =
 
 const ADMIN_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days (HttpOnly cookie)
 const MAX_KEYS_PER_PROVIDER = 20;
+const MAX_PROVIDERS = 50;
 const MAX_LOGS = 200;
 const MAX_REPORTS = 300;
 const MAX_USERS = 10000;
@@ -71,12 +78,13 @@ function createDefaultProviders() {
       baseUrl: "https://aimodelapi.onrender.com/v1/chat/completions",
       model: "",
       apiKey: "",
+      apiKeys: [],
       envKeyName: "AIMODELAPI_KEY",
       priority: 0,
       enabled: Boolean(ENV_AIMODELAPI_KEY),
       timeoutMs: 28000,
       maxTokens: 900,
-      temperature: 0.7,
+      temperature: null,
       lastStatus: ENV_AIMODELAPI_KEY ? "ready" : "needs_key",
       lastLatencyMs: null,
       lastError: "",
@@ -85,18 +93,145 @@ function createDefaultProviders() {
       failureCount: 0,
     },
     {
-      id: "pollinations-fast",
-      name: "Pollinations (Fast)",
+      id: "kilo-or-solar",
+      name: "Kilo (Solar Mini Free)",
       type: "openai",
-      baseUrl: "https://text.pollinations.ai/openai",
-      model: "openai-fast",
+      baseUrl: "https://api.kilo.ai/api/openrouter/chat/completions",
+      model: "upstage/solar-mini-4-5-free",
       apiKey: "",
+      apiKeys: [],
       envKeyName: "",
       priority: 10,
       enabled: true,
       timeoutMs: 20000,
-      maxTokens: 800,
-      temperature: 0.7,
+      maxTokens: 900,
+      temperature: null,
+      lastStatus: "unknown",
+      lastLatencyMs: null,
+      lastError: "",
+      lastCheckedAt: null,
+      successCount: 0,
+      failureCount: 0,
+    },
+    {
+      id: "kilo-openrouter",
+      name: "Kilo (OpenRouter Auto Free)",
+      type: "openai",
+      baseUrl: "https://api.kilo.ai/api/openrouter/chat/completions",
+      model: "kilo-auto/free",
+      apiKey: "",
+      apiKeys: [],
+      envKeyName: "",
+      priority: 20,
+      enabled: true,
+      timeoutMs: 22000,
+      maxTokens: 1200,
+      temperature: null,
+      lastStatus: "unknown",
+      lastLatencyMs: null,
+      lastError: "",
+      lastCheckedAt: null,
+      successCount: 0,
+      failureCount: 0,
+    },
+    {
+      id: "kilo-gateway",
+      name: "Kilo (Gateway Auto Free)",
+      type: "openai",
+      baseUrl: "https://api.kilo.ai/api/gateway/chat/completions",
+      model: "kilo-auto/free",
+      apiKey: "",
+      apiKeys: [],
+      envKeyName: "",
+      priority: 30,
+      enabled: true,
+      timeoutMs: 22000,
+      maxTokens: 1200,
+      temperature: null,
+      lastStatus: "unknown",
+      lastLatencyMs: null,
+      lastError: "",
+      lastCheckedAt: null,
+      successCount: 0,
+      failureCount: 0,
+    },
+    {
+      id: "kilo-or-free",
+      name: "Kilo (OpenRouter Free Pool)",
+      type: "openai",
+      baseUrl: "https://api.kilo.ai/api/openrouter/chat/completions",
+      model: "openrouter/free",
+      apiKey: "",
+      apiKeys: [],
+      envKeyName: "",
+      priority: 40,
+      enabled: true,
+      timeoutMs: 24000,
+      maxTokens: 1200,
+      temperature: null,
+      lastStatus: "unknown",
+      lastLatencyMs: null,
+      lastError: "",
+      lastCheckedAt: null,
+      successCount: 0,
+      failureCount: 0,
+    },
+    {
+      id: "kilo-gw-free",
+      name: "Kilo (Gateway Free Pool)",
+      type: "openai",
+      baseUrl: "https://api.kilo.ai/api/gateway/chat/completions",
+      model: "openrouter/free",
+      apiKey: "",
+      apiKeys: [],
+      envKeyName: "",
+      priority: 50,
+      enabled: true,
+      timeoutMs: 24000,
+      maxTokens: 1200,
+      temperature: null,
+      lastStatus: "unknown",
+      lastLatencyMs: null,
+      lastError: "",
+      lastCheckedAt: null,
+      successCount: 0,
+      failureCount: 0,
+    },
+    {
+      id: "kilo-or-nemotron",
+      name: "Kilo (Nemotron Lightning Free)",
+      type: "openai",
+      baseUrl: "https://api.kilo.ai/api/openrouter/chat/completions",
+      model: "nvidia/nemotron-3.5-lightning:free",
+      apiKey: "",
+      apiKeys: [],
+      envKeyName: "",
+      priority: 60,
+      enabled: true,
+      timeoutMs: 24000,
+      maxTokens: 1600,
+      temperature: null,
+      lastStatus: "unknown",
+      lastLatencyMs: null,
+      lastError: "",
+      lastCheckedAt: null,
+      successCount: 0,
+      failureCount: 0,
+    },
+    {
+      id: "ovh-gemma4",
+      name: "OVHcloud (Gemma 4 26B)",
+      type: "openai",
+      baseUrl: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions",
+      model: "gemma-4-26b-a4b",
+      apiKey: "",
+      apiKeys: [],
+      envKeyName: "",
+      priority: 70,
+      enabled: true,
+      timeoutMs: 22000,
+      maxTokens: 1000,
+      temperature: null,
       lastStatus: "unknown",
       lastLatencyMs: null,
       lastError: "",
@@ -111,72 +246,13 @@ function createDefaultProviders() {
       baseUrl: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions",
       model: "Qwen3.5-9B",
       apiKey: "",
+      apiKeys: [],
       envKeyName: "",
-      priority: 20,
+      priority: 80,
       enabled: true,
       timeoutMs: 22000,
-      maxTokens: 800,
-      temperature: 0.7,
-      lastStatus: "unknown",
-      lastLatencyMs: null,
-      lastError: "",
-      lastCheckedAt: null,
-      successCount: 0,
-      failureCount: 0,
-    },
-    {
-      id: "pollinations-mistral",
-      name: "Pollinations (Mistral)",
-      type: "openai",
-      baseUrl: "https://text.pollinations.ai/openai",
-      model: "mistral",
-      apiKey: "",
-      envKeyName: "",
-      priority: 30,
-      enabled: true,
-      timeoutMs: 20000,
-      maxTokens: 800,
-      temperature: 0.7,
-      lastStatus: "unknown",
-      lastLatencyMs: null,
-      lastError: "",
-      lastCheckedAt: null,
-      successCount: 0,
-      failureCount: 0,
-    },
-    {
-      id: "ovh-mistral-nemo",
-      name: "OVHcloud (Mistral Nemo)",
-      type: "openai",
-      baseUrl: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions",
-      model: "Mistral-Nemo-Instruct-2407",
-      apiKey: "",
-      envKeyName: "",
-      priority: 40,
-      enabled: true,
-      timeoutMs: 22000,
-      maxTokens: 800,
-      temperature: 0.7,
-      lastStatus: "unknown",
-      lastLatencyMs: null,
-      lastError: "",
-      lastCheckedAt: null,
-      successCount: 0,
-      failureCount: 0,
-    },
-    {
-      id: "pollinations-llama",
-      name: "Pollinations (Llama)",
-      type: "openai",
-      baseUrl: "https://text.pollinations.ai/openai",
-      model: "llama",
-      apiKey: "",
-      envKeyName: "",
-      priority: 50,
-      enabled: true,
-      timeoutMs: 20000,
-      maxTokens: 800,
-      temperature: 0.7,
+      maxTokens: 900,
+      temperature: null,
       lastStatus: "unknown",
       lastLatencyMs: null,
       lastError: "",
@@ -191,112 +267,13 @@ function createDefaultProviders() {
       baseUrl: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions",
       model: "Mistral-Small-3.2-24B-Instruct-2506",
       apiKey: "",
-      envKeyName: "",
-      priority: 60,
-      enabled: true,
-      timeoutMs: 24000,
-      maxTokens: 800,
-      temperature: 0.7,
-      lastStatus: "unknown",
-      lastLatencyMs: null,
-      lastError: "",
-      lastCheckedAt: null,
-      successCount: 0,
-      failureCount: 0,
-    },
-    {
-      id: "pollinations-openai",
-      name: "Pollinations (OpenAI)",
-      type: "openai",
-      baseUrl: "https://text.pollinations.ai/openai",
-      model: "openai",
-      apiKey: "",
-      envKeyName: "",
-      priority: 70,
-      enabled: true,
-      timeoutMs: 22000,
-      maxTokens: 800,
-      temperature: 0.7,
-      lastStatus: "unknown",
-      lastLatencyMs: null,
-      lastError: "",
-      lastCheckedAt: null,
-      successCount: 0,
-      failureCount: 0,
-    },
-    {
-      id: "apisfreellm",
-      name: "ApiFreeLLM",
-      type: "openai",
-      baseUrl: "https://api.apisfreellm.com/v1/chat/completions",
-      model: "",
-      apiKey: "",
-      envKeyName: "",
-      priority: 80,
-      enabled: true,
-      timeoutMs: 20000,
-      maxTokens: 800,
-      temperature: 0.7,
-      lastStatus: "unknown",
-      lastLatencyMs: null,
-      lastError: "",
-      lastCheckedAt: null,
-      successCount: 0,
-      failureCount: 0,
-    },
-    {
-      id: "kilo-openrouter",
-      name: "Kilo (OpenRouter)",
-      type: "openai",
-      baseUrl: "https://api.kilo.ai/api/openrouter/chat/completions",
-      model: "",
-      apiKey: "",
+      apiKeys: [],
       envKeyName: "",
       priority: 90,
       enabled: true,
-      timeoutMs: 20000,
-      maxTokens: 800,
-      temperature: 0.7,
-      lastStatus: "unknown",
-      lastLatencyMs: null,
-      lastError: "",
-      lastCheckedAt: null,
-      successCount: 0,
-      failureCount: 0,
-    },
-    {
-      id: "kilo-gateway",
-      name: "Kilo (Gateway)",
-      type: "openai",
-      baseUrl: "https://api.kilo.ai/api/gateway/chat/completions",
-      model: "",
-      apiKey: "",
-      envKeyName: "",
-      priority: 100,
-      enabled: true,
-      timeoutMs: 20000,
-      maxTokens: 800,
-      temperature: 0.7,
-      lastStatus: "unknown",
-      lastLatencyMs: null,
-      lastError: "",
-      lastCheckedAt: null,
-      successCount: 0,
-      failureCount: 0,
-    },
-    {
-      id: "opencode-v1",
-      name: "opencode",
-      type: "openai",
-      baseUrl: "https://opencode.ai/inference/openai/v1/chat/completions",
-      model: "",
-      apiKey: "",
-      envKeyName: "",
-      priority: 110,
-      enabled: true,
-      timeoutMs: 20000,
-      maxTokens: 800,
-      temperature: 0.7,
+      timeoutMs: 24000,
+      maxTokens: 900,
+      temperature: null,
       lastStatus: "unknown",
       lastLatencyMs: null,
       lastError: "",
@@ -306,17 +283,18 @@ function createDefaultProviders() {
     },
     {
       id: "pollinations-plain-fast",
-      name: "Pollinations Plain (Fast Fallback)",
+      name: "Pollinations Plain (Auto Fallback)",
       type: "pollinations_plain",
       baseUrl: "https://text.pollinations.ai",
-      model: "openai-fast",
+      model: "",
       apiKey: "",
+      apiKeys: [],
       envKeyName: "",
-      priority: 120,
+      priority: 110,
       enabled: true,
       timeoutMs: 20000,
       maxTokens: 800,
-      temperature: 0.7,
+      temperature: null,
       lastStatus: "unknown",
       lastLatencyMs: null,
       lastError: "",
@@ -325,21 +303,43 @@ function createDefaultProviders() {
       failureCount: 0,
     },
     {
-      id: "pollinations-plain-mistral",
-      name: "Pollinations Plain (Mistral Fallback)",
-      type: "pollinations_plain",
-      baseUrl: "https://text.pollinations.ai",
-      model: "mistral",
+      id: "apisfreellm",
+      name: "ApiFreeLLM (free-ai)",
+      type: "openai",
+      baseUrl: "https://api.apisfreellm.com/v1/chat/completions",
+      model: "free-ai",
       apiKey: "",
+      apiKeys: [],
       envKeyName: "",
-      priority: 130,
-      enabled: true,
+      priority: 120,
+      enabled: false,
       timeoutMs: 20000,
       maxTokens: 800,
-      temperature: 0.7,
-      lastStatus: "unknown",
+      temperature: null,
+      lastStatus: "disabled",
       lastLatencyMs: null,
-      lastError: "",
+      lastError: "Often replies in Chinese on short greetings",
+      lastCheckedAt: null,
+      successCount: 0,
+      failureCount: 0,
+    },
+    {
+      id: "opencode-v1",
+      name: "opencode (requires OpenCode client)",
+      type: "openai",
+      baseUrl: "https://opencode.ai/inference/openai/v1/chat/completions",
+      model: "mimo-v2.6-flash-free",
+      apiKey: "",
+      apiKeys: [],
+      envKeyName: "",
+      priority: 130,
+      enabled: false,
+      timeoutMs: 20000,
+      maxTokens: 800,
+      temperature: null,
+      lastStatus: "disabled",
+      lastLatencyMs: null,
+      lastError: "FreeUsageLimitError outside OpenCode client",
       lastCheckedAt: null,
       successCount: 0,
       failureCount: 0,
@@ -370,43 +370,80 @@ function createDefaultStore() {
   };
 }
 
+function repairLegacyDefaultProviders(list) {
+  return list.map((p) => {
+    if (!p || typeof p !== "object") return p;
+    const hasCustomKey =
+      (Array.isArray(p.apiKeys) && p.apiKeys.length > 0) ||
+      Boolean(String(p.apiKey || "").trim());
+    if (hasCustomKey) return p;
+
+    if (p.id === "kilo-openrouter" && !String(p.model || "").trim()) {
+      return { ...p, model: "kilo-auto/free", maxTokens: Math.max(Number(p.maxTokens) || 800, 1200) };
+    }
+    if (p.id === "kilo-gateway" && !String(p.model || "").trim()) {
+      return { ...p, model: "kilo-auto/free", maxTokens: Math.max(Number(p.maxTokens) || 800, 1200) };
+    }
+    if (p.id === "apisfreellm" && !String(p.model || "").trim()) {
+      return { ...p, model: "free-ai" };
+    }
+    if (p.id === "opencode-v1" && !String(p.model || "").trim()) {
+      return { ...p, model: "mimo-v2.6-flash-free", enabled: false, lastError: "FreeUsageLimitError outside OpenCode client" };
+    }
+    if (p.id === "ovh-mistral-nemo" && p.model === "Mistral-Nemo-Instruct-2407") {
+      return { ...p, name: "OVHcloud (Gemma 4 26B)", model: "gemma-4-26b-a4b" };
+    }
+    if (p.id === "pollinations-plain-fast" && p.model === "openai-fast") {
+      return { ...p, model: "" };
+    }
+    return p;
+  });
+}
+
+function normalizeLoadedStore(parsed) {
+  const defaults = createDefaultStore();
+  const safeParsed = parsed && typeof parsed === "object" ? parsed : {};
+  const mergedSettings = { ...defaults.settings, ...(safeParsed.settings || {}) };
+  if (
+    typeof mergedSettings.systemPrompt === "string" &&
+    mergedSettings.systemPrompt.startsWith(OLD_DEFAULT_PROMPT_PREFIX)
+  ) {
+    mergedSettings.systemPrompt = DEFAULT_SYSTEM_PROMPT;
+  }
+  const providers = Array.isArray(safeParsed.providers)
+    ? repairLegacyDefaultProviders(safeParsed.providers)
+    : defaults.providers;
+  return {
+    version: 3,
+    settings: mergedSettings,
+    providers,
+    users: safeParsed.users && typeof safeParsed.users === "object" ? safeParsed.users : {},
+    reports: Array.isArray(safeParsed.reports) ? safeParsed.reports : [],
+    logs: Array.isArray(safeParsed.logs) ? safeParsed.logs : [],
+    stats: { ...defaults.stats, ...(safeParsed.stats || {}) },
+  };
+}
+
 function loadStore() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   if (!fs.existsSync(STORE_FILE)) {
     const fresh = createDefaultStore();
-    saveStoreImmediate(fresh);
+    saveLocalFile(fresh);
     return fresh;
   }
   try {
     const raw = fs.readFileSync(STORE_FILE, "utf8");
     const parsed = JSON.parse(raw);
-    const defaults = createDefaultStore();
-    const mergedSettings = { ...defaults.settings, ...(parsed.settings || {}) };
-    if (
-      typeof mergedSettings.systemPrompt === "string" &&
-      mergedSettings.systemPrompt.startsWith(OLD_DEFAULT_PROMPT_PREFIX)
-    ) {
-      mergedSettings.systemPrompt = DEFAULT_SYSTEM_PROMPT;
-    }
-    return {
-      version: 2,
-      settings: mergedSettings,
-      providers: Array.isArray(parsed.providers) ? parsed.providers : defaults.providers,
-      users: parsed.users && typeof parsed.users === "object" ? parsed.users : {},
-      reports: Array.isArray(parsed.reports) ? parsed.reports : [],
-      logs: Array.isArray(parsed.logs) ? parsed.logs : [],
-      stats: { ...defaults.stats, ...(parsed.stats || {}) },
-    };
+    return normalizeLoadedStore(parsed);
   } catch (err) {
     console.error("Failed to parse store file, initializing defaults:", err.message);
     const fresh = createDefaultStore();
-    saveStoreImmediate(fresh);
+    saveLocalFile(fresh);
     return fresh;
   }
 }
 
-let saveTimer = null;
-function saveStoreImmediate(data) {
+function saveLocalFile(data) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const tmpFile = path.resolve(DATA_DIR, "rojkit-store.tmp");
   if (!tmpFile.startsWith(DATA_DIR + path.sep)) {
@@ -416,12 +453,172 @@ function saveStoreImmediate(data) {
   fs.renameSync(tmpFile, STORE_FILE);
 }
 
+let remoteSyncReady = false;
+let remoteSyncStatus = HAS_UPSTASH_REDIS ? "connecting" : "not_configured";
+let remoteSaveTimer = null;
+let remoteSaveInFlight = false;
+let remoteSavePending = false;
+let lastRemoteSyncAt = null;
+let lastRemoteError = "";
+
+async function fetchUpstash(pathname, options = {}) {
+  const fullUrl = `${UPSTASH_REDIS_REST_URL}${pathname}`;
+  await assertPublicHost(fullUrl);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10_000);
+  try {
+    const res = await fetch(fullUrl, {
+      ...options,
+      headers: {
+        Authorization: `Bearer ${UPSTASH_REDIS_REST_TOKEN}`,
+        ...(options.headers || {}),
+      },
+      redirect: "error",
+      signal: ctrl.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`Upstash HTTP ${res.status}`);
+    }
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function hydrateStoreFromRemote() {
+  if (!HAS_UPSTASH_REDIS) return;
+  try {
+    if (!UPSTASH_REDIS_REST_URL.startsWith("https://")) {
+      throw new Error("UPSTASH_REDIS_REST_URL must start with https://");
+    }
+    const resp = await fetchUpstash(`/get/${encodeURIComponent(UPSTASH_STORE_KEY)}`, { method: "GET" });
+    remoteSyncReady = true;
+    remoteSyncStatus = "connected";
+    lastRemoteError = "";
+    lastRemoteSyncAt = new Date().toISOString();
+    if (typeof resp?.result === "string" && resp.result.trim()) {
+      const parsed = JSON.parse(resp.result);
+      const hydrated = normalizeLoadedStore(parsed);
+      Object.assign(store, hydrated);
+      saveLocalFile(store);
+      console.log(`Loaded persistent store from Upstash Redis (${store.providers.length} providers).`);
+    } else {
+      console.log("Upstash Redis store empty — seeding initial store.");
+      await flushRemoteSave();
+    }
+  } catch (err) {
+    remoteSyncReady = false;
+    remoteSyncStatus = "error";
+    lastRemoteError = String(err.message || err).slice(0, 140);
+    console.error("Failed to load Upstash Redis store (will NOT overwrite remote):", lastRemoteError);
+  }
+}
+
+async function flushRemoteSave() {
+  if (!HAS_UPSTASH_REDIS || !remoteSyncReady) return;
+  if (remoteSaveInFlight) {
+    remoteSavePending = true;
+    return;
+  }
+  remoteSaveInFlight = true;
+  try {
+    const payload = JSON.stringify(store);
+    await fetchUpstash(`/set/${encodeURIComponent(UPSTASH_STORE_KEY)}`, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain; charset=utf-8" },
+      body: payload,
+    });
+    remoteSyncStatus = "connected";
+    lastRemoteSyncAt = new Date().toISOString();
+    lastRemoteError = "";
+  } catch (err) {
+    remoteSyncStatus = "error";
+    lastRemoteError = String(err.message || err).slice(0, 140);
+    console.error("Failed to save store to Upstash Redis:", lastRemoteError);
+  } finally {
+    remoteSaveInFlight = false;
+    if (remoteSavePending) {
+      remoteSavePending = false;
+      scheduleRemoteSave(500);
+    }
+  }
+}
+
+function scheduleRemoteSave(delayMs = 800) {
+  if (!HAS_UPSTASH_REDIS || !remoteSyncReady) return;
+  if (remoteSaveTimer) return;
+  remoteSaveTimer = setTimeout(() => {
+    remoteSaveTimer = null;
+    void flushRemoteSave();
+  }, delayMs);
+}
+
+function mergeEnvProviders() {
+  if (!EXTRA_PROVIDERS_JSON) return;
+  try {
+    const parsed = JSON.parse(EXTRA_PROVIDERS_JSON);
+    const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.providers) ? parsed.providers : [];
+    let added = 0;
+    for (const item of list) {
+      if (!item || typeof item !== "object" || store.providers.length >= MAX_PROVIDERS) continue;
+      const name = String(item.name || "").trim().slice(0, 80);
+      if (!name) continue;
+      const type = item.type === "pollinations_plain" ? "pollinations_plain" : "openai";
+      let baseUrl;
+      try {
+        baseUrl = normalizeProviderUrl(item.baseUrl, type);
+      } catch {
+        continue;
+      }
+      const id = String(item.id || "").trim() || `env-${hashSha256(name + "|" + baseUrl).toString("hex").slice(0, 10)}`;
+      if (store.providers.some((p) => p.id === id)) continue;
+      const rawTemp = item.temperature;
+      const parsedTemp = rawTemp === null || rawTemp === undefined || String(rawTemp).trim() === "" ? null : Number(rawTemp);
+      store.providers.push({
+        id,
+        name,
+        type,
+        baseUrl,
+        model: String(item.model || "").trim().slice(0, 120),
+        apiKey: "",
+        apiKeys: parseApiKeys([item.apiKeys || "", item.apiKey || ""]),
+        envKeyName: String(item.envKeyName || "").trim().slice(0, 60),
+        priority: Number.isFinite(Number(item.priority)) ? Number(item.priority) : 5,
+        enabled: item.enabled !== false,
+        timeoutMs: Math.max(5000, Math.min(60000, Number(item.timeoutMs) || 22000)),
+        maxTokens: Math.max(64, Math.min(4096, Number(item.maxTokens) || 800)),
+        temperature: parsedTemp !== null && Number.isFinite(parsedTemp) ? Math.max(0, Math.min(2, parsedTemp)) : null,
+        lastStatus: "unknown",
+        lastLatencyMs: null,
+        lastError: "",
+        lastCheckedAt: null,
+        successCount: 0,
+        failureCount: 0,
+      });
+      added += 1;
+    }
+    if (added > 0) {
+      saveStoreImmediate(store);
+      console.log(`Merged ${added} provider(s) from ROJKIT_EXTRA_PROVIDERS_JSON.`);
+    }
+  } catch (err) {
+    console.warn("Invalid ROJKIT_EXTRA_PROVIDERS_JSON skipped:", err.message);
+  }
+}
+
+let saveTimer = null;
+function saveStoreImmediate(data) {
+  saveLocalFile(data);
+  scheduleRemoteSave(150);
+}
+
 function scheduleSave() {
   if (saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
     try {
-      saveStoreImmediate(store);
+      saveLocalFile(store);
+      scheduleRemoteSave(1200);
     } catch (err) {
       console.error("Failed to persist store:", err.message);
     }
@@ -820,8 +1017,8 @@ function enforceRojKitIdentity(raw, userPrompt = "") {
     [/\bdeepseek[-\s]?[\w.]*\b/gi, "RojKit AI"],
     [/\bchatgpt\b/gi, "RojKit AI"],
     [/\bopenai\b/gi, "RojKit"],
-    [/\b(qwen|llama|mistral|gemini|claude|gemma|nemotron)[-\s]?[\d.]+[\w.-]*\b/gi, "RojKit AI"],
-    [/\b(pollinations|openrouter|apisfreellm|opencode|ovhcloud)\b/gi, "RojKit"],
+    [/\b(qwen|llama|mistral|gemini|claude|gemma|nemotron|solar[-\s]?mini|lfm[-\s]?\d)[-\s]?[\d.]+[\w.-]*\b/gi, "RojKit AI"],
+    [/\b(pollinations|openrouter|apisfreellm|opencode|ovhcloud|upstage|nvidia)\b/gi, "RojKit"],
   ];
 
   for (const [regex, replacement] of patterns) {
@@ -833,11 +1030,20 @@ function enforceRojKitIdentity(raw, userPrompt = "") {
   return cleaned;
 }
 
+function stripThinkTags(text) {
+  return String(text || "")
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/<think>[\s\S]*$/gi, "")
+    .trim();
+}
+
 function extractReplyText(rawBody) {
   const trimmed = String(rawBody || "").trim();
   if (!trimmed) return null;
   if (!trimmed.startsWith("{")) {
-    return trimmed.startsWith("<") ? null : trimmed;
+    if (trimmed.startsWith("<") && !trimmed.toLowerCase().startsWith("<think>")) return null;
+    const cleaned = stripThinkTags(trimmed);
+    return cleaned || null;
   }
   try {
     const json = JSON.parse(trimmed);
@@ -845,18 +1051,31 @@ function extractReplyText(rawBody) {
     if (choices.length > 0) {
       const first = choices[0];
       const msgContent = first?.message?.content;
-      if (typeof msgContent === "string" && msgContent.trim()) return msgContent.trim();
+      if (typeof msgContent === "string") {
+        const cleaned = stripThinkTags(msgContent);
+        if (cleaned) return cleaned;
+      }
       if (Array.isArray(msgContent)) {
-        const joined = msgContent
-          .map((part) => (typeof part?.text === "string" ? part.text : ""))
-          .join("")
-          .trim();
+        const joined = stripThinkTags(
+          msgContent
+            .map((part) => (typeof part?.text === "string" ? part.text : ""))
+            .join("")
+        );
         if (joined) return joined;
       }
-      if (typeof first?.text === "string" && first.text.trim()) return first.text.trim();
+      if (typeof first?.text === "string") {
+        const cleaned = stripThinkTags(first.text);
+        if (cleaned) return cleaned;
+      }
     }
-    if (typeof json.response === "string" && json.response.trim()) return json.response.trim();
-    if (typeof json.output === "string" && json.output.trim()) return json.output.trim();
+    if (typeof json.response === "string") {
+      const cleaned = stripThinkTags(json.response);
+      if (cleaned) return cleaned;
+    }
+    if (typeof json.output === "string") {
+      const cleaned = stripThinkTags(json.output);
+      if (cleaned) return cleaned;
+    }
     return null;
   } catch {
     return null;
@@ -915,8 +1134,10 @@ async function callProviderWithKey(provider, apiKey, { prompt, messages, systemP
     if (provider.type === "pollinations_plain") {
       const encodedPrompt = encodeURIComponent(prompt.slice(0, 1400));
       const encodedSystem = encodeURIComponent(systemPrompt || DEFAULT_SYSTEM_PROMPT);
-      const modelParam = provider.model ? `model=${encodeURIComponent(provider.model)}&` : "";
-      const url = `${provider.baseUrl.replace(/\/+$/, "")}/${encodedPrompt}?${modelParam}system=${encodedSystem}`;
+      const base = provider.baseUrl.replace(/\/+$/, "");
+      const modelStr = String(provider.model || "").trim();
+      const modelParam = modelStr ? `model=${encodeURIComponent(modelStr)}&` : "";
+      const url = `${base}/${encodedPrompt}?${modelParam}system=${encodedSystem}`;
       const headers = { Accept: "text/plain" };
       if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
       response = await fetch(url, {
@@ -925,6 +1146,26 @@ async function callProviderWithKey(provider, apiKey, { prompt, messages, systemP
         redirect: "error",
         signal: controller.signal,
       });
+      if (response.status === 400 && modelStr) {
+        const firstErr = await response.text();
+        if (/invalid model|alias|not found/i.test(firstErr)) {
+          response = await fetch(`${base}/${encodedPrompt}?system=${encodedSystem}`, {
+            method: "GET",
+            headers,
+            redirect: "error",
+            signal: controller.signal,
+          });
+        } else {
+          const latencyMs = Date.now() - startedAt;
+          const shortDetail = extractErrorDetail(firstErr, apiKey);
+          return {
+            ok: false,
+            status: response.status,
+            latencyMs,
+            error: shortDetail ? `HTTP 400: ${shortDetail}` : "HTTP 400",
+          };
+        }
+      }
     } else {
       const hostLower = new URL(provider.baseUrl).hostname.toLowerCase();
       const isSubq = hostLower === "api.subq.ai" || hostLower.endsWith(".subq.ai");
@@ -1035,7 +1276,7 @@ async function callProvider(provider, context) {
       return res;
     }
     const cd =
-      res.status === 429
+      res.status === 429 || res.status === 402
         ? 180_000
         : res.status === 401 || res.status === 403 || res.status === 404
           ? 300_000
@@ -1188,10 +1429,22 @@ app.use(
   })
 );
 
-app.use(express.json({ limit: "64kb" }));
+app.use(express.json({ limit: "256kb" }));
 
-// Static assets for Admin Panel
-app.use("/admin-assets", express.static(path.join(__dirname, "public"), { index: false }));
+// Static assets for Admin Panel (never cache so HTML & JS always stay in sync after deploys)
+app.use(
+  "/admin-assets",
+  express.static(path.join(__dirname, "public"), {
+    index: false,
+    etag: false,
+    lastModified: false,
+    setHeaders(res) {
+      res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+      res.set("Pragma", "no-cache");
+      res.set("Expires", "0");
+    },
+  })
+);
 
 // --- Cookie & CSRF Helpers ---
 function readCookie(req, name) {
@@ -1329,6 +1582,9 @@ app.get("/", (_req, res) => {
 });
 
 app.get("/admin", (_req, res) => {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.set("Pragma", "no-cache");
+  res.set("Expires", "0");
   res.sendFile(path.join(__dirname, "public", "admin.html"));
 });
 
@@ -1578,6 +1834,11 @@ app.get("/api/admin/overview", requireAdmin, (_req, res) => {
       firebaseProjectConfigured: Boolean(FIREBASE_PROJECT_ID),
       envAiModelApiKeySet: Boolean(ENV_AIMODELAPI_KEY),
       dataDir: DATA_DIR,
+      persistentStorage: HAS_UPSTASH_REDIS && remoteSyncReady,
+      storageMode: HAS_UPSTASH_REDIS ? `upstash_redis (${remoteSyncStatus})` : "ephemeral_local_disk",
+      lastRemoteSyncAt,
+      lastRemoteError,
+      envExtraProvidersSet: Boolean(EXTRA_PROVIDERS_JSON),
       utcDateKey: today,
       resetsAtUtc: nextUtcMidnightIso(),
     },
@@ -1586,14 +1847,14 @@ app.get("/api/admin/overview", requireAdmin, (_req, res) => {
 
 app.patch("/api/admin/settings", requireAdmin, (req, res) => {
   const body = req.body || {};
-  if (body.dailyLimit !== undefined) {
+  if (body.dailyLimit !== undefined && String(body.dailyLimit).trim() !== "") {
     const val = Number(body.dailyLimit);
     if (!Number.isInteger(val) || val < 1 || val > 500) {
       return res.status(400).json({ error: "Daily limit must be a whole number between 1 and 500." });
     }
     store.settings.dailyLimit = val;
   }
-  if (body.maxPromptChars !== undefined) {
+  if (body.maxPromptChars !== undefined && String(body.maxPromptChars).trim() !== "") {
     const val = Number(body.maxPromptChars);
     if (!Number.isInteger(val) || val < 100 || val > 8000) {
       return res.status(400).json({ error: "Max prompt chars must be between 100 and 8000." });
@@ -1637,6 +1898,9 @@ app.get("/api/admin/providers", requireAdmin, (_req, res) => {
 
 app.post("/api/admin/providers", requireAdmin, (req, res) => {
   try {
+    if (store.providers.length >= MAX_PROVIDERS) {
+      return res.status(400).json({ error: `Maximum of ${MAX_PROVIDERS} providers reached.` });
+    }
     const body = req.body || {};
     const name = String(body.name || "").trim().slice(0, 80);
     if (!name) return res.status(400).json({ error: "Provider name is required." });
@@ -1644,15 +1908,31 @@ app.post("/api/admin/providers", requireAdmin, (req, res) => {
     const type = body.type === "pollinations_plain" ? "pollinations_plain" : "openai";
     const baseUrl = normalizeProviderUrl(body.baseUrl, type);
     const model = String(body.model || "").trim().slice(0, 120);
-    const apiKeys = parseApiKeys([body.apiKeys || "", body.apiKey || ""]);
-    const priority = Number.isFinite(Number(body.priority)) ? Number(body.priority) : 50;
-    const timeoutMs = Math.max(5000, Math.min(60000, Number(body.timeoutMs) || 22000));
-    const maxTokens = Math.max(64, Math.min(4096, Number(body.maxTokens) || 800));
+    const apiKeys = parseApiKeys([
+      ...(Array.isArray(body.apiKeys) ? body.apiKeys : [body.apiKeys || ""]),
+      body.apiKey || "",
+    ]);
+    const hasPriority = body.priority !== undefined && String(body.priority).trim() !== "";
+    const priority = hasPriority && Number.isFinite(Number(body.priority)) ? Number(body.priority) : 50;
+    const hasTimeout = body.timeoutMs !== undefined && String(body.timeoutMs).trim() !== "";
+    const timeoutMs =
+      hasTimeout && Number.isFinite(Number(body.timeoutMs))
+        ? Math.max(5000, Math.min(60000, Number(body.timeoutMs)))
+        : 22000;
+    const hasMaxTokens = body.maxTokens !== undefined && String(body.maxTokens).trim() !== "";
+    const maxTokens =
+      hasMaxTokens && Number.isFinite(Number(body.maxTokens))
+        ? Math.max(64, Math.min(4096, Number(body.maxTokens)))
+        : 800;
     const rawTemp = body.temperature;
-    const temperature =
-      rawTemp === null || rawTemp === undefined || String(rawTemp).trim() === ""
-        ? null
-        : Math.max(0, Math.min(2, Number(rawTemp)));
+    let temperature = null;
+    if (rawTemp !== null && rawTemp !== undefined && String(rawTemp).trim() !== "") {
+      const parsedTemp = Number(rawTemp);
+      if (!Number.isFinite(parsedTemp) || parsedTemp < 0 || parsedTemp > 2) {
+        return res.status(400).json({ error: "Temperature must be a number between 0 and 2 (or leave blank for auto)." });
+      }
+      temperature = parsedTemp;
+    }
 
     const id = `custom-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
     const provider = {
@@ -1704,29 +1984,33 @@ app.patch("/api/admin/providers/:id", requireAdmin, (req, res) => {
     if (body.model !== undefined) {
       provider.model = String(body.model).trim().slice(0, 120);
     }
-    if (body.priority !== undefined && Number.isFinite(Number(body.priority))) {
+    if (body.priority !== undefined && String(body.priority).trim() !== "" && Number.isFinite(Number(body.priority))) {
       provider.priority = Number(body.priority);
     }
     if (body.enabled !== undefined) {
       provider.enabled = Boolean(body.enabled);
     }
-    if (body.timeoutMs !== undefined && Number.isFinite(Number(body.timeoutMs))) {
+    if (body.timeoutMs !== undefined && String(body.timeoutMs).trim() !== "" && Number.isFinite(Number(body.timeoutMs))) {
       provider.timeoutMs = Math.max(5000, Math.min(60000, Number(body.timeoutMs)));
     }
-    if (body.maxTokens !== undefined && Number.isFinite(Number(body.maxTokens))) {
+    if (body.maxTokens !== undefined && String(body.maxTokens).trim() !== "" && Number.isFinite(Number(body.maxTokens))) {
       provider.maxTokens = Math.max(64, Math.min(4096, Number(body.maxTokens)));
     }
     if (body.temperature !== undefined) {
       if (body.temperature === null || String(body.temperature).trim() === "") {
         provider.temperature = null;
-      } else if (Number.isFinite(Number(body.temperature))) {
-        provider.temperature = Math.max(0, Math.min(2, Number(body.temperature)));
+      } else {
+        const parsedTemp = Number(body.temperature);
+        if (!Number.isFinite(parsedTemp) || parsedTemp < 0 || parsedTemp > 2) {
+          return res.status(400).json({ error: "Temperature must be between 0 and 2 (or leave blank for auto)." });
+        }
+        provider.temperature = parsedTemp;
       }
     }
     if (body.clearApiKey === true) {
       provider.apiKey = "";
       provider.apiKeys = [];
-    } else if (body.appendApiKeys && String(body.appendApiKeys).trim() !== "") {
+    } else if (body.appendApiKeys !== undefined && String(Array.isArray(body.appendApiKeys) ? body.appendApiKeys.join(",") : body.appendApiKeys).trim() !== "") {
       const existing = parseApiKeys([
         ...(Array.isArray(provider.apiKeys) ? provider.apiKeys : []),
         provider.apiKey || "",
@@ -1734,7 +2018,7 @@ app.patch("/api/admin/providers/:id", requireAdmin, (req, res) => {
       const added = parseApiKeys(body.appendApiKeys);
       provider.apiKey = "";
       provider.apiKeys = parseApiKeys([...existing, ...added]);
-    } else if (body.apiKeys !== undefined && String(body.apiKeys).trim() !== "") {
+    } else if (body.apiKeys !== undefined && String(Array.isArray(body.apiKeys) ? body.apiKeys.join(",") : body.apiKeys).trim() !== "") {
       provider.apiKey = "";
       provider.apiKeys = parseApiKeys(body.apiKeys);
     } else if (typeof body.apiKey === "string" && body.apiKey.trim() !== "") {
@@ -1744,6 +2028,7 @@ app.patch("/api/admin/providers/:id", requireAdmin, (req, res) => {
     for (const keyId of [...keyCooldownUntilMs.keys()]) {
       if (keyId.startsWith(`${provider.id}:`)) keyCooldownUntilMs.delete(keyId);
     }
+    keyCursorMap.delete(provider.id);
     cooldownUntilMs.delete(provider.id);
     saveStoreImmediate(store);
     res.json({ ok: true, provider: sanitizeProviderForAdmin(provider) });
@@ -1757,6 +2042,10 @@ app.delete("/api/admin/providers/:id", requireAdmin, (req, res) => {
   if (idx === -1) return res.status(404).json({ error: "Provider not found." });
   store.providers.splice(idx, 1);
   cooldownUntilMs.delete(req.params.id);
+  keyCursorMap.delete(req.params.id);
+  for (const keyId of [...keyCooldownUntilMs.keys()]) {
+    if (keyId.startsWith(`${req.params.id}:`)) keyCooldownUntilMs.delete(keyId);
+  }
   saveStoreImmediate(store);
   res.json({ ok: true });
 });
@@ -1851,26 +2140,156 @@ app.delete("/api/admin/logs", requireAdmin, (_req, res) => {
   res.json({ ok: true });
 });
 
-// Safe config export (excludes raw API keys so backup files never leak secrets)
-app.get("/api/admin/export", requireAdmin, (_req, res) => {
+// Export config backup (raw API keys excluded unless ?includeKeys=1 is explicitly requested by admin)
+app.get("/api/admin/export", requireAdmin, (req, res) => {
+  const includeKeys = req.query.includeKeys === "1";
+  res.set("Cache-Control", "no-store");
   res.json({
     exportedAt: new Date().toISOString(),
+    includesApiKeys: includeKeys,
     settings: store.settings,
-    providers: store.providers.map((p) => ({
-      id: p.id,
-      name: p.name,
-      type: p.type,
-      baseUrl: p.baseUrl,
-      model: p.model || "",
-      priority: p.priority,
-      enabled: p.enabled,
-      timeoutMs: p.timeoutMs,
-      maxTokens: p.maxTokens,
-      temperature: p.temperature,
-      envKeyName: p.envKeyName || "",
-      hadApiKey: Boolean((p.apiKey || "").trim()),
-    })),
+    providers: store.providers.map((p) => {
+      const directKeys = parseApiKeys([
+        ...(Array.isArray(p.apiKeys) ? p.apiKeys : []),
+        p.apiKey || "",
+      ]);
+      const base = {
+        id: p.id,
+        name: p.name,
+        type: p.type,
+        baseUrl: p.baseUrl,
+        model: p.model || "",
+        priority: p.priority,
+        enabled: p.enabled,
+        timeoutMs: p.timeoutMs,
+        maxTokens: p.maxTokens,
+        temperature: typeof p.temperature === "number" ? p.temperature : null,
+        envKeyName: p.envKeyName || "",
+        hadApiKey: effectiveProviderKeys(p).length > 0,
+        keyCount: effectiveProviderKeys(p).length,
+      };
+      if (includeKeys && directKeys.length > 0) {
+        base.apiKeys = directKeys;
+      }
+      return base;
+    }),
   });
+});
+
+// Restore settings and/or providers from an exported JSON backup
+app.post("/api/admin/import", requireAdmin, (req, res) => {
+  try {
+    const body = req.body || {};
+    const incomingProviders = Array.isArray(body.providers) ? body.providers : [];
+    const mode = body.mode === "replace" ? "replace" : "merge";
+
+    if (body.settings && typeof body.settings === "object") {
+      const s = body.settings;
+      if (s.dailyLimit !== undefined && Number.isInteger(Number(s.dailyLimit))) {
+        store.settings.dailyLimit = Math.max(1, Math.min(500, Number(s.dailyLimit)));
+      }
+      if (s.maxPromptChars !== undefined && Number.isInteger(Number(s.maxPromptChars))) {
+        store.settings.maxPromptChars = Math.max(100, Math.min(8000, Number(s.maxPromptChars)));
+      }
+      if (s.maintenanceMode !== undefined) {
+        store.settings.maintenanceMode = Boolean(s.maintenanceMode);
+      }
+      if (typeof s.systemPrompt === "string" && s.systemPrompt.trim()) {
+        store.settings.systemPrompt = s.systemPrompt.trim().slice(0, 2000);
+      }
+      if (typeof s.busyMessage === "string" && s.busyMessage.trim()) {
+        store.settings.busyMessage = s.busyMessage.trim().slice(0, 300);
+      }
+      if (typeof s.dailyLimitMessage === "string" && s.dailyLimitMessage.trim()) {
+        store.settings.dailyLimitMessage = s.dailyLimitMessage.trim().slice(0, 300);
+      }
+    }
+
+    const sanitizedList = [];
+    for (const item of incomingProviders.slice(0, MAX_PROVIDERS)) {
+      if (!item || typeof item !== "object") continue;
+      const name = String(item.name || "").trim().slice(0, 80);
+      if (!name) continue;
+      const type = item.type === "pollinations_plain" ? "pollinations_plain" : "openai";
+      const baseUrl = normalizeProviderUrl(item.baseUrl, type);
+      const id =
+        String(item.id || "").trim().slice(0, 80) ||
+        `custom-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
+      const rawTemp = item.temperature;
+      const parsedTemp =
+        rawTemp === null || rawTemp === undefined || String(rawTemp).trim() === ""
+          ? null
+          : Number(rawTemp);
+      sanitizedList.push({
+        id,
+        name,
+        type,
+        baseUrl,
+        model: String(item.model || "").trim().slice(0, 120),
+        apiKey: "",
+        apiKeys: parseApiKeys([
+          ...(Array.isArray(item.apiKeys) ? item.apiKeys : [item.apiKeys || ""]),
+          item.apiKey || "",
+        ]),
+        envKeyName: String(item.envKeyName || "").trim().slice(0, 60),
+        priority: Number.isFinite(Number(item.priority)) ? Number(item.priority) : 50,
+        enabled: item.enabled !== false,
+        timeoutMs: Math.max(5000, Math.min(60000, Number(item.timeoutMs) || 22000)),
+        maxTokens: Math.max(64, Math.min(4096, Number(item.maxTokens) || 800)),
+        temperature:
+          parsedTemp !== null && Number.isFinite(parsedTemp)
+            ? Math.max(0, Math.min(2, parsedTemp))
+            : null,
+        lastStatus: "unknown",
+        lastLatencyMs: null,
+        lastError: "",
+        lastCheckedAt: null,
+        successCount: 0,
+        failureCount: 0,
+      });
+    }
+
+    let importedCount = 0;
+    if (mode === "replace" && sanitizedList.length > 0) {
+      store.providers = sanitizedList;
+      cooldownUntilMs.clear();
+      keyCooldownUntilMs.clear();
+      keyCursorMap.clear();
+      importedCount = sanitizedList.length;
+    } else {
+      for (const incoming of sanitizedList) {
+        const existing = store.providers.find((p) => p.id === incoming.id);
+        if (existing) {
+          existing.name = incoming.name;
+          existing.type = incoming.type;
+          existing.baseUrl = incoming.baseUrl;
+          existing.model = incoming.model;
+          existing.priority = incoming.priority;
+          existing.enabled = incoming.enabled;
+          existing.timeoutMs = incoming.timeoutMs;
+          existing.maxTokens = incoming.maxTokens;
+          existing.temperature = incoming.temperature;
+          if (incoming.apiKeys.length > 0) {
+            existing.apiKey = "";
+            existing.apiKeys = incoming.apiKeys;
+          }
+          importedCount += 1;
+        } else if (store.providers.length < MAX_PROVIDERS) {
+          store.providers.push(incoming);
+          importedCount += 1;
+        }
+      }
+    }
+
+    saveStoreImmediate(store);
+    res.json({
+      ok: true,
+      importedProviders: importedCount,
+      totalProviders: store.providers.length,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || "Invalid backup JSON." });
+  }
 });
 
 app.use((err, _req, res, _next) => {
@@ -1881,37 +2300,48 @@ app.use((err, _req, res, _next) => {
   return res.status(500).json({ error: "Internal server error." });
 });
 
-app.listen(PORT, () => {
-  console.log(`RojKit AI backend running on port ${PORT}`);
-  console.log(`Admin panel available at /admin`);
-  console.log(`Keep-alive endpoint available at /ping`);
-  console.log(`Firebase Auth verification: ${FIREBASE_PROJECT_ID ? "enabled" : "MISSING FIREBASE_PROJECT_ID"}`);
-  console.log(`Admin password configured: ${ADMIN_PASSWORD ? "yes" : "MISSING ADMIN_PASSWORD"}`);
+async function bootstrap() {
+  await hydrateStoreFromRemote();
+  mergeEnvProviders();
 
-  // Optional self-keep-alive ping (set KEEP_ALIVE_URL=https://your-service.onrender.com/ping)
-  // Note: For most reliable 24/7 uptime on Render free tier, also add an external free ping on cron-job.org / UptimeRobot.
-  if (KEEP_ALIVE_URL) {
-    try {
-      const targetUrl = new URL(KEEP_ALIVE_URL);
-      if (targetUrl.protocol === "https:") {
-        const pingTarget = targetUrl.pathname === "/" ? `${targetUrl.origin}/ping` : targetUrl.toString();
-        const timer = setInterval(async () => {
-          try {
-            await assertPublicHost(pingTarget);
-            const ctrl = new AbortController();
-            const t = setTimeout(() => ctrl.abort(), 10_000);
-            await fetch(pingTarget, { method: "GET", signal: ctrl.signal, redirect: "error" }).finally(() =>
-              clearTimeout(t)
-            );
-          } catch {
-            // Silent ignore on transient network hiccup
-          }
-        }, KEEP_ALIVE_INTERVAL_MS);
-        timer.unref();
-        console.log(`Self keep-alive enabled every 13m -> ${pingTarget}`);
+  app.listen(PORT, () => {
+    console.log(`RojKit AI backend running on port ${PORT}`);
+    console.log(`Admin panel available at /admin`);
+    console.log(`Keep-alive endpoint available at /ping`);
+    console.log(`Firebase Auth verification: ${FIREBASE_PROJECT_ID ? "enabled" : "MISSING FIREBASE_PROJECT_ID"}`);
+    console.log(`Admin password configured: ${ADMIN_PASSWORD ? "yes" : "MISSING ADMIN_PASSWORD"}`);
+    console.log(`Persistent storage: ${HAS_UPSTASH_REDIS ? `Upstash Redis (${remoteSyncStatus})` : "local disk (ephemeral on Render free tier)"}`);
+
+    // Optional self-keep-alive ping (set KEEP_ALIVE_URL=https://your-service.onrender.com/ping)
+    // Note: For most reliable 24/7 uptime on Render free tier, also add an external free ping on cron-job.org / UptimeRobot.
+    if (KEEP_ALIVE_URL) {
+      try {
+        const targetUrl = new URL(KEEP_ALIVE_URL);
+        if (targetUrl.protocol === "https:") {
+          const pingTarget = targetUrl.pathname === "/" ? `${targetUrl.origin}/ping` : targetUrl.toString();
+          const timer = setInterval(async () => {
+            try {
+              await assertPublicHost(pingTarget);
+              const ctrl = new AbortController();
+              const t = setTimeout(() => ctrl.abort(), 10_000);
+              await fetch(pingTarget, { method: "GET", signal: ctrl.signal, redirect: "error" }).finally(() =>
+                clearTimeout(t)
+              );
+            } catch {
+              // Silent ignore on transient network hiccup
+            }
+          }, KEEP_ALIVE_INTERVAL_MS);
+          timer.unref();
+          console.log(`Self keep-alive enabled every 13m -> ${pingTarget}`);
+        }
+      } catch {
+        console.warn("Invalid KEEP_ALIVE_URL skipped.");
       }
-    } catch {
-      console.warn("Invalid KEEP_ALIVE_URL skipped.");
     }
-  }
+  });
+}
+
+bootstrap().catch((err) => {
+  console.error("Fatal startup error:", err);
+  process.exit(1);
 });

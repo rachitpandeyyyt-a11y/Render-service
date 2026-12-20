@@ -95,9 +95,24 @@
     const cfg = data.settings || {};
     const info = data.serverInfo || {};
 
+    const storageTag = info.persistentStorage ? "Cloud Synced" : "Temporary Disk";
     $("headerSub").textContent =
-      `Active: ${s.enabledProviders}/${s.totalProviders} providers • Firebase Auth: ${info.firebaseProjectConfigured ? "Connected" : "Missing"} • Limit: ${cfg.dailyLimit}/day`;
+      `Active: ${s.enabledProviders}/${s.totalProviders} providers • Storage: ${storageTag} • Firebase Auth: ${info.firebaseProjectConfigured ? "Connected" : "Missing"} • Limit: ${cfg.dailyLimit}/day`;
     $("serverBadge").textContent = `UTC ${info.utcDateKey || ""}`;
+
+    const banner = $("storageBanner");
+    const bannerText = $("storageBannerText");
+    if (banner && bannerText) {
+      if (info.persistentStorage) {
+        banner.className = "storage-banner ok";
+        bannerText.textContent = "Permanent storage connected (Upstash Redis). Providers & API keys stay safe across GitHub pushes and Render restarts.";
+      } else {
+        banner.className = "storage-banner warn";
+        const errHint = info.lastRemoteError ? ` (Redis error: ${info.lastRemoteError})` : "";
+        bannerText.textContent =
+          `Render Free disk resets on every GitHub push / redeploy${errHint}. Click "Backup w/ Keys" to save a JSON backup (or add free UPSTASH_REDIS_REST_URL & UPSTASH_REDIS_REST_TOKEN in Render env for permanent auto-save).`;
+      }
+    }
 
     const grid = $("statsGrid");
     grid.replaceChildren();
@@ -234,27 +249,42 @@
   }
 
   function openEditModal(p) {
-    $("editProvId").value = p.id;
-    $("editProvName").value = p.name;
-    $("editProvType").value = p.type;
-    $("editProvPriority").value = p.priority;
-    $("editProvUrl").value = p.baseUrl;
-    $("editProvModel").value = p.model || "";
-    $("editProvTimeout").value = p.timeoutMs || 22000;
-    $("editProvMaxTokens").value = p.maxTokens || 800;
-    $("editProvTemp").value = typeof p.temperature === "number" ? p.temperature : "";
-    $("editProvKey").value = "";
-    $("editAppendKeys").checked = true;
-    $("editClearKey").checked = false;
-    $("editProvEnabled").checked = Boolean(p.enabled);
-    $("editProvKeyHint").textContent = p.hasApiKey
-      ? `Saved (${p.keyCount}): ${Array.isArray(p.apiKeysMasked) ? p.apiKeysMasked.join(", ") : p.apiKeyMasked} (source: ${p.apiKeySource})`
-      : "No API keys currently set (keyless).";
-    $("editModal").classList.remove("hidden");
+    try {
+      $("editProvId").value = p.id || "";
+      $("editProvName").value = p.name || "";
+      $("editProvType").value = p.type === "pollinations_plain" ? "pollinations_plain" : "openai";
+      $("editProvPriority").value = p.priority ?? 5;
+      $("editProvUrl").value = p.baseUrl || "";
+      $("editProvModel").value = p.model || "";
+      $("editProvTimeout").value = p.timeoutMs || 22000;
+      $("editProvMaxTokens").value = p.maxTokens || 800;
+      $("editProvTemp").value = typeof p.temperature === "number" ? p.temperature : "";
+      $("editProvKey").value = "";
+      $("editProvKey").disabled = false;
+      const appendEl = $("editAppendKeys");
+      if (appendEl) {
+        appendEl.checked = true;
+        appendEl.disabled = false;
+      }
+      const clearEl = $("editClearKey");
+      if (clearEl) clearEl.checked = false;
+      $("editProvEnabled").checked = Boolean(p.enabled);
+      $("editProvKeyHint").textContent = p.hasApiKey
+        ? `Saved (${p.keyCount || 1}): ${Array.isArray(p.apiKeysMasked) ? p.apiKeysMasked.join(", ") : p.apiKeyMasked} (source: ${p.apiKeySource})`
+        : "No API keys currently set (keyless).";
+      const errEl = $("editModalError");
+      if (errEl) {
+        errEl.textContent = "";
+        errEl.classList.add("hidden");
+      }
+      $("editModal").classList.remove("hidden");
+    } catch (err) {
+      showToast(`Could not open editor: ${err.message}`, "err");
+    }
   }
 
   function closeEditModal() {
-    $("editModal").classList.add("hidden");
+    $("editModal")?.classList.add("hidden");
   }
 
   async function loadUsers() {
@@ -430,21 +460,68 @@
   $("logoutBtn").addEventListener("click", () => logout("Signed out."));
   $("refreshAllBtn").addEventListener("click", loadAll);
 
-  $("exportBtn").addEventListener("click", async () => {
+  async function downloadBackup(includeKeys) {
     try {
-      const data = await apiFetch("/api/admin/export");
+      if (
+        includeKeys &&
+        !window.confirm(
+          "This JSON file will include your RAW API keys so you can restore everything after a Render push.\n\nKeep this file private and NEVER upload it to GitHub!\n\nContinue?"
+        )
+      ) {
+        return;
+      }
+      const data = await apiFetch(includeKeys ? "/api/admin/export?includeKeys=1" : "/api/admin/export");
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `rojkit-ai-config-${new Date().toISOString().slice(0, 10)}.json`;
+      const suffix = includeKeys ? "full-backup" : "config";
+      a.download = `rojkit-ai-${suffix}-${new Date().toISOString().slice(0, 10)}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      showToast("Config exported (raw API keys excluded).", "ok");
+      showToast(
+        includeKeys ? "Full backup downloaded (keep it private!)." : "Config exported (raw API keys excluded).",
+        "ok"
+      );
     } catch (err) {
       showToast(err.message, "err");
+    }
+  }
+
+  $("exportBtn").addEventListener("click", () => downloadBackup(false));
+  $("exportFullBtn")?.addEventListener("click", () => downloadBackup(true));
+
+  $("importBackupBtn")?.addEventListener("click", () => {
+    const input = $("importFileInput");
+    if (input) {
+      input.value = "";
+      input.click();
+    }
+  });
+
+  $("importFileInput")?.addEventListener("change", async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      if (!parsed || (!Array.isArray(parsed.providers) && !parsed.settings)) {
+        throw new Error("Invalid backup file format.");
+      }
+      const ok = window.confirm(
+        `Found ${Array.isArray(parsed.providers) ? parsed.providers.length : 0} provider(s) in backup.\n\nRestore & merge these providers/settings into your current setup?`
+      );
+      if (!ok) return;
+      const res = await apiFetch("/api/admin/import", {
+        method: "POST",
+        body: JSON.stringify({ ...parsed, mode: "merge" }),
+      });
+      showToast(`Restored ${res.importedProviders} provider(s). Total: ${res.totalProviders}.`, "ok");
+      await loadAll();
+    } catch (err) {
+      showToast(`Restore failed: ${err.message}`, "err");
     }
   });
 
@@ -462,16 +539,19 @@
   $("settingsForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
+      const payload = {
+        maintenanceMode: $("maintenanceInput").checked,
+        systemPrompt: $("systemPromptInput").value,
+        busyMessage: $("busyMessageInput").value,
+        dailyLimitMessage: $("limitMessageInput").value,
+      };
+      const dailyRaw = $("dailyLimitInput").value.trim();
+      const maxRaw = $("maxCharsInput").value.trim();
+      if (dailyRaw !== "") payload.dailyLimit = Number(dailyRaw);
+      if (maxRaw !== "") payload.maxPromptChars = Number(maxRaw);
       await apiFetch("/api/admin/settings", {
         method: "PATCH",
-        body: JSON.stringify({
-          dailyLimit: Number($("dailyLimitInput").value),
-          maxPromptChars: Number($("maxCharsInput").value),
-          maintenanceMode: $("maintenanceInput").checked,
-          systemPrompt: $("systemPromptInput").value,
-          busyMessage: $("busyMessageInput").value,
-          dailyLimitMessage: $("limitMessageInput").value,
-        }),
+        body: JSON.stringify(payload),
       });
       showToast("Global settings saved.", "ok");
       await loadOverview();
@@ -480,19 +560,49 @@
     }
   });
 
+  function showInlineError(id, msg) {
+    const el = $(id);
+    if (el) {
+      el.textContent = String(msg || "");
+      el.classList.toggle("hidden", !msg);
+    }
+  }
+
   $("addProviderForm").addEventListener("submit", async (e) => {
     e.preventDefault();
+    showInlineError("addProviderError", "");
+    const name = $("newProvName").value.trim();
+    const baseUrl = $("newProvUrl").value.trim();
+    const tempRaw = $("newProvTemp").value.trim();
+    const prioRaw = $("newProvPriority").value.trim();
+    if (!name) {
+      showInlineError("addProviderError", "Provider name is required.");
+      return;
+    }
+    if (!/^https:\/\/\S+/i.test(baseUrl)) {
+      showInlineError("addProviderError", "Base URL must start with https://");
+      return;
+    }
+    if (tempRaw !== "" && (!Number.isFinite(Number(tempRaw)) || Number(tempRaw) < 0 || Number(tempRaw) > 2)) {
+      showInlineError("addProviderError", "Temperature must be between 0 and 2, or leave blank for auto.");
+      return;
+    }
+    const submitBtn = $("addProvSubmitBtn");
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Adding...";
+    }
     try {
       await apiFetch("/api/admin/providers", {
         method: "POST",
         body: JSON.stringify({
-          name: $("newProvName").value,
+          name,
           type: $("newProvType").value,
-          baseUrl: $("newProvUrl").value,
-          model: $("newProvModel").value,
+          baseUrl,
+          model: $("newProvModel").value.trim(),
           apiKeys: $("newProvKey").value,
-          priority: Number($("newProvPriority").value),
-          temperature: $("newProvTemp").value.trim() === "" ? null : Number($("newProvTemp").value),
+          priority: prioRaw === "" ? 5 : Number(prioRaw),
+          temperature: tempRaw === "" ? null : Number(tempRaw),
           enabled: true,
         }),
       });
@@ -502,29 +612,94 @@
       await loadProviders();
       await loadOverview();
     } catch (err) {
+      showInlineError("addProviderError", err.message);
       showToast(err.message, "err");
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Add Provider";
+      }
+    }
+  });
+
+  $("editClearKey")?.addEventListener("change", () => {
+    const clear = $("editClearKey").checked;
+    if ($("editProvKey")) $("editProvKey").disabled = clear;
+    if ($("editAppendKeys")) $("editAppendKeys").disabled = clear;
+  });
+
+  $("editProvKey")?.addEventListener("input", () => {
+    if ($("editProvKey").value.trim() && $("editClearKey")?.checked) {
+      $("editClearKey").checked = false;
+      $("editProvKey").disabled = false;
+      if ($("editAppendKeys")) $("editAppendKeys").disabled = false;
     }
   });
 
   $("editProviderForm").addEventListener("submit", async (e) => {
     e.preventDefault();
+    showInlineError("editModalError", "");
     const id = $("editProvId").value;
+    const name = $("editProvName").value.trim();
+    const baseUrl = $("editProvUrl").value.trim();
+    const prioRaw = $("editProvPriority").value.trim();
+    const timeoutRaw = $("editProvTimeout").value.trim();
+    const maxTokensRaw = $("editProvMaxTokens").value.trim();
+    const tempRaw = $("editProvTemp").value.trim();
     const rawKeys = $("editProvKey").value.trim();
-    const appendMode = $("editAppendKeys").checked;
+    const appendMode = $("editAppendKeys") ? $("editAppendKeys").checked : true;
+    const clearKey = $("editClearKey") ? $("editClearKey").checked : false;
+
+    if (!id) {
+      showInlineError("editModalError", "Missing provider ID. Close and reopen Edit.");
+      return;
+    }
+    if (!name) {
+      showInlineError("editModalError", "Provider name cannot be empty.");
+      return;
+    }
+    if (!/^https:\/\/\S+/i.test(baseUrl)) {
+      showInlineError("editModalError", "Base URL must start with https://");
+      return;
+    }
+    if (tempRaw !== "" && (!Number.isFinite(Number(tempRaw)) || Number(tempRaw) < 0 || Number(tempRaw) > 2)) {
+      showInlineError("editModalError", "Temperature must be between 0 and 2, or leave blank for auto.");
+      return;
+    }
+    if (timeoutRaw !== "" && (!Number.isFinite(Number(timeoutRaw)) || Number(timeoutRaw) < 5000 || Number(timeoutRaw) > 60000)) {
+      showInlineError("editModalError", "Timeout must be between 5000 and 60000 ms.");
+      return;
+    }
+    if (maxTokensRaw !== "" && (!Number.isFinite(Number(maxTokensRaw)) || Number(maxTokensRaw) < 64 || Number(maxTokensRaw) > 4096)) {
+      showInlineError("editModalError", "Max Tokens must be between 64 and 4096.");
+      return;
+    }
+
+    const saveBtn = $("saveEditBtn");
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = "Saving...";
+    }
     try {
       const payload = {
-        name: $("editProvName").value,
+        name,
         type: $("editProvType").value,
-        baseUrl: $("editProvUrl").value,
-        model: $("editProvModel").value,
-        priority: Number($("editProvPriority").value),
-        timeoutMs: Number($("editProvTimeout").value),
-        maxTokens: Number($("editProvMaxTokens").value),
-        temperature: $("editProvTemp").value.trim() === "" ? null : Number($("editProvTemp").value),
-        clearApiKey: $("editClearKey").checked,
+        baseUrl,
+        model: $("editProvModel").value.trim(),
+        temperature: tempRaw === "" ? null : Number(tempRaw),
+        clearApiKey: clearKey,
         enabled: $("editProvEnabled").checked,
       };
-      if (rawKeys && !$("editClearKey").checked) {
+      if (prioRaw !== "" && Number.isFinite(Number(prioRaw))) {
+        payload.priority = Number(prioRaw);
+      }
+      if (timeoutRaw !== "" && Number.isFinite(Number(timeoutRaw))) {
+        payload.timeoutMs = Number(timeoutRaw);
+      }
+      if (maxTokensRaw !== "" && Number.isFinite(Number(maxTokensRaw))) {
+        payload.maxTokens = Number(maxTokensRaw);
+      }
+      if (rawKeys && !clearKey) {
         if (appendMode) payload.appendApiKeys = rawKeys;
         else payload.apiKeys = rawKeys;
       }
@@ -537,7 +712,13 @@
       await loadProviders();
       await loadOverview();
     } catch (err) {
+      showInlineError("editModalError", err.message);
       showToast(err.message, "err");
+    } finally {
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = "Save Changes";
+      }
     }
   });
 
@@ -545,6 +726,11 @@
   $("cancelEditBtn").addEventListener("click", closeEditModal);
   $("editModal").addEventListener("click", (e) => {
     if (e.target === $("editModal")) closeEditModal();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("editModal").classList.contains("hidden")) {
+      closeEditModal();
+    }
   });
 
   $("userSearchBtn").addEventListener("click", loadUsers);
@@ -574,6 +760,9 @@
       });
       if (res.ok) {
         showApp();
+      } else if (res.status === 503) {
+        const data = await res.json().catch(() => ({}));
+        showInlineError("loginError", data.error || "Server configuration incomplete.");
       }
     } catch {
       // stay on login form
