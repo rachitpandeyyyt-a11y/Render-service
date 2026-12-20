@@ -334,7 +334,8 @@
     <nav class="tabs" role="tablist">
       <button class="tab-btn active" data-tab="overview" type="button">Overview &amp; Settings</button>
       <button class="tab-btn" data-tab="providers" type="button">AI Providers</button>
-      <button class="tab-btn" data-tab="users" type="button">Users &amp; Quota</button>
+      <button class="tab-btn" data-tab="notifications" type="button">Notifications</button>
+      <button class="tab-btn" data-tab="users" type="button">Users &amp; Devices</button>
       <button class="tab-btn" data-tab="reports" type="button">Reports &amp; Logs</button>
     </nav>
 
@@ -363,6 +364,10 @@
           <div class="checkbox-row">
             <input id="maintenanceInput" type="checkbox" />
             <label for="maintenanceInput" style="color: var(--text); font-size: 14px;">Maintenance Mode (pause AI replies temporarily)</label>
+          </div>
+          <div class="checkbox-row">
+            <input id="oneAccountPerDeviceInput" type="checkbox" />
+            <label for="oneAccountPerDeviceInput" style="color: var(--text); font-size: 14px;">Enforce 1 Gmail Account per Device (block multi-accounting)</label>
           </div>
           <div class="field">
             <label for="systemPromptInput">System Prompt (RojKit AI Identity)</label>
@@ -446,12 +451,82 @@
       </div>
     </section>
 
+    <section id="tab-notifications" class="hidden">
+      <div class="card">
+        <h2>Home Announcement Banner</h2>
+        <p class="muted" style="margin-top: 0;">Show a live highlighted notice at the top of the RojKit Home screen for all users.</p>
+        <form id="announcementForm" novalidate>
+          <div class="checkbox-row">
+            <input id="announcementEnabledInput" type="checkbox" />
+            <label for="announcementEnabledInput" style="color: var(--text); font-size: 14px;">Show Announcement Banner on Home Screen</label>
+          </div>
+          <div class="field">
+            <label for="announcementTextInput">Banner Message (max 240 chars)</label>
+            <input id="announcementTextInput" type="text" maxlength="240" placeholder="e.g. New update live! Enjoy faster AI replies." />
+          </div>
+          <button type="submit" class="btn btn-primary">Save Banner</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>Send Live Broadcast Notification</h2>
+        <p class="muted" style="margin-top: 0;">Push a live notice straight into every user's RojKit notification bell &amp; unread badge (syncs on app open/resume).</p>
+        <form id="sendNotificationForm" novalidate>
+          <div class="form-grid">
+            <div class="field">
+              <label for="notifTitleInput">Title (max 80 chars)</label>
+              <input id="notifTitleInput" type="text" maxlength="80" placeholder="e.g. New Feature Live!" required />
+            </div>
+            <div class="field">
+              <label for="notifTypeInput">Type</label>
+              <select id="notifTypeInput">
+                <option value="info">Info</option>
+                <option value="update">Update</option>
+                <option value="promo">Promo / Offer</option>
+                <option value="alert">Important Alert</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="notifMessageInput">Message (max 400 chars)</label>
+            <textarea id="notifMessageInput" maxlength="400" placeholder="Write the notification message users will see..." required></textarea>
+          </div>
+          <div id="notifFormError" class="error-text hidden" style="margin-bottom: 10px;"></div>
+          <button id="sendNotifBtn" type="submit" class="btn btn-primary">Send Live Notification</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <h2>Sent Live Notifications</h2>
+            <div class="muted">Users receive the latest 30 active notices. Delete one to remove it from the app.</div>
+          </div>
+          <button id="clearNotifsBtn" class="btn btn-danger btn-sm" type="button">Clear All</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Sent</th>
+                <th>Type</th>
+                <th>Title</th>
+                <th>Message</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="notificationsTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <section id="tab-users" class="hidden">
       <div class="card">
         <div class="row-between">
           <div>
             <h2>Registered Chat Users</h2>
-            <div class="muted">Reset a user's daily quota or ban/unban abusive accounts.</div>
+            <div class="muted">Reset a user's daily quota, unbind their device, or ban/unban abusive accounts.</div>
           </div>
           <div class="search-bar">
             <input id="userSearchInput" type="search" placeholder="Search email, name, or UID..." />
@@ -471,6 +546,33 @@
               </tr>
             </thead>
             <tbody id="usersTbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <h2>Device Locks (1 Gmail per Device)</h2>
+            <div class="muted">Each Android device is locked to its first Google account. Click Unbind if a user genuinely needs to switch Gmail.</div>
+          </div>
+          <div class="search-bar">
+            <input id="deviceSearchInput" type="search" placeholder="Search email or device ID..." />
+            <button id="deviceSearchBtn" class="btn btn-outline" type="button">Search</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Device ID</th>
+                <th>Linked Account</th>
+                <th>Bound On</th>
+                <th>Last Seen</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="devicesTbody"></tbody>
           </table>
         </div>
       </div>
@@ -599,6 +701,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/admin-assets/admin.js?v=3"></script>
+  <script src="/admin-assets/admin.js?v=4"></script>
 </body>
 </html>

@@ -3,21 +3,25 @@ package com.example.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
@@ -50,12 +54,18 @@ import com.example.ui.components.GradientPillButton
 import com.example.ui.components.RojCard
 import com.example.ui.components.ToolSuiteTopBar
 import com.example.ui.theme.CatBlueBg
+import com.example.ui.theme.CatBlueFg
 import com.example.ui.theme.CatGreenBg
+import com.example.ui.theme.CatGreenFg
 import com.example.ui.theme.CatOrangeBg
+import com.example.ui.theme.CatOrangeFg
 import com.example.ui.theme.CatPurpleBg
 import com.example.ui.theme.CatPurpleFg
 import com.example.ui.theme.CatRedFg
+import com.example.ui.theme.softTint
+import com.example.ui.theme.AppIcons
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProductivityScreen(
     initialTab: Int,
@@ -87,10 +97,16 @@ fun ProductivityScreen(
             onDismissRequest = { showTodoDialog = false },
             title = { Text("New To-Do Task") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Task") }, singleLine = true)
                     OutlinedTextField(value = reminder, onValueChange = { reminder = it }, label = { Text("Reminder time") }, singleLine = true)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         listOf(0 to "Low", 1 to "Medium", 2 to "High").forEach { (p, lbl) ->
                             FilterChip(selected = priority == p, onClick = { priority = p }, label = { Text(lbl) })
                         }
@@ -117,10 +133,16 @@ fun ProductivityScreen(
             onDismissRequest = { showNoteDialog = false },
             title = { Text("New Note") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true)
                     OutlinedTextField(value = body, onValueChange = { body = it }, label = { Text("Note content") }, minLines = 3)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         listOf(0 to "Lavender", 1 to "Blue", 2 to "Green", 3 to "Peach").forEach { (idx, lbl) ->
                             FilterChip(selected = colorIdx == idx, onClick = { colorIdx = idx }, label = { Text(lbl) })
                         }
@@ -147,8 +169,14 @@ fun ProductivityScreen(
             onDismissRequest = { showPlannerDialog = false },
             title = { Text("Add Planner Block") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         listOf("Morning", "Afternoon", "Evening").forEach { s ->
                             FilterChip(selected = slot == s, onClick = { slot = s }, label = { Text(s) })
                         }
@@ -174,6 +202,7 @@ fun ProductivityScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .navigationBarsPadding()
+            .imePadding()
     ) {
         ToolSuiteTopBar(
             title = "Productivity",
@@ -245,7 +274,7 @@ fun ProductivityScreen(
                                     }
                                 }
                                 IconButton(onClick = { onDeleteTodo(todo.id) }) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete task")
+                                    Icon(AppIcons.DeleteOutline, contentDescription = "Delete task")
                                 }
                             }
                         }
@@ -267,20 +296,26 @@ fun ProductivityScreen(
                             }
                         }
                     }
-                    val noteColors = listOf(CatPurpleBg, CatBlueBg, CatGreenBg, CatOrangeBg)
+                    val notePalette = listOf(
+                        CatPurpleFg to CatPurpleBg,
+                        CatBlueFg to CatBlueBg,
+                        CatGreenFg to CatGreenBg,
+                        CatOrangeFg to CatOrangeBg
+                    )
                     items(notes, key = { it.id }) { note ->
+                        val (fg, bg) = notePalette.getOrElse(note.colorIndex) { CatPurpleFg to CatPurpleBg }
                         RojCard(
                             modifier = Modifier.fillMaxWidth(),
-                            containerColor = noteColors.getOrElse(note.colorIndex) { CatPurpleBg }
+                            containerColor = softTint(fg, bg, 0.2f)
                         ) {
                             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.Top) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(note.title, style = MaterialTheme.typography.titleMedium, color = Color(0xFF1A153A))
+                                    Text(note.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                                     Spacer(Modifier.height(4.dp))
-                                    Text(note.body, style = MaterialTheme.typography.bodyMedium, color = Color(0xFF423D60))
+                                    Text(note.body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 IconButton(onClick = { onDeleteNote(note.id) }) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete note", tint = Color(0xFF423D60))
+                                    Icon(AppIcons.DeleteOutline, contentDescription = "Delete note", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -326,8 +361,14 @@ fun ProductivityScreen(
                                     ) {
                                         Checkbox(checked = item.isDone, onCheckedChange = { onTogglePlanner(item) })
                                         Column(Modifier.weight(1f)) {
-                                            Text(item.task, style = MaterialTheme.typography.titleSmall)
-                                            Surface(shape = RoundedCornerShape(8.dp), color = CatPurpleBg) {
+                                            Text(
+                                                item.task,
+                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                    textDecoration = if (item.isDone) TextDecoration.LineThrough else TextDecoration.None
+                                                ),
+                                                color = if (item.isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Surface(shape = RoundedCornerShape(8.dp), color = softTint(CatPurpleFg, CatPurpleBg)) {
                                                 Text(
                                                     item.timeLabel,
                                                     style = MaterialTheme.typography.labelSmall,
@@ -337,7 +378,7 @@ fun ProductivityScreen(
                                             }
                                         }
                                         IconButton(onClick = { onDeletePlanner(item.id) }) {
-                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete")
+                                            Icon(AppIcons.DeleteOutline, contentDescription = "Delete")
                                         }
                                     }
                                 }

@@ -12,9 +12,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -25,17 +28,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.StarOutline
-import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -43,6 +44,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +62,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,6 +73,8 @@ import com.example.model.ToolCatalog
 import com.example.model.ToolCategoryId
 import com.example.ui.components.CircleIconButton
 import com.example.ui.components.RojCard
+import com.example.ui.theme.CatSkyBg
+import com.example.ui.theme.CatSkyFg
 import com.example.ui.theme.RojGold
 import com.example.ui.theme.RojIndigo
 import com.example.ui.theme.RojPremiumBlue
@@ -77,7 +82,9 @@ import com.example.ui.theme.RojPremiumViolet
 import com.example.ui.theme.RojPurple
 import com.example.ui.theme.RojPurpleLight
 import com.example.ui.theme.RojPurpleSoft
+import com.example.ui.theme.softTint
 import java.util.Calendar
+import com.example.ui.theme.AppIcons
 
 private fun greetingForCurrentHour(): String {
     val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -93,6 +100,7 @@ fun HomeScreen(
     searchQuery: String,
     hasUnreadNotifications: Boolean,
     dailyChatLimit: Int = 25,
+    announcementBanner: String = "",
     onSearchChange: (String) -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -113,11 +121,12 @@ fun HomeScreen(
         }
     }
 
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 110.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 104.dp + navBottom),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // 1. Editorial Top Header
@@ -180,6 +189,41 @@ fun HomeScreen(
                     onClick = onOpenSettings,
                     testTag = "settings_button"
                 )
+            }
+        }
+
+        if (announcementBanner.isNotBlank()) {
+            item(key = "home_announcement_banner") {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_announcement_banner"),
+                    shape = RoundedCornerShape(16.dp),
+                    color = softTint(RojPurple, RojPurpleSoft),
+                    border = BorderStroke(1.dp, RojPurple.copy(alpha = 0.28f)),
+                    onClick = onOpenNotifications
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Notifications,
+                            contentDescription = "Announcement",
+                            tint = RojPurple,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = announcementBanner,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
         }
 
@@ -283,6 +327,12 @@ fun HomeScreen(
                             value = searchQuery,
                             onValueChange = onSearchChange,
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    searchResults.firstOrNull()?.let { onOpenCategory(it.category, it.tabIndex) }
+                                }
+                            ),
                             textStyle = MaterialTheme.typography.bodyLarge.copy(
                                 color = MaterialTheme.colorScheme.onSurface
                             ),
@@ -361,7 +411,7 @@ fun HomeScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.WorkspacePremium,
+                            imageVector = AppIcons.WorkspacePremium,
                             contentDescription = "Premium",
                             tint = RojGold,
                             modifier = Modifier.size(26.dp)
@@ -416,7 +466,7 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.GridView,
+                    imageVector = AppIcons.GridView,
                     contentDescription = null,
                     tint = RojPurple,
                     modifier = Modifier.size(22.dp)
@@ -430,9 +480,10 @@ fun HomeScreen(
                 )
                 Row(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(50))
                         .clickable(onClick = onViewAllTools)
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
                         .testTag("view_all_tools_link"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -494,7 +545,7 @@ fun HomeScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
+                            imageVector = AppIcons.AutoAwesome,
                             contentDescription = "RojKit Chat",
                             tint = Color.White,
                             modifier = Modifier.size(26.dp)
@@ -613,7 +664,7 @@ private fun ToolCategoryGridCard(
                 modifier = Modifier
                     .size(50.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(category.bgColor),
+                    .background(softTint(category.fgColor, category.bgColor)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -654,14 +705,15 @@ fun CategoriesScreen(
     var selectedCategory by remember { mutableStateOf<ToolCategoryId?>(null) }
 
     val displayedCategories = remember(selectedCategory) {
-        if (selectedCategory == null) ToolCategoryId.entries else listOf(selectedCategory!!)
+        selectedCategory?.let { listOf(it) } ?: ToolCategoryId.entries
     }
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 110.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 104.dp + navBottom),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
@@ -731,7 +783,7 @@ fun CategoriesScreen(
                         modifier = Modifier
                             .size(34.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(cat.bgColor),
+                            .background(softTint(cat.fgColor, cat.bgColor)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(cat.icon, contentDescription = null, tint = cat.fgColor, modifier = Modifier.size(18.dp))
@@ -786,7 +838,7 @@ fun SubToolRowCard(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(tool.category.bgColor),
+                    .background(softTint(tool.category.fgColor, tool.category.bgColor)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(tool.icon, contentDescription = tool.title, tint = tool.category.fgColor, modifier = Modifier.size(22.dp))
@@ -799,7 +851,8 @@ fun SubToolRowCard(
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     if (tool.isPremium) {
                         Spacer(Modifier.width(6.dp))
@@ -807,17 +860,17 @@ fun SubToolRowCard(
                             Text(
                                 "PRO",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color(0xFFB7791F),
+                                color = RojGold,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     } else if (tool.requiresOnline) {
                         Spacer(Modifier.width(6.dp))
-                        Surface(shape = RoundedCornerShape(50), color = Color(0xFFE6F6FE)) {
+                        Surface(shape = RoundedCornerShape(50), color = softTint(CatSkyFg, CatSkyBg)) {
                             Text(
                                 "LIVE",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color(0xFF0EA5E9),
+                                color = CatSkyFg,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
@@ -834,7 +887,7 @@ fun SubToolRowCard(
             if (showStar) {
                 IconButton(onClick = onToggleFav) {
                     Icon(
-                        imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                        imageVector = if (isFavorite) Icons.Rounded.Star else AppIcons.StarOutline,
                         contentDescription = if (isFavorite) "Remove favorite" else "Favorite",
                         tint = if (isFavorite) RojGold else MaterialTheme.colorScheme.onSurfaceVariant
                     )

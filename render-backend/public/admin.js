@@ -83,7 +83,7 @@
 
   async function loadAll() {
     try {
-      await Promise.all([loadOverview(), loadProviders(), loadUsers(), loadReportsAndLogs()]);
+      await Promise.all([loadOverview(), loadProviders(), loadNotifications(), loadUsers(), loadDevices(), loadReportsAndLogs()]);
     } catch (err) {
       showToast(err.message || "Failed to load admin data", "err");
     }
@@ -120,6 +120,8 @@
       ["Messages Today", s.messagesToday ?? 0],
       ["Active Users Today", s.activeToday ?? 0],
       ["Total Users", s.totalUsers ?? 0],
+      ["Bound Devices", s.boundDevices ?? 0],
+      ["Live Notifications", s.notificationsCount ?? 0],
       ["Enabled Providers", `${s.enabledProviders ?? 0} / ${s.totalProviders ?? 0}`],
       ["Open Reports", s.openReports ?? 0],
       ["Total Succeeded", s.totalSucceeded ?? 0],
@@ -133,6 +135,15 @@
     $("dailyLimitInput").value = cfg.dailyLimit ?? 25;
     $("maxCharsInput").value = cfg.maxPromptChars ?? 4000;
     $("maintenanceInput").checked = Boolean(cfg.maintenanceMode);
+    if ($("oneAccountPerDeviceInput")) {
+      $("oneAccountPerDeviceInput").checked = cfg.enforceOneAccountPerDevice !== false;
+    }
+    if ($("announcementEnabledInput")) {
+      $("announcementEnabledInput").checked = Boolean(cfg.announcementEnabled);
+    }
+    if ($("announcementTextInput")) {
+      $("announcementTextInput").value = cfg.announcementText || "";
+    }
     $("systemPromptInput").value = cfg.systemPrompt || "";
     $("busyMessageInput").value = cfg.busyMessage || "";
     $("limitMessageInput").value = cfg.dailyLimitMessage || "";
@@ -309,6 +320,9 @@
       userCell.appendChild(makeEl("div", "", u.name || u.email || u.uid));
       if (u.email) userCell.appendChild(makeEl("div", "muted", u.email));
       userCell.appendChild(makeEl("div", "muted", u.uid));
+      if (u.deviceId) {
+        userCell.appendChild(makeEl("span", "badge", `Device: ${u.deviceId.slice(0, 10)}…`));
+      }
 
       const todayCell = makeEl("td", "", `${u.usedToday} / ${u.dailyLimit}`);
       const totalCell = makeEl("td", "", String(u.totalMessages));
@@ -332,6 +346,24 @@
         }
       });
 
+      wrap.appendChild(resetBtn);
+
+      if (u.deviceId) {
+        const unbindBtn = makeEl("button", "btn btn-outline btn-sm", "Unbind Device");
+        unbindBtn.type = "button";
+        unbindBtn.addEventListener("click", async () => {
+          if (!window.confirm(`Unbind device ${u.deviceId.slice(0, 12)}… from ${u.email || u.uid}?`)) return;
+          try {
+            await apiFetch(`/api/admin/devices/${encodeURIComponent(u.deviceId)}`, { method: "DELETE" });
+            showToast("Device unbound — user can sign in with a new Gmail.", "ok");
+            await Promise.all([loadUsers(), loadDevices(), loadOverview()]);
+          } catch (err) {
+            showToast(err.message, "err");
+          }
+        });
+        wrap.appendChild(unbindBtn);
+      }
+
       const banBtn = makeEl("button", u.banned ? "btn btn-success btn-sm" : "btn btn-danger btn-sm", u.banned ? "Unban" : "Ban");
       banBtn.type = "button";
       banBtn.addEventListener("click", async () => {
@@ -348,9 +380,102 @@
         }
       });
 
-      wrap.append(resetBtn, banBtn);
+      wrap.appendChild(banBtn);
       actionsCell.appendChild(wrap);
       tr.append(userCell, todayCell, totalCell, statusCell, lastCell, actionsCell);
+      tbody.appendChild(tr);
+    }
+  }
+
+  async function loadNotifications() {
+    const tbody = $("notificationsTbody");
+    if (!tbody) return;
+    const data = await apiFetch("/api/admin/notifications");
+    if ($("announcementEnabledInput")) {
+      $("announcementEnabledInput").checked = Boolean(data.announcementEnabled);
+    }
+    if ($("announcementTextInput")) {
+      $("announcementTextInput").value = data.announcementText || "";
+    }
+    tbody.replaceChildren();
+    const list = Array.isArray(data.notifications) ? data.notifications : [];
+    if (list.length === 0) {
+      const tr = makeEl("tr");
+      const td = makeEl("td", "muted", "No live notifications sent yet.");
+      td.colSpan = 5;
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+    for (const n of list) {
+      const tr = makeEl("tr");
+      tr.appendChild(makeEl("td", "muted", formatDate(n.createdAt)));
+      const typeTd = makeEl("td");
+      const badgeCls = n.type === "alert" ? "badge badge-err" : n.type === "promo" ? "badge badge-warn" : n.type === "update" ? "badge badge-ok" : "badge";
+      typeTd.appendChild(makeEl("span", badgeCls, String(n.type || "info").toUpperCase()));
+      tr.appendChild(typeTd);
+      tr.appendChild(makeEl("td", "", n.title || ""));
+      const msgTd = makeEl("td");
+      msgTd.appendChild(makeEl("div", "snippet", n.message || ""));
+      tr.appendChild(msgTd);
+      const actTd = makeEl("td");
+      const delBtn = makeEl("button", "btn btn-danger btn-sm", "Delete");
+      delBtn.type = "button";
+      delBtn.addEventListener("click", async () => {
+        try {
+          await apiFetch(`/api/admin/notifications/${encodeURIComponent(n.id)}`, { method: "DELETE" });
+          showToast("Notification deleted.", "ok");
+          await Promise.all([loadNotifications(), loadOverview()]);
+        } catch (err) {
+          showToast(err.message, "err");
+        }
+      });
+      actTd.appendChild(delBtn);
+      tr.appendChild(actTd);
+      tbody.appendChild(tr);
+    }
+  }
+
+  async function loadDevices() {
+    const tbody = $("devicesTbody");
+    if (!tbody) return;
+    const q = $("deviceSearchInput") ? $("deviceSearchInput").value.trim() : "";
+    const data = await apiFetch(`/api/admin/devices?q=${encodeURIComponent(q)}`);
+    tbody.replaceChildren();
+    const list = Array.isArray(data.devices) ? data.devices : [];
+    if (list.length === 0) {
+      const tr = makeEl("tr");
+      const td = makeEl("td", "muted", "No devices locked yet.");
+      td.colSpan = 5;
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+    for (const d of list) {
+      const tr = makeEl("tr");
+      tr.appendChild(makeEl("td", "muted", `${d.deviceId.slice(0, 14)}…`));
+      const accTd = makeEl("td");
+      accTd.appendChild(makeEl("div", "", d.name || d.email || d.uid));
+      if (d.email) accTd.appendChild(makeEl("div", "muted", d.email));
+      if (d.banned) accTd.appendChild(makeEl("span", "badge badge-err", "Banned"));
+      tr.appendChild(accTd);
+      tr.appendChild(makeEl("td", "muted", formatDate(d.boundAt)));
+      tr.appendChild(makeEl("td", "muted", formatDate(d.lastSeenAt)));
+      const actTd = makeEl("td");
+      const unbindBtn = makeEl("button", "btn btn-danger btn-sm", "Unbind");
+      unbindBtn.type = "button";
+      unbindBtn.addEventListener("click", async () => {
+        if (!window.confirm(`Unbind this device from ${d.email || d.uid}? They will be allowed to sign in with a different Gmail account.`)) return;
+        try {
+          await apiFetch(`/api/admin/devices/${encodeURIComponent(d.deviceId)}`, { method: "DELETE" });
+          showToast("Device unbound.", "ok");
+          await Promise.all([loadDevices(), loadUsers(), loadOverview()]);
+        } catch (err) {
+          showToast(err.message, "err");
+        }
+      });
+      actTd.appendChild(unbindBtn);
+      tr.appendChild(actTd);
       tbody.appendChild(tr);
     }
   }
@@ -530,8 +655,9 @@
       document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       const target = btn.getAttribute("data-tab");
-      ["overview", "providers", "users", "reports"].forEach((name) => {
-        $(`tab-${name}`).classList.toggle("hidden", name !== target);
+      ["overview", "providers", "notifications", "users", "reports"].forEach((name) => {
+        const sec = $(`tab-${name}`);
+        if (sec) sec.classList.toggle("hidden", name !== target);
       });
     });
   });
@@ -541,6 +667,7 @@
     try {
       const payload = {
         maintenanceMode: $("maintenanceInput").checked,
+        enforceOneAccountPerDevice: $("oneAccountPerDeviceInput") ? $("oneAccountPerDeviceInput").checked : true,
         systemPrompt: $("systemPromptInput").value,
         busyMessage: $("busyMessageInput").value,
         dailyLimitMessage: $("limitMessageInput").value,
@@ -555,6 +682,68 @@
       });
       showToast("Global settings saved.", "ok");
       await loadOverview();
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  });
+
+  $("announcementForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/api/admin/settings", {
+        method: "PATCH",
+        body: JSON.stringify({
+          announcementEnabled: $("announcementEnabledInput").checked,
+          announcementText: $("announcementTextInput").value.trim(),
+        }),
+      });
+      showToast("Home announcement banner saved.", "ok");
+      await loadOverview();
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  });
+
+  $("sendNotificationForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    showInlineError("notifFormError", "");
+    const title = $("notifTitleInput").value.trim();
+    const message = $("notifMessageInput").value.trim();
+    const type = $("notifTypeInput").value;
+    if (!title || !message) {
+      showInlineError("notifFormError", "Both title and message are required.");
+      return;
+    }
+    const btn = $("sendNotifBtn");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Sending...";
+    }
+    try {
+      await apiFetch("/api/admin/notifications", {
+        method: "POST",
+        body: JSON.stringify({ title, message, type }),
+      });
+      $("sendNotificationForm").reset();
+      showToast("Live notification sent to all users!", "ok");
+      await Promise.all([loadNotifications(), loadOverview()]);
+    } catch (err) {
+      showInlineError("notifFormError", err.message);
+      showToast(err.message, "err");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Send Live Notification";
+      }
+    }
+  });
+
+  $("clearNotifsBtn")?.addEventListener("click", async () => {
+    if (!window.confirm("Delete all sent live notifications?")) return;
+    try {
+      await apiFetch("/api/admin/notifications", { method: "DELETE" });
+      showToast("All notifications cleared.", "ok");
+      await Promise.all([loadNotifications(), loadOverview()]);
     } catch (err) {
       showToast(err.message, "err");
     }
@@ -738,6 +927,14 @@
     if (e.key === "Enter") {
       e.preventDefault();
       loadUsers();
+    }
+  });
+
+  $("deviceSearchBtn")?.addEventListener("click", loadDevices);
+  $("deviceSearchInput")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      loadDevices();
     }
   });
 

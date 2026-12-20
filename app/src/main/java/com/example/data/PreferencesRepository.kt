@@ -35,7 +35,9 @@ data class UserPreferences(
     val chatCountToday: Int = 0,
     val chatUserId: String = "",
     val chatServerEpochMs: Long = 0L,
-    val chatServerElapsedMs: Long = 0L
+    val chatServerElapsedMs: Long = 0L,
+    val readNotificationIds: Set<String> = emptySet(),
+    val fallbackDeviceId: String = ""
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -54,6 +56,8 @@ class PreferencesRepository(private val context: Context) {
         val CHAT_USER_ID = stringPreferencesKey("chat_user_id")
         val CHAT_SERVER_EPOCH_MS = longPreferencesKey("chat_server_epoch_ms")
         val CHAT_SERVER_ELAPSED_MS = longPreferencesKey("chat_server_elapsed_ms")
+        val READ_NOTIFICATION_IDS = stringPreferencesKey("read_notification_ids")
+        val FALLBACK_DEVICE_ID = stringPreferencesKey("fallback_device_id")
     }
 
     val preferences: Flow<UserPreferences> = context.rojKitDataStore.data.map { prefs ->
@@ -71,7 +75,14 @@ class PreferencesRepository(private val context: Context) {
             chatCountToday = prefs[Keys.CHAT_COUNT_TODAY] ?: 0,
             chatUserId = prefs[Keys.CHAT_USER_ID] ?: "",
             chatServerEpochMs = prefs[Keys.CHAT_SERVER_EPOCH_MS] ?: 0L,
-            chatServerElapsedMs = prefs[Keys.CHAT_SERVER_ELAPSED_MS] ?: 0L
+            chatServerElapsedMs = prefs[Keys.CHAT_SERVER_ELAPSED_MS] ?: 0L,
+            readNotificationIds = prefs[Keys.READ_NOTIFICATION_IDS]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toSet()
+                ?: emptySet(),
+            fallbackDeviceId = prefs[Keys.FALLBACK_DEVICE_ID] ?: ""
         )
     }
 
@@ -133,6 +144,32 @@ class PreferencesRepository(private val context: Context) {
         context.rojKitDataStore.edit { prefs ->
             if ((prefs[Keys.CHAT_USER_ID] ?: "").isBlank() && userId.isNotBlank()) {
                 prefs[Keys.CHAT_USER_ID] = userId
+            }
+        }
+    }
+
+    suspend fun markNotificationIdsRead(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        context.rojKitDataStore.edit { prefs ->
+            val current = prefs[Keys.READ_NOTIFICATION_IDS]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toMutableList()
+                ?: mutableListOf()
+            ids.forEach { id ->
+                val clean = id.trim()
+                if (clean.isNotEmpty() && clean !in current) current.add(clean)
+            }
+            prefs[Keys.READ_NOTIFICATION_IDS] = current.takeLast(120).joinToString(",")
+        }
+    }
+
+    suspend fun setFallbackDeviceId(deviceId: String) {
+        if (deviceId.isBlank()) return
+        context.rojKitDataStore.edit { prefs ->
+            if ((prefs[Keys.FALLBACK_DEVICE_ID] ?: "").isBlank()) {
+                prefs[Keys.FALLBACK_DEVICE_ID] = deviceId
             }
         }
     }

@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -27,16 +28,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -64,6 +62,7 @@ import com.example.ui.theme.RojBadgeRed
 import com.example.ui.theme.RojIndigo
 import com.example.ui.theme.RojPurple
 import java.io.File
+import com.example.ui.theme.AppIcons
 
 enum class MainTab(
     val route: String,
@@ -72,7 +71,7 @@ enum class MainTab(
     val unselectedIcon: ImageVector
 ) {
     HOME("tab_home", "Home", Icons.Rounded.Home, Icons.Outlined.Home),
-    CATEGORIES("tab_categories", "Categories", Icons.Rounded.Category, Icons.Outlined.Category),
+    CATEGORIES("tab_categories", "Categories", AppIcons.Category, AppIcons.OutlinedCategory),
     FAVORITES("tab_favorites", "Favorites", Icons.Rounded.Favorite, Icons.Outlined.FavoriteBorder),
     PROFILE("tab_profile", "Profile", Icons.Rounded.Person, Icons.Outlined.Person)
 }
@@ -188,7 +187,7 @@ fun ToolSuiteTopBar(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                    imageVector = if (isFavorite) Icons.Rounded.Star else AppIcons.StarOutline,
                     contentDescription = if (isFavorite) "Remove favorite" else "Add to favorites",
                     tint = if (isFavorite) Color(0xFFF5B041) else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(21.dp)
@@ -237,7 +236,12 @@ fun GradientPillButton(
                 Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
             }
-            Text(text = text, style = MaterialTheme.typography.labelLarge)
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -263,7 +267,7 @@ fun RojKitBottomBar(
             MainTab.entries.forEach { tab ->
                 val selected = tab == currentTab
                 val tint by animateColorAsState(
-                    targetValue = if (selected) RojIndigo else MaterialTheme.colorScheme.onSurfaceVariant,
+                    targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                     label = "tabTint"
                 )
                 val pillBg by animateColorAsState(
@@ -317,24 +321,32 @@ object FileShareHelper {
     }
 
     fun shareFile(context: Context, file: File, mimeType: String, chooserTitle: String) {
-        val uri: Uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
-        )
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = mimeType
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            val uri: Uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, chooserTitle))
+        } catch (_: Exception) {
+            Toast.makeText(context, "Could not open share menu on this device.", Toast.LENGTH_SHORT).show()
         }
-        context.startActivity(Intent.createChooser(intent, chooserTitle))
     }
 
     fun shareText(context: Context, text: String, title: String = "Share via") {
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, text)
+        try {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            context.startActivity(Intent.createChooser(intent, title))
+        } catch (_: Exception) {
+            Toast.makeText(context, "Could not open share menu on this device.", Toast.LENGTH_SHORT).show()
         }
-        context.startActivity(Intent.createChooser(intent, title))
     }
 }

@@ -1,31 +1,32 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
@@ -54,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -63,15 +65,18 @@ import com.example.data.VaultItemEntity
 import com.example.ui.components.GradientPillButton
 import com.example.ui.components.RojCard
 import com.example.ui.components.ToolSuiteTopBar
+import com.example.ui.theme.CatGreenFg
 import com.example.ui.theme.CatOrangeFg
 import com.example.ui.theme.CatRedFg
 import com.example.ui.theme.CatShieldBg
 import com.example.ui.theme.CatShieldFg
 import com.example.ui.theme.SuccessGreen
-import com.example.ui.theme.WarningAmber
+import com.example.ui.theme.softTint
 import java.security.SecureRandom
 import kotlin.math.log2
+import com.example.ui.theme.AppIcons
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SecurityToolsScreen(
     initialTab: Int,
@@ -118,9 +123,15 @@ fun SecurityToolsScreen(
             onDismissRequest = { showAddVaultDialog = false },
             title = { Text("Add Vault Item") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title (e.g. Wi-Fi, Bank)") }, singleLine = true)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         listOf("Password", "ID", "Card").forEach { c ->
                             FilterChip(selected = cat == c, onClick = { cat = c }, label = { Text(c) })
                         }
@@ -149,7 +160,10 @@ fun SecurityToolsScreen(
             onDismissRequest = { showAddSecNoteDialog = false },
             title = { Text("New Secure Note") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true)
                     OutlinedTextField(value = content, onValueChange = { content = it }, label = { Text("Private content") }, minLines = 3)
                 }
@@ -173,6 +187,7 @@ fun SecurityToolsScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .navigationBarsPadding()
+            .imePadding()
     ) {
         ToolSuiteTopBar(
             title = "Security Tools",
@@ -206,7 +221,7 @@ fun SecurityToolsScreen(
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
-                                    color = CatShieldBg,
+                                    color = softTint(CatShieldFg, CatShieldBg),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
@@ -223,7 +238,7 @@ fun SecurityToolsScreen(
                                             clipboard.setText(AnnotatedString(generatedPw))
                                             copiedBanner = true
                                         }) {
-                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy", tint = CatShieldFg)
+                                            Icon(AppIcons.ContentCopy, contentDescription = "Copy", tint = CatShieldFg)
                                         }
                                     }
                                 }
@@ -232,15 +247,33 @@ fun SecurityToolsScreen(
                                 }
                                 Text("Length: ${length.toInt()} characters", style = MaterialTheme.typography.labelLarge)
                                 Slider(value = length, onValueChange = { length = it }, valueRange = 8f..32f)
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { useUpper = !useUpper },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Checkbox(checked = useUpper, onCheckedChange = { useUpper = it })
                                     Text("Uppercase (A-Z)")
                                 }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { useNumbers = !useNumbers },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Checkbox(checked = useNumbers, onCheckedChange = { useNumbers = it })
                                     Text("Numbers (0-9)")
                                 }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { useSymbols = !useSymbols },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Checkbox(checked = useSymbols, onCheckedChange = { useSymbols = it })
                                     Text("Symbols (!@#\$%)")
                                 }
@@ -274,7 +307,7 @@ fun SecurityToolsScreen(
                                     val color = when (analysis.level) {
                                         "Weak" -> CatRedFg
                                         "Fair" -> CatOrangeFg
-                                        "Strong" -> WarningAmber
+                                        "Strong" -> CatGreenFg
                                         else -> CatShieldFg
                                     }
                                     Text(
@@ -320,16 +353,17 @@ fun SecurityToolsScreen(
                                         value = pinEntry,
                                         onValueChange = { pinEntry = it.filter(Char::isDigit).take(8); pinError = null },
                                         label = { Text("PIN") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                                         visualTransformation = PasswordVisualTransformation(),
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth()
                                     )
-                                    if (pinError != null) {
-                                        Text(pinError!!, color = CatRedFg, style = MaterialTheme.typography.bodySmall)
+                                    pinError?.let { err ->
+                                        Text(err, color = CatRedFg, style = MaterialTheme.typography.bodySmall)
                                     }
                                     GradientPillButton(
                                         text = if (hasPin) "Unlock Vault" else "Create PIN & Open",
-                                        leadingIcon = Icons.Rounded.LockOpen,
+                                        leadingIcon = AppIcons.LockOpen,
                                         enabled = pinEntry.length >= 4,
                                         modifier = Modifier.fillMaxWidth(),
                                         onClick = {
@@ -375,7 +409,7 @@ fun SecurityToolsScreen(
                                     modifier = Modifier.fillMaxWidth().padding(14.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Rounded.Key, contentDescription = null, tint = CatShieldFg)
+                                    Icon(AppIcons.Key, contentDescription = null, tint = CatShieldFg)
                                     Spacer(Modifier.width(10.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(item.title, style = MaterialTheme.typography.titleSmall)
@@ -386,10 +420,10 @@ fun SecurityToolsScreen(
                                         )
                                     }
                                     IconButton(onClick = { revealed = !revealed }) {
-                                        Icon(if (revealed) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = "Toggle reveal")
+                                        Icon(if (revealed) AppIcons.VisibilityOff else AppIcons.Visibility, contentDescription = "Toggle reveal")
                                     }
                                     IconButton(onClick = { onDeleteVaultItem(item.id) }) {
-                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete")
+                                        Icon(AppIcons.DeleteOutline, contentDescription = "Delete")
                                     }
                                 }
                             }
@@ -410,6 +444,17 @@ fun SecurityToolsScreen(
                                 }
                             }
                         }
+                        if (secureNotes.isEmpty()) {
+                            item {
+                                RojCard(Modifier.fillMaxWidth()) {
+                                    Text(
+                                        "No secure notes yet. Lock private notes offline behind your PIN.",
+                                        Modifier.padding(20.dp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                         items(secureNotes, key = { it.id }) { note ->
                             RojCard(Modifier.fillMaxWidth()) {
                                 Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.Top) {
@@ -419,7 +464,7 @@ fun SecurityToolsScreen(
                                         Text(note.content, style = MaterialTheme.typography.bodyMedium)
                                     }
                                     IconButton(onClick = { onDeleteSecureNote(note.id) }) {
-                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete")
+                                        Icon(AppIcons.DeleteOutline, contentDescription = "Delete")
                                     }
                                 }
                             }

@@ -13,12 +13,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,12 +29,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DirectionsWalk
-import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -57,6 +57,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -71,7 +73,11 @@ import com.example.ui.theme.CatOrangeFg
 import com.example.ui.theme.CatPinkBg
 import com.example.ui.theme.CatPinkFg
 import com.example.ui.theme.WarningAmber
+import com.example.ui.theme.softTint
+import com.example.ui.theme.AppIcons
+import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HealthToolsScreen(
     initialTab: Int,
@@ -113,7 +119,8 @@ fun HealthToolsScreen(
         hasActivityPerm = granted
     }
     DisposableEffect(selectedTab, hasActivityPerm) {
-        val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            ?: return@DisposableEffect onDispose {}
         val stepSensor = sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
         hasSensor = stepSensor != null
         val listener = object : SensorEventListener {
@@ -145,6 +152,7 @@ fun HealthToolsScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .navigationBarsPadding()
+            .imePadding()
     ) {
         ToolSuiteTopBar(
             title = "Health Tools",
@@ -180,15 +188,17 @@ fun HealthToolsScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     OutlinedTextField(
                                         value = heightCm,
-                                        onValueChange = { heightCm = it.filter { c -> c.isDigit() || c == '.' } },
+                                        onValueChange = { heightCm = sanitizeDecimalInput(it) },
                                         label = { Text("Height (cm)") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                         singleLine = true,
                                         modifier = Modifier.weight(1f)
                                     )
                                     OutlinedTextField(
                                         value = weightKg,
-                                        onValueChange = { weightKg = it.filter { c -> c.isDigit() || c == '.' } },
+                                        onValueChange = { weightKg = sanitizeDecimalInput(it) },
                                         label = { Text("Weight (kg)") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                         singleLine = true,
                                         modifier = Modifier.weight(1f)
                                     )
@@ -203,13 +213,13 @@ fun HealthToolsScreen(
                                     Surface(
                                         modifier = Modifier.fillMaxWidth(),
                                         shape = RoundedCornerShape(18.dp),
-                                        color = CatPinkBg
+                                        color = softTint(CatPinkFg, CatPinkBg)
                                     ) {
                                         Column(
                                             modifier = Modifier.padding(18.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally
                                         ) {
-                                            Text("%.1f".format(bmiValue), style = MaterialTheme.typography.displaySmall.copy(fontSize = 42.sp), color = color)
+                                            Text(String.format(Locale.US, "%.1f", bmiValue), style = MaterialTheme.typography.displaySmall.copy(fontSize = 42.sp), color = color)
                                             Text(label, style = MaterialTheme.typography.titleMedium, color = color)
                                             Spacer(Modifier.height(8.dp))
                                             LinearProgressIndicator(
@@ -232,10 +242,10 @@ fun HealthToolsScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(Icons.Rounded.WaterDrop, contentDescription = null, tint = CatPinkFg, modifier = Modifier.size(40.dp))
+                                Icon(AppIcons.WaterDrop, contentDescription = null, tint = CatPinkFg, modifier = Modifier.size(40.dp))
                                 Text("$waterTotal / ${prefs.waterGoalMl} ml", style = MaterialTheme.typography.headlineMedium, color = CatPinkFg)
                                 LinearProgressIndicator(
-                                    progress = { (waterTotal.toFloat() / prefs.waterGoalMl).coerceIn(0f, 1f) },
+                                    progress = { (waterTotal.toFloat() / prefs.waterGoalMl.coerceAtLeast(1)).coerceIn(0f, 1f) },
                                     color = CatPinkFg,
                                     modifier = Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(50))
                                 )
@@ -245,8 +255,8 @@ fun HealthToolsScreen(
                                             onClick = { onAddWater(ml) },
                                             colors = ButtonDefaults.buttonColors(containerColor = CatPinkFg),
                                             modifier = Modifier.weight(1f),
-                                            contentPadding = PaddingValues(vertical = 10.dp)
-                                        ) { Text("+${ml}ml") }
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp)
+                                        ) { Text("+${ml}ml", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                     }
                                 }
                                 OutlinedButton(onClick = onResetWater) { Text("Reset Today") }
@@ -262,11 +272,11 @@ fun HealthToolsScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(Icons.Rounded.DirectionsWalk, contentDescription = null, tint = CatPinkFg, modifier = Modifier.size(40.dp))
+                                Icon(AppIcons.DirectionsWalk, contentDescription = null, tint = CatPinkFg, modifier = Modifier.size(40.dp))
                                 Text("$totalSteps steps", style = MaterialTheme.typography.displaySmall, color = CatPinkFg)
                                 Text("Goal: ${prefs.stepGoal} steps • ~${(totalSteps * 0.04).toInt()} kcal burned", style = MaterialTheme.typography.bodySmall)
                                 LinearProgressIndicator(
-                                    progress = { (totalSteps.toFloat() / prefs.stepGoal).coerceIn(0f, 1f) },
+                                    progress = { (totalSteps.toFloat() / prefs.stepGoal.coerceAtLeast(1)).coerceIn(0f, 1f) },
                                     color = CatPinkFg,
                                     modifier = Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(50))
                                 )
@@ -287,8 +297,8 @@ fun HealthToolsScreen(
                                         OutlinedButton(
                                             onClick = { onAddManualSteps(add) },
                                             modifier = Modifier.weight(1f),
-                                            contentPadding = PaddingValues(vertical = 8.dp)
-                                        ) { Text("+$add") }
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp)
+                                        ) { Text("+$add", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                     }
                                 }
                                 OutlinedButton(onClick = onResetManualSteps) { Text("Reset Manual Steps") }
@@ -301,12 +311,12 @@ fun HealthToolsScreen(
                         RojCard(modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = CatPinkFg)
+                                    Icon(AppIcons.LocalFireDepartment, contentDescription = null, tint = CatPinkFg)
                                     Spacer(Modifier.width(8.dp))
                                     Text("$calorieTotal / ${prefs.calorieGoal} kcal", style = MaterialTheme.typography.titleLarge)
                                 }
                                 LinearProgressIndicator(
-                                    progress = { (calorieTotal.toFloat() / prefs.calorieGoal).coerceIn(0f, 1f) },
+                                    progress = { (calorieTotal.toFloat() / prefs.calorieGoal.coerceAtLeast(1)).coerceIn(0f, 1f) },
                                     color = CatPinkFg,
                                     modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(50))
                                 )
@@ -321,10 +331,14 @@ fun HealthToolsScreen(
                                     value = foodKcal,
                                     onValueChange = { foodKcal = it.filter(Char::isDigit) },
                                     label = { Text("Calories (kcal)") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
                                     listOf("Breakfast", "Lunch", "Dinner", "Snack").forEach { m ->
                                         FilterChip(selected = mealType == m, onClick = { mealType = m }, label = { Text(m) })
                                     }
@@ -335,7 +349,8 @@ fun HealthToolsScreen(
                                     enabled = foodName.isNotBlank() && (foodKcal.toIntOrNull() ?: 0) > 0,
                                     modifier = Modifier.fillMaxWidth(),
                                     onClick = {
-                                        onAddCalorie(foodName.trim(), foodKcal.toInt(), mealType)
+                                        val kcal = foodKcal.toIntOrNull() ?: return@GradientPillButton
+                                        onAddCalorie(foodName.trim(), kcal, mealType)
                                         foodName = ""
                                         foodKcal = ""
                                     }
@@ -357,7 +372,7 @@ fun HealthToolsScreen(
                                 }
                                 Text("${log.calories} kcal", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = CatPinkFg)
                                 IconButton(onClick = { onDeleteCalorie(log.id) }) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete")
+                                    Icon(AppIcons.DeleteOutline, contentDescription = "Delete")
                                 }
                             }
                         }
@@ -366,4 +381,18 @@ fun HealthToolsScreen(
             }
         }
     }
+}
+
+private fun sanitizeDecimalInput(raw: String): String {
+    val sb = StringBuilder()
+    var hasDot = false
+    for (c in raw) {
+        if (c.isDigit()) {
+            sb.append(c)
+        } else if (c == '.' && !hasDot) {
+            hasDot = true
+            sb.append(c)
+        }
+    }
+    return sb.toString()
 }

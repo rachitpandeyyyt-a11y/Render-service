@@ -9,38 +9,32 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.OfflinePin
-import androidx.compose.material.icons.rounded.Policy
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.StarOutline
-import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -68,6 +62,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
@@ -94,7 +89,9 @@ import com.example.ui.theme.RojPremiumViolet
 import com.example.ui.theme.RojPurple
 import com.example.ui.theme.RojPurpleSoft
 import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.softTint
 import com.google.firebase.auth.FirebaseUser
+import com.example.ui.theme.AppIcons
 
 @Composable
 fun FavoritesScreen(
@@ -110,11 +107,12 @@ fun FavoritesScreen(
         ToolCatalog.allSubTools.filter { it.id in favoriteIds }
     }
 
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 110.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 104.dp + navBottom),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
@@ -150,11 +148,11 @@ fun FavoritesScreen(
                             modifier = Modifier
                                 .size(72.dp)
                                 .clip(CircleShape)
-                                .background(RojPurpleSoft),
+                                .background(softTint(RojPurple, RojPurpleSoft)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                Icons.Rounded.StarOutline,
+                                AppIcons.StarOutline,
                                 contentDescription = null,
                                 tint = RojPurple,
                                 modifier = Modifier.size(36.dp)
@@ -207,7 +205,7 @@ fun FavoritesScreen(
                                 modifier = Modifier
                                     .size(46.dp)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(cat.bgColor),
+                                    .background(softTint(cat.fgColor, cat.bgColor)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(cat.icon, contentDescription = null, tint = cat.fgColor, modifier = Modifier.size(24.dp))
@@ -253,6 +251,7 @@ fun ProfileScreen(
     favoriteCount: Int,
     noteCount: Int,
     todoCount: Int,
+    dailyChatLimit: Int = 25,
     onToggleTheme: (Boolean) -> Unit,
     onUpdateName: (String) -> Unit,
     onOpenPremium: () -> Unit,
@@ -273,12 +272,12 @@ fun ProfileScreen(
     if (showPrivacyDialog) {
         AlertDialog(
             onDismissRequest = { showPrivacyDialog = false },
-            icon = { Icon(Icons.Rounded.Policy, contentDescription = null, tint = RojPurple) },
+            icon = { Icon(AppIcons.Policy, contentDescription = null, tint = RojPurple) },
             title = { Text("Privacy Policy") },
             text = {
                 Text(
                     "RojKit keeps your everyday toolkit data (notes, tasks, alarms, calculator history, health logs, and PIN vault) stored locally on your device.\n\n" +
-                        "When you sign in with Google for RojKit AI, we store only your display name, email, profile photo URL, and daily chat message count in Firebase to provide and enforce the 25 messages/day quota.\n\n" +
+                        "When you sign in with Google for RojKit AI, we store only your display name, email, profile photo URL, and daily chat message count in Firebase to provide and enforce the $dailyChatLimit messages/day quota.\n\n" +
                         "Camera is used solely on-device for QR scanning. Activity Recognition is used for the step counter. Translator, Dictionary, and RojKit AI send text online to fulfill your request.\n\n" +
                         "You can permanently delete your Google account profile and quota data anytime using \"Delete Account\" in Profile & Settings.",
                     style = MaterialTheme.typography.bodySmall
@@ -347,10 +346,13 @@ fun ProfileScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    onUpdateName(nameDraft)
-                    editingName = false
-                }) { Text("Save") }
+                TextButton(
+                    enabled = nameDraft.isNotBlank(),
+                    onClick = {
+                        onUpdateName(nameDraft.trim())
+                        editingName = false
+                    }
+                ) { Text("Save") }
             },
             dismissButton = {
                 TextButton(onClick = { editingName = false }) { Text("Cancel") }
@@ -358,11 +360,12 @@ fun ProfileScreen(
         )
     }
 
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 110.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 104.dp + navBottom),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
@@ -415,17 +418,21 @@ fun ProfileScreen(
                             Text(
                                 text = currentUser?.displayName?.takeIf { it.isNotBlank() } ?: prefs.displayName,
                                 style = MaterialTheme.typography.headlineSmall,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             if (currentUser != null) {
                                 Text(
                                     text = currentUser.email.orEmpty(),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = CatGreenFg, modifier = Modifier.size(14.dp))
+                                    Icon(AppIcons.VerifiedUser, contentDescription = null, tint = CatGreenFg, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(
                                         text = "Signed in with Google",
@@ -435,7 +442,7 @@ fun ProfileScreen(
                                 }
                             } else {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.OfflinePin, contentDescription = null, tint = CatGreenFg, modifier = Modifier.size(14.dp))
+                                    Icon(AppIcons.OfflinePin, contentDescription = null, tint = CatGreenFg, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(
                                         text = "Guest • Everyday tools ready",
@@ -446,7 +453,10 @@ fun ProfileScreen(
                             }
                         }
                         if (currentUser == null) {
-                            IconButton(onClick = { editingName = true }) {
+                            IconButton(onClick = {
+                                nameDraft = prefs.displayName
+                                editingName = true
+                            }) {
                                 Icon(Icons.Rounded.Edit, contentDescription = "Edit name", tint = RojPurple)
                             }
                         }
@@ -456,7 +466,7 @@ fun ProfileScreen(
 
                     if (currentUser == null) {
                         Text(
-                            text = "Sign in with Google to unlock RojKit AI with 25 messages daily per account.",
+                            text = "Sign in with Google to unlock RojKit AI with $dailyChatLimit messages daily per account.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -505,7 +515,7 @@ fun ProfileScreen(
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = RojPurple),
                                 border = BorderStroke(1.dp, RojPurple.copy(alpha = 0.4f))
                             ) {
-                                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Icon(AppIcons.Logout, contentDescription = null, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Sign out")
                             }
@@ -518,7 +528,7 @@ fun ProfileScreen(
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = CatRedFg),
                                 border = BorderStroke(1.dp, CatRedFg.copy(alpha = 0.4f))
                             ) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Icon(AppIcons.DeleteOutline, contentDescription = null, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Delete")
                             }
@@ -547,10 +557,11 @@ fun ProfileScreen(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
                     .background(Brush.horizontalGradient(listOf(RojPremiumBlue, RojPremiumViolet)))
+                    .clickable(onClick = onOpenPremium)
                     .padding(18.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, tint = RojGold, modifier = Modifier.size(34.dp))
+                    Icon(AppIcons.WorkspacePremium, contentDescription = null, tint = RojGold, modifier = Modifier.size(34.dp))
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -585,11 +596,11 @@ fun ProfileScreen(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(RojPurpleSoft),
+                                .background(softTint(RojPurple, RojPurpleSoft)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                if (prefs.darkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                                if (prefs.darkTheme) AppIcons.DarkMode else AppIcons.LightMode,
                                 contentDescription = null,
                                 tint = RojPurple
                             )
@@ -623,10 +634,10 @@ fun ProfileScreen(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(CatGreenBg),
+                                .background(softTint(CatGreenFg, CatGreenBg)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = CatGreenFg)
+                            Icon(AppIcons.Shield, contentDescription = null, tint = CatGreenFg)
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -649,7 +660,7 @@ fun ProfileScreen(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(RojPurpleSoft),
+                                .background(softTint(RojPurple, RojPurpleSoft)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(Icons.Rounded.Info, contentDescription = null, tint = RojPurple)
@@ -701,7 +712,8 @@ fun PremiumScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+            .navigationBarsPadding(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 40.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -738,7 +750,7 @@ fun PremiumScreen(
                             .background(Color.White.copy(alpha = 0.2f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, tint = RojGold, modifier = Modifier.size(38.dp))
+                        Icon(AppIcons.WorkspacePremium, contentDescription = null, tint = RojGold, modifier = Modifier.size(38.dp))
                     }
                     Spacer(Modifier.height(14.dp))
                     Text(
@@ -777,19 +789,19 @@ fun PremiumScreen(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
-                color = RojPurpleSoft,
+                color = softTint(RojPurple, RojPurpleSoft),
                 border = BorderStroke(1.dp, RojPurple.copy(alpha = 0.3f))
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = RojPurple)
+                    Icon(AppIcons.AutoAwesome, contentDescription = null, tint = RojPurple)
                     Spacer(Modifier.width(10.dp))
                     Text(
                         "No login or subscription required here — toggle Pro access directly on this device.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = RojIndigo
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
             }
@@ -798,7 +810,7 @@ fun PremiumScreen(
         item {
             GradientPillButton(
                 text = if (isProUnlocked) "Pro Tools Unlocked ✓" else "Unlock Pro Tools",
-                leadingIcon = Icons.Rounded.LockOpen,
+                leadingIcon = AppIcons.LockOpen,
                 onClick = { onToggleProPreview(!isProUnlocked) },
                 modifier = Modifier.fillMaxWidth(),
                 testTag = "toggle_pro_preview_button"
@@ -810,30 +822,88 @@ fun PremiumScreen(
 @Composable
 fun NotificationsDialog(
     notifications: List<AppNotification>,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.Notifications, contentDescription = null, tint = RojPurple) },
-        title = { Text("Notifications") },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Text("Notifications")
+                if (isRefreshing) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Syncing...",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RojPurple
+                    )
+                }
+            }
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 notifications.forEach { item ->
+                    val isLive = item.remoteId != null
+                    val badgeColor = when (item.type) {
+                        "alert" -> CatRedFg
+                        "update" -> CatGreenFg
+                        "promo" -> RojGold
+                        else -> RojPurple
+                    }
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = if (item.unread) RojPurpleSoft else MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (item.unread) softTint(badgeColor, RojPurpleSoft) else MaterialTheme.colorScheme.surfaceVariant,
+                        border = if (isLive && item.unread) BorderStroke(1.dp, badgeColor.copy(alpha = 0.35f)) else null,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(item.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                                Text(item.timeLabel, style = MaterialTheme.typography.labelSmall, color = RojPurple)
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isLive) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = badgeColor.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = if (item.type == "info") "LIVE" else item.type.uppercase(),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = badgeColor,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    item.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(item.timeLabel, style = MaterialTheme.typography.labelSmall, color = badgeColor)
                             }
-                            Spacer(Modifier.height(2.dp))
+                            Spacer(Modifier.height(4.dp))
                             Text(item.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onRefresh, enabled = !isRefreshing) {
+                Text(if (isRefreshing) "Checking..." else "Refresh")
             }
         },
         confirmButton = {

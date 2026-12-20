@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
@@ -20,17 +21,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.RotateRight
-import androidx.compose.material.icons.rounded.AddPhotoAlternate
-import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -45,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -55,10 +55,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.FileShareHelper
 import com.example.ui.components.GradientPillButton
@@ -66,13 +67,16 @@ import com.example.ui.components.RojCard
 import com.example.ui.components.ToolSuiteTopBar
 import com.example.ui.theme.CatGreenBg
 import com.example.ui.theme.CatGreenFg
+import com.example.ui.theme.softTint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.abs
+import com.example.ui.theme.AppIcons
 
 @Composable
 fun ImageToolsScreen(
@@ -93,6 +97,26 @@ fun ImageToolsScreen(
     var tolerance by remember { mutableFloatStateOf(38f) }
     var infoLabel by remember { mutableStateOf("") }
     var lastFile by remember { mutableStateOf<File?>(null) }
+    var estKb by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(editedBitmap, quality, selectedTab) {
+        val bmp = editedBitmap
+        if (selectedTab != 1 || bmp == null) {
+            estKb = null
+            return@LaunchedEffect
+        }
+        delay(120)
+        val q = (quality * 100).toInt().coerceIn(10, 100)
+        estKb = withContext(Dispatchers.Default) {
+            try {
+                val baos = ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.JPEG, q, baos)
+                baos.size() / 1024
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
 
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -100,7 +124,7 @@ fun ImageToolsScreen(
         if (uri != null) {
             scope.launch {
                 val bmp = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                    decodeSampledBitmap(context, uri, maxDim = 1600)
                 }
                 if (bmp != null) {
                     originalBitmap = bmp
@@ -109,6 +133,8 @@ fun ImageToolsScreen(
                     heightInput = bmp.height.toString()
                     infoLabel = "Loaded ${bmp.width}×${bmp.height} px"
                     lastFile = null
+                } else {
+                    infoLabel = "Could not load selected image."
                 }
             }
         }
@@ -117,18 +143,28 @@ fun ImageToolsScreen(
     fun exportBitmap(bmp: Bitmap, format: String, q: Int, name: String) {
         scope.launch {
             val file = withContext(Dispatchers.IO) {
-                val ext = format.lowercase()
-                val out = File(FileShareHelper.getExportsDir(context), "$name.$ext")
-                val compressFmt = when (format) {
-                    "PNG" -> Bitmap.CompressFormat.PNG
-                    "WEBP" -> if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else @Suppress("DEPRECATION") Bitmap.CompressFormat.WEBP
-                    else -> Bitmap.CompressFormat.JPEG
+                try {
+                    val ext = format.lowercase()
+                    val out = File(FileShareHelper.getExportsDir(context), "$name.$ext")
+                    val compressFmt = when (format) {
+                        "PNG" -> Bitmap.CompressFormat.PNG
+                        "WEBP" -> if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else @Suppress("DEPRECATION") Bitmap.CompressFormat.WEBP
+                        else -> Bitmap.CompressFormat.JPEG
+                    }
+                    FileOutputStream(out).use { bmp.compress(compressFmt, q.coerceIn(10, 100), it) }
+                    out
+                } catch (_: OutOfMemoryError) {
+                    null
+                } catch (_: Exception) {
+                    null
                 }
-                FileOutputStream(out).use { bmp.compress(compressFmt, q, it) }
-                out
             }
-            lastFile = file
-            infoLabel = "Exported ${file.name} • ${file.length() / 1024} KB (${bmp.width}×${bmp.height})"
+            if (file != null) {
+                lastFile = file
+                infoLabel = "Exported ${file.name} • ${file.length() / 1024} KB (${bmp.width}×${bmp.height})"
+            } else {
+                infoLabel = "Could not export image. Try smaller dimensions."
+            }
         }
     }
 
@@ -137,6 +173,7 @@ fun ImageToolsScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .navigationBarsPadding()
+            .imePadding()
     ) {
         ToolSuiteTopBar(
             title = "Image Tools",
@@ -183,7 +220,7 @@ fun ImageToolsScreen(
                                     .fillMaxWidth()
                                     .height(210.dp)
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(Color(0xFFEAEAF0)),
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow),
                                 contentScale = ContentScale.Fit
                             )
                         } else {
@@ -192,11 +229,11 @@ fun ImageToolsScreen(
                                     .fillMaxWidth()
                                     .height(150.dp)
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(CatGreenBg),
+                                    .background(softTint(CatGreenFg, CatGreenBg)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, tint = CatGreenFg, modifier = Modifier.size(40.dp))
+                                    Icon(AppIcons.AddPhotoAlternate, contentDescription = null, tint = CatGreenFg, modifier = Modifier.size(40.dp))
                                     Spacer(Modifier.height(6.dp))
                                     Text("Choose a photo from Gallery", style = MaterialTheme.typography.titleSmall, color = CatGreenFg)
                                 }
@@ -207,11 +244,18 @@ fun ImageToolsScreen(
                                 onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text(if (preview == null) "Pick Image" else "Change")
+                                Text(if (preview == null) "Pick Image" else "Change", maxLines = 1)
                             }
-                            if (originalBitmap != null && editedBitmap != originalBitmap) {
-                                OutlinedButton(onClick = { editedBitmap = originalBitmap; infoLabel = "Reset to original" }) {
-                                    Text("Reset")
+                            val orig = originalBitmap
+                            if (orig != null && editedBitmap != orig) {
+                                OutlinedButton(onClick = {
+                                    editedBitmap = orig
+                                    widthInput = orig.width.toString()
+                                    heightInput = orig.height.toString()
+                                    lastFile = null
+                                    infoLabel = "Reset to original (${orig.width}×${orig.height})"
+                                }) {
+                                    Text("Reset", maxLines = 1)
                                 }
                             }
                         }
@@ -219,7 +263,8 @@ fun ImageToolsScreen(
                 }
             }
 
-            if (editedBitmap != null) {
+            val activeBmp = editedBitmap
+            if (activeBmp != null) {
                 item {
                     RojCard(modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -229,15 +274,17 @@ fun ImageToolsScreen(
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         OutlinedTextField(
                                             value = widthInput,
-                                            onValueChange = { widthInput = it.filter(Char::isDigit) },
+                                            onValueChange = { widthInput = it.filter(Char::isDigit).take(4) },
                                             label = { Text("Width") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                             singleLine = true,
                                             modifier = Modifier.weight(1f)
                                         )
                                         OutlinedTextField(
                                             value = heightInput,
-                                            onValueChange = { heightInput = it.filter(Char::isDigit) },
+                                            onValueChange = { heightInput = it.filter(Char::isDigit).take(4) },
                                             label = { Text("Height") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                             singleLine = true,
                                             modifier = Modifier.weight(1f)
                                         )
@@ -246,27 +293,42 @@ fun ImageToolsScreen(
                                         text = "Apply Resize",
                                         modifier = Modifier.fillMaxWidth(),
                                         onClick = {
-                                            val w = (widthInput.toIntOrNull() ?: 800).coerceIn(32, 4096)
-                                            val h = (heightInput.toIntOrNull() ?: 800).coerceIn(32, 4096)
-                                            val resized = Bitmap.createScaledBitmap(editedBitmap!!, w, h, true)
-                                            editedBitmap = resized
-                                            exportBitmap(resized, "PNG", 100, "resized_rojkit")
+                                            val w = (widthInput.toIntOrNull() ?: 800).coerceIn(32, 2400)
+                                            val h = (heightInput.toIntOrNull() ?: 800).coerceIn(32, 2400)
+                                            scope.launch {
+                                                val resized = withContext(Dispatchers.Default) {
+                                                    try {
+                                                        Bitmap.createScaledBitmap(activeBmp, w, h, true)
+                                                    } catch (_: OutOfMemoryError) {
+                                                        null
+                                                    } catch (_: Exception) {
+                                                        null
+                                                    }
+                                                }
+                                                if (resized != null) {
+                                                    editedBitmap = resized
+                                                    widthInput = resized.width.toString()
+                                                    heightInput = resized.height.toString()
+                                                    exportBitmap(resized, "PNG", 100, "resized_rojkit")
+                                                } else {
+                                                    infoLabel = "Resize failed — try smaller dimensions."
+                                                }
+                                            }
                                         }
                                     )
                                 }
                                 1 -> {
                                     Text("Compress Quality: ${(quality * 100).toInt()}%", style = MaterialTheme.typography.titleMedium)
                                     Slider(value = quality, onValueChange = { quality = it }, valueRange = 0.1f..1.0f)
-                                    val estKb = remember(editedBitmap, quality) {
-                                        val baos = ByteArrayOutputStream()
-                                        editedBitmap!!.compress(Bitmap.CompressFormat.JPEG, (quality * 100).toInt(), baos)
-                                        baos.size() / 1024
-                                    }
-                                    Text("Estimated JPEG size: ~$estKb KB", style = MaterialTheme.typography.bodySmall, color = CatGreenFg)
+                                    Text(
+                                        text = estKb?.let { "Estimated JPEG size: ~$it KB" } ?: "Calculating estimated size...",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = CatGreenFg
+                                    )
                                     GradientPillButton(
                                         text = "Compress & Ready to Share",
                                         modifier = Modifier.fillMaxWidth(),
-                                        onClick = { exportBitmap(editedBitmap!!, "JPG", (quality * 100).toInt(), "compressed_rojkit") }
+                                        onClick = { exportBitmap(activeBmp, "JPG", (quality * 100).toInt(), "compressed_rojkit") }
                                     )
                                 }
                                 2 -> {
@@ -274,32 +336,65 @@ fun ImageToolsScreen(
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                         OutlinedButton(
                                             onClick = {
-                                                val m = Matrix().apply { postRotate(90f) }
-                                                val rotated = Bitmap.createBitmap(editedBitmap!!, 0, 0, editedBitmap!!.width, editedBitmap!!.height, m, true)
-                                                editedBitmap = rotated
-                                                exportBitmap(rotated, "PNG", 100, "rotated_rojkit")
+                                                scope.launch {
+                                                    val rotated = withContext(Dispatchers.Default) {
+                                                        try {
+                                                            val m = Matrix().apply { postRotate(90f) }
+                                                            Bitmap.createBitmap(activeBmp, 0, 0, activeBmp.width, activeBmp.height, m, true)
+                                                        } catch (_: OutOfMemoryError) {
+                                                            null
+                                                        } catch (_: Exception) {
+                                                            null
+                                                        }
+                                                    }
+                                                    if (rotated != null) {
+                                                        editedBitmap = rotated
+                                                        widthInput = rotated.width.toString()
+                                                        heightInput = rotated.height.toString()
+                                                        exportBitmap(rotated, "PNG", 100, "rotated_rojkit")
+                                                    } else {
+                                                        infoLabel = "Could not rotate image."
+                                                    }
+                                                }
                                             },
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                                         ) {
-                                            Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = null)
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Rotate 90°")
+                                            Icon(AppIcons.RotateRight, contentDescription = null)
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Rotate 90°", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         OutlinedButton(
                                             onClick = {
-                                                val src = editedBitmap!!
-                                                val side = minOf(src.width, src.height)
-                                                val x = (src.width - side) / 2
-                                                val y = (src.height - side) / 2
-                                                val cropped = Bitmap.createBitmap(src, x, y, side, side)
-                                                editedBitmap = cropped
-                                                exportBitmap(cropped, "PNG", 100, "square_rojkit")
+                                                scope.launch {
+                                                    val cropped = withContext(Dispatchers.Default) {
+                                                        try {
+                                                            val side = minOf(activeBmp.width, activeBmp.height).coerceAtLeast(1)
+                                                            val x = (activeBmp.width - side) / 2
+                                                            val y = (activeBmp.height - side) / 2
+                                                            Bitmap.createBitmap(activeBmp, x, y, side, side)
+                                                        } catch (_: OutOfMemoryError) {
+                                                            null
+                                                        } catch (_: Exception) {
+                                                            null
+                                                        }
+                                                    }
+                                                    if (cropped != null) {
+                                                        editedBitmap = cropped
+                                                        widthInput = cropped.width.toString()
+                                                        heightInput = cropped.height.toString()
+                                                        exportBitmap(cropped, "PNG", 100, "square_rojkit")
+                                                    } else {
+                                                        infoLabel = "Could not crop image."
+                                                    }
+                                                }
                                             },
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                                         ) {
-                                            Icon(Icons.Rounded.Crop, contentDescription = null)
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Crop 1:1")
+                                            Icon(AppIcons.Crop, contentDescription = null)
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Crop 1:1", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
@@ -314,15 +409,25 @@ fun ImageToolsScreen(
                                     Slider(value = tolerance, onValueChange = { tolerance = it }, valueRange = 10f..110f)
                                     GradientPillButton(
                                         text = "Remove Corner Background",
-                                        leadingIcon = Icons.Rounded.AutoFixHigh,
+                                        leadingIcon = AppIcons.AutoFixHigh,
                                         modifier = Modifier.fillMaxWidth(),
                                         onClick = {
                                             scope.launch {
                                                 val out = withContext(Dispatchers.Default) {
-                                                    removeSolidBackground(editedBitmap!!, tolerance.toInt())
+                                                    try {
+                                                        removeSolidBackground(activeBmp, tolerance.toInt())
+                                                    } catch (_: OutOfMemoryError) {
+                                                        null
+                                                    } catch (_: Exception) {
+                                                        null
+                                                    }
                                                 }
-                                                editedBitmap = out
-                                                exportBitmap(out, "PNG", 100, "cutout_rojkit")
+                                                if (out != null) {
+                                                    editedBitmap = out
+                                                    exportBitmap(out, "PNG", 100, "cutout_rojkit")
+                                                } else {
+                                                    infoLabel = "Background removal failed. Try a smaller image."
+                                                }
                                             }
                                         }
                                     )
@@ -341,7 +446,7 @@ fun ImageToolsScreen(
                                     GradientPillButton(
                                         text = "Export as $targetFormat",
                                         modifier = Modifier.fillMaxWidth(),
-                                        onClick = { exportBitmap(editedBitmap!!, targetFormat, 92, "converted_rojkit") }
+                                        onClick = { exportBitmap(activeBmp, targetFormat, 92, "converted_rojkit") }
                                     )
                                 }
                             }
@@ -355,19 +460,20 @@ fun ImageToolsScreen(
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
-                        color = CatGreenBg
+                        color = softTint(CatGreenFg, CatGreenBg)
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(infoLabel, style = MaterialTheme.typography.titleSmall, color = CatGreenFg)
-                            if (lastFile != null) {
+                            val shareFile = lastFile
+                            if (shareFile != null && shareFile.exists()) {
                                 Button(
                                     onClick = {
-                                        val mime = when (lastFile!!.extension.lowercase()) {
+                                        val mime = when (shareFile.extension.lowercase()) {
                                             "png" -> "image/png"
                                             "webp" -> "image/webp"
                                             else -> "image/jpeg"
                                         }
-                                        FileShareHelper.shareFile(context, lastFile!!, mime, "Share Image")
+                                        FileShareHelper.shareFile(context, shareFile, mime, "Share Image")
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = CatGreenFg)
                                 ) {
@@ -384,7 +490,26 @@ fun ImageToolsScreen(
     }
 }
 
-private fun removeSolidBackground(source: Bitmap, tolerance: Int): Bitmap {
+private fun decodeSampledBitmap(context: Context, uri: Uri, maxDim: Int = 1600): Bitmap? {
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+    } catch (_: OutOfMemoryError) {
+        null
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun removeSolidBackground(source: Bitmap, tolerance: Int): Bitmap? {
+    if (source.width <= 0 || source.height <= 0) return null
     val maxDim = 900
     val scale = if (maxOf(source.width, source.height) > maxDim) {
         maxDim.toFloat() / maxOf(source.width, source.height)
@@ -392,8 +517,9 @@ private fun removeSolidBackground(source: Bitmap, tolerance: Int): Bitmap {
     val w = (source.width * scale).toInt().coerceAtLeast(1)
     val h = (source.height * scale).toInt().coerceAtLeast(1)
     val scaled = Bitmap.createScaledBitmap(source, w, h, true)
-    val out = scaled.copy(Bitmap.Config.ARGB_8888, true)
+    val out = scaled.copy(Bitmap.Config.ARGB_8888, true) ?: return null
     val pixels = IntArray(w * h)
+    if (pixels.isEmpty()) return out
     out.getPixels(pixels, 0, w, 0, 0, w, h)
     val bg = pixels[0]
     val br = AndroidColor.red(bg)

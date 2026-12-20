@@ -10,17 +10,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -50,7 +51,9 @@ import com.example.ui.theme.CatRedFg
 import com.example.ui.theme.RojIndigo
 import com.example.ui.theme.RojPurple
 import com.example.ui.theme.RojPurpleSoft
+import com.example.ui.theme.softTint
 import com.google.firebase.auth.FirebaseUser
+import com.example.ui.theme.AppIcons
 
 @Composable
 fun GoogleSignInButton(
@@ -136,6 +139,7 @@ fun GoogleSignInButton(
 
 @Composable
 fun ChatAuthGateScreen(
+    dailyChatLimit: Int = 25,
     onBack: () -> Unit,
     onSignedIn: (FirebaseUser) -> Unit
 ) {
@@ -146,6 +150,8 @@ fun ChatAuthGateScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -177,7 +183,7 @@ fun ChatAuthGateScreen(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                Icons.Rounded.AutoAwesome,
+                AppIcons.AutoAwesome,
                 contentDescription = null,
                 tint = Color.White,
                 modifier = Modifier.size(44.dp)
@@ -196,7 +202,7 @@ fun ChatAuthGateScreen(
         Spacer(Modifier.height(8.dp))
 
         Text(
-            text = "Use your Google account to unlock 25 daily messages synced securely to your profile. All everyday tools work without sign-in.",
+            text = "Use your Google account to unlock $dailyChatLimit daily messages synced securely to your profile. All everyday tools work without sign-in.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -210,9 +216,9 @@ fun ChatAuthGateScreen(
                 modifier = Modifier.padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                BenefitRow(icon = Icons.Rounded.CheckCircle, text = "25 fresh messages every day per account")
+                BenefitRow(icon = Icons.Rounded.CheckCircle, text = "$dailyChatLimit fresh messages every day per account")
                 BenefitRow(icon = Icons.Rounded.CheckCircle, text = "One-tap Google Sign-In — no passwords needed")
-                BenefitRow(icon = Icons.Rounded.Security, text = "Calculator, PDF, Image, QR & Health stay login-free")
+                BenefitRow(icon = AppIcons.Security, text = "Calculator, PDF, Image, QR & Health stay login-free")
             }
         }
 
@@ -221,7 +227,7 @@ fun ChatAuthGateScreen(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
-                color = CatRedBg
+                color = softTint(CatRedFg, CatRedBg)
             ) {
                 Text(
                     text = errorMsg.orEmpty(),
@@ -244,6 +250,7 @@ fun ChatAuthGateScreen(
             onAuthError = { msg -> errorMsg = msg }
         )
 
+        Spacer(Modifier.height(16.dp))
         Spacer(Modifier.weight(1.2f))
     }
 }
@@ -255,7 +262,7 @@ private fun BenefitRow(icon: androidx.compose.ui.graphics.vector.ImageVector, te
             modifier = Modifier
                 .size(28.dp)
                 .clip(CircleShape)
-                .background(RojPurpleSoft),
+                .background(softTint(RojPurple, RojPurpleSoft)),
             contentAlignment = Alignment.Center
         ) {
             Icon(icon, contentDescription = null, tint = CatGreenFg, modifier = Modifier.size(16.dp))

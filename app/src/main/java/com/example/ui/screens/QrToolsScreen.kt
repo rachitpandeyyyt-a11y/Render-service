@@ -16,12 +16,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,10 +33,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.QrCode2
-import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,10 +46,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,16 +72,22 @@ import com.example.ui.components.RojCard
 import com.example.ui.components.ToolSuiteTopBar
 import com.example.ui.theme.CatQrBg
 import com.example.ui.theme.CatQrFg
+import com.example.ui.theme.softTint
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
+import com.example.ui.theme.AppIcons
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun QrToolsScreen(
     initialTab: Int,
@@ -94,7 +101,18 @@ fun QrToolsScreen(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
     var selectedTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
+
+    // CameraX lifecycle cleanup
+    val analyzerExecutor = remember { Executors.newSingleThreadExecutor() }
+    var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    DisposableEffect(Unit) {
+        onDispose {
+            try { cameraProvider?.unbindAll() } catch (_: Exception) {}
+            try { analyzerExecutor.shutdown() } catch (_: Exception) {}
+        }
+    }
 
     // Camera permission
     var hasCameraPerm by remember {
@@ -118,6 +136,7 @@ fun QrToolsScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .navigationBarsPadding()
+            .imePadding()
     ) {
         ToolSuiteTopBar(
             title = "QR Tools",
@@ -153,7 +172,7 @@ fun QrToolsScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             if (!hasCameraPerm) {
-                                Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, tint = CatQrFg, modifier = Modifier.size(48.dp))
+                                Icon(AppIcons.QrCodeScanner, contentDescription = null, tint = CatQrFg, modifier = Modifier.size(48.dp))
                                 Text("Camera permission needed to scan QR codes live.", style = MaterialTheme.typography.bodyMedium)
                                 GradientPillButton(
                                     text = "Enable Camera Scanner",
@@ -169,10 +188,15 @@ fun QrToolsScreen(
                                     AndroidView(
                                         factory = { ctx ->
                                             val previewView = PreviewView(ctx)
-                                            val executor = Executors.newSingleThreadExecutor()
+                                            val mainExecutor = ContextCompat.getMainExecutor(ctx)
                                             val future = ProcessCameraProvider.getInstance(ctx)
                                             future.addListener({
-                                                val provider = future.get()
+                                                val provider = try {
+                                                    future.get()
+                                                } catch (_: Exception) {
+                                                    return@addListener
+                                                }
+                                                cameraProvider = provider
                                                 val preview = Preview.Builder().build().also {
                                                     it.setSurfaceProvider(previewView.surfaceProvider)
                                                 }
@@ -180,25 +204,47 @@ fun QrToolsScreen(
                                                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                                     .build()
                                                 val reader = MultiFormatReader()
-                                                analysis.setAnalyzer(executor) { imageProxy ->
+                                                analysis.setAnalyzer(analyzerExecutor) { imageProxy ->
                                                     try {
-                                                        val buffer = imageProxy.planes[0].buffer
-                                                        val data = ByteArray(buffer.remaining())
-                                                        buffer.get(data)
+                                                        val yPlane = imageProxy.planes[0]
+                                                        val buffer = yPlane.buffer
+                                                        val width = imageProxy.width
+                                                        val height = imageProxy.height
+                                                        val rowStride = yPlane.rowStride
+                                                        val pixelStride = yPlane.pixelStride
+                                                        val data = if (pixelStride == 1 && rowStride == width) {
+                                                            ByteArray(buffer.remaining()).also { buffer.get(it) }
+                                                        } else {
+                                                            val yBytes = ByteArray(width * height)
+                                                            for (row in 0 until height) {
+                                                                for (col in 0 until width) {
+                                                                    val idx = row * rowStride + col * pixelStride
+                                                                    if (idx < buffer.limit()) {
+                                                                        yBytes[row * width + col] = buffer.get(idx)
+                                                                    }
+                                                                }
+                                                            }
+                                                            yBytes
+                                                        }
                                                         val source = PlanarYUVLuminanceSource(
                                                             data,
-                                                            imageProxy.width,
-                                                            imageProxy.height,
+                                                            width,
+                                                            height,
                                                             0,
                                                             0,
-                                                            imageProxy.width,
-                                                            imageProxy.height,
+                                                            width,
+                                                            height,
                                                             false
                                                         )
                                                         val result = reader.decodeWithState(BinaryBitmap(HybridBinarizer(source)))
-                                                        if (result.text != scannedResult) {
-                                                            scannedResult = result.text
-                                                            onAddHistory(result.text, "Scanned")
+                                                        val text = result.text
+                                                        if (!text.isNullOrBlank()) {
+                                                            mainExecutor.execute {
+                                                                if (text != scannedResult) {
+                                                                    scannedResult = text
+                                                                    onAddHistory(text, "Scanned")
+                                                                }
+                                                            }
                                                         }
                                                     } catch (_: Exception) {
                                                         // No QR in this frame
@@ -217,7 +263,7 @@ fun QrToolsScreen(
                                                     )
                                                 } catch (_: Exception) {
                                                 }
-                                            }, ContextCompat.getMainExecutor(ctx))
+                                            }, mainExecutor)
                                             previewView
                                         },
                                         modifier = Modifier.fillMaxSize()
@@ -226,11 +272,11 @@ fun QrToolsScreen(
                                 Text("Point your camera at any QR code", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             scannedResult?.let { value ->
-                                Surface(shape = RoundedCornerShape(14.dp), color = CatQrBg, modifier = Modifier.fillMaxWidth()) {
+                                Surface(shape = RoundedCornerShape(14.dp), color = softTint(CatQrFg, CatQrBg), modifier = Modifier.fillMaxWidth()) {
                                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Text(value, style = MaterialTheme.typography.bodyMedium, color = CatQrFg, modifier = Modifier.weight(1f))
                                         IconButton(onClick = { clipboard.setText(AnnotatedString(value)) }) {
-                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy", tint = CatQrFg)
+                                            Icon(AppIcons.ContentCopy, contentDescription = "Copy", tint = CatQrFg)
                                         }
                                     }
                                 }
@@ -246,9 +292,26 @@ fun QrToolsScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
                                 listOf("Text", "URL", "Contact", "WiFi").forEach { mode ->
-                                    FilterChip(selected = qrMode == mode, onClick = { qrMode = mode }, label = { Text(mode) })
+                                    FilterChip(
+                                        selected = qrMode == mode,
+                                        onClick = {
+                                            if (qrMode != mode) {
+                                                qrMode = mode
+                                                if (mode == "Contact" || mode == "WiFi") {
+                                                    if (inputA.startsWith("http")) inputA = ""
+                                                } else if (mode == "URL" && inputA.isBlank()) {
+                                                    inputA = "https://rojkit.app"
+                                                }
+                                                inputB = ""
+                                            }
+                                        },
+                                        label = { Text(mode) }
+                                    )
                                 }
                             }
                             OutlinedTextField(
@@ -278,7 +341,7 @@ fun QrToolsScreen(
                             }
                             GradientPillButton(
                                 text = "Generate QR Code",
-                                leadingIcon = Icons.Rounded.QrCode2,
+                                leadingIcon = AppIcons.QrCode2,
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = {
                                     val payload = when (qrMode) {
@@ -302,9 +365,20 @@ fun QrToolsScreen(
                                 }
                                 Button(
                                     onClick = {
-                                        val file = File(FileShareHelper.getExportsDir(context), "rojkit_qr.png")
-                                        FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                                        FileShareHelper.shareFile(context, file, "image/png", "Share QR Code")
+                                        scope.launch {
+                                            val file = withContext(Dispatchers.IO) {
+                                                try {
+                                                    val out = File(FileShareHelper.getExportsDir(context), "rojkit_qr.png")
+                                                    FileOutputStream(out).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                                                    out
+                                                } catch (_: Exception) {
+                                                    null
+                                                }
+                                            }
+                                            if (file != null) {
+                                                FileShareHelper.shareFile(context, file, "image/png", "Share QR Code")
+                                            }
+                                        }
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = CatQrFg),
                                     shape = RoundedCornerShape(50)
@@ -334,10 +408,10 @@ fun QrToolsScreen(
                                 Text(entry.payload, style = MaterialTheme.typography.bodySmall, maxLines = 2)
                             }
                             IconButton(onClick = { clipboard.setText(AnnotatedString(entry.payload)) }) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy")
+                                Icon(AppIcons.ContentCopy, contentDescription = "Copy")
                             }
                             IconButton(onClick = { onDeleteHistory(entry.id) }) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete")
+                                Icon(AppIcons.DeleteOutline, contentDescription = "Delete")
                             }
                         }
                     }

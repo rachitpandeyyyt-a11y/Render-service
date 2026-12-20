@@ -28,8 +28,33 @@ data class ChatMessage(
 data class RemoteChatConfig(
     val dailyLimit: Int,
     val maxPromptChars: Int,
+    val maintenanceMode: Boolean = false,
+    val announcementText: String = "",
+    val enforceOneAccountPerDevice: Boolean = true,
+    val latestNotificationId: String = "",
     val serverEpochMs: Long? = null
 )
+
+data class RemoteNotification(
+    val id: String,
+    val title: String,
+    val message: String,
+    val type: String,
+    val createdAt: String
+)
+
+data class RemoteNotificationsPayload(
+    val notifications: List<RemoteNotification>,
+    val announcementText: String,
+    val serverEpochMs: Long? = null
+)
+
+sealed interface DeviceBindResult {
+    data object Allowed : DeviceBindResult
+    data class Locked(val message: String, val boundEmailMasked: String = "") : DeviceBindResult
+    data class Banned(val message: String) : DeviceBindResult
+    data object Unavailable : DeviceBindResult
+}
 
 sealed interface ChatResult {
     data class Success(
@@ -45,6 +70,7 @@ sealed interface ChatResult {
         val serverEpochMs: Long? = null,
         val handledByProxy: Boolean = false,
         val dailyLimitReached: Boolean = false,
+        val deviceLocked: Boolean = false,
         val dailyLimit: Int? = null,
         val usedToday: Int? = null
     ) : ChatResult
@@ -59,12 +85,20 @@ interface AiChatRepository {
     val maxPromptChars: Int
     val usesServerProxy: Boolean
     suspend fun fetchRemoteConfig(): RemoteChatConfig?
+    suspend fun fetchNotifications(): RemoteNotificationsPayload?
+    suspend fun verifyDeviceBinding(deviceId: String): DeviceBindResult
     suspend fun warmUpServer()
-    suspend fun submitReport(messageSnippet: String, reason: String, note: String): Result<Unit>
+    suspend fun submitReport(
+        messageSnippet: String,
+        reason: String,
+        note: String,
+        deviceId: String = ""
+    ): Result<Unit>
     suspend fun sendMessage(
         userPrompt: String,
         history: List<ChatMessage>,
-        userId: String = ""
+        userId: String = "",
+        deviceId: String = ""
     ): ChatResult
 }
 
@@ -92,6 +126,12 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
 
     private val proxyReportUrl: String
         get() = "$proxyBaseUrl/api/report"
+
+    private val proxyNotificationsUrl: String
+        get() = "$proxyBaseUrl/api/notifications"
+
+    private val proxyBindDeviceUrl: String
+        get() = "$proxyBaseUrl/api/auth/bind-device"
 
     override val usesServerProxy: Boolean
         get() = proxyBaseUrl.startsWith("https://")
@@ -162,17 +202,126 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 val json = JSONObject(raw)
                 val limit = json.optInt("dailyLimit", 25).coerceIn(1, 500)
                 val chars = json.optInt("maxPromptChars", 4000).coerceIn(100, 8000)
+                val maintenance = json.optBoolean("maintenanceMode", false)
+                val announcement = if (json.optBoolean("announcementEnabled", false)) {
+                    json.optString("announcementText", "").trim()
+                } else {
+                    ""
+                }
+                val enforceOne = json.optBoolean("enforceOneAccountPerDevice", true)
+                val latestNotifId = json.optString("latestNotificationId", "").trim()
                 val serverEpoch = json.optLong("serverEpochMs", 0L).takeIf { it > 0L }
                     ?: response.headers.getDate("Date")?.time
                 RemoteChatConfig(
                     dailyLimit = limit,
                     maxPromptChars = chars,
+                    maintenanceMode = maintenance,
+                    announcementText = announcement,
+                    enforceOneAccountPerDevice = enforceOne,
+                    latestNotificationId = latestNotifId,
                     serverEpochMs = serverEpoch
                 )
             }
         } catch (e: Exception) {
             Log.w(tag, "Config sync skipped: ${e.javaClass.simpleName}")
             null
+        }
+    }
+
+    override suspend fun fetchNotifications(): RemoteNotificationsPayload? = withContext(Dispatchers.IO) {
+        if (!usesServerProxy) return@withContext null
+        try {
+            val request = Request.Builder()
+                .url(proxyNotificationsUrl)
+                .header("Accept", "application/json")
+                .get()
+                .build()
+            proxyClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                val raw = response.body?.string().orEmpty()
+                val json = JSONObject(raw)
+                val arr = json.optJSONArray("notifications")
+                val list = mutableListOf<RemoteNotification>()
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val id = obj.optString("id", "").trim()
+                        val title = obj.optString("title", "").trim()
+                        val message = obj.optString("message", "").trim()
+                        if (id.isEmpty() || title.isEmpty() || message.isEmpty()) continue
+                        list.add(
+                            RemoteNotification(
+                                id = id,
+                                title = title,
+                                message = message,
+                                type = obj.optString("type", "info").ifBlank { "info" },
+                                createdAt = obj.optString("createdAt", "")
+                            )
+                        )
+                    }
+                }
+                val announcement = if (json.optBoolean("announcementEnabled", false)) {
+                    json.optString("announcementText", "").trim()
+                } else {
+                    ""
+                }
+                val serverEpoch = json.optLong("serverEpochMs", 0L).takeIf { it > 0L }
+                    ?: response.headers.getDate("Date")?.time
+                RemoteNotificationsPayload(
+                    notifications = list,
+                    announcementText = announcement,
+                    serverEpochMs = serverEpoch
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(tag, "Notifications sync skipped: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    override suspend fun verifyDeviceBinding(deviceId: String): DeviceBindResult = withContext(Dispatchers.IO) {
+        if (!usesServerProxy || deviceId.isBlank()) return@withContext DeviceBindResult.Unavailable
+        try {
+            val user = Firebase.auth.currentUser ?: return@withContext DeviceBindResult.Unavailable
+            val idToken = user.getIdToken(false).await().token ?: return@withContext DeviceBindResult.Unavailable
+            val payload = JSONObject().put("deviceId", deviceId)
+            val request = Request.Builder()
+                .url(proxyBindDeviceUrl)
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer $idToken")
+                .header("X-Device-Id", deviceId)
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .build()
+            proxyClient.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                val json = try {
+                    JSONObject(raw)
+                } catch (_: Exception) {
+                    JSONObject()
+                }
+                if (response.isSuccessful) {
+                    return@withContext DeviceBindResult.Allowed
+                }
+                val code = json.optString("code", "")
+                if (response.code == 403 && code == "DEVICE_LOCKED") {
+                    return@withContext DeviceBindResult.Locked(
+                        message = json.optString("error").ifBlank {
+                            "This device is already linked to another Google account. Only 1 Gmail account is allowed per device."
+                        },
+                        boundEmailMasked = json.optString("boundEmailMasked", "")
+                    )
+                }
+                if (response.code == 403 && code == "BANNED") {
+                    return@withContext DeviceBindResult.Banned(
+                        message = json.optString("error").ifBlank { "Your account has been restricted." }
+                    )
+                }
+                DeviceBindResult.Unavailable
+            }
+        } catch (e: Exception) {
+            Log.w(tag, "Device bind check skipped: ${e.javaClass.simpleName}")
+            DeviceBindResult.Unavailable
         }
     }
 
@@ -192,7 +341,8 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
     override suspend fun submitReport(
         messageSnippet: String,
         reason: String,
-        note: String
+        note: String,
+        deviceId: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (!usesServerProxy) {
             return@withContext Result.failure(IllegalStateException("Backend not configured"))
@@ -207,11 +357,15 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 put("reason", reason.take(100))
                 put("note", note.take(600))
             }
-            val request = Request.Builder()
+            val requestBuilder = Request.Builder()
                 .url(proxyReportUrl)
                 .header("Accept", "application/json")
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer $idToken")
+            if (deviceId.isNotBlank()) {
+                requestBuilder.header("X-Device-Id", deviceId)
+            }
+            val request = requestBuilder
                 .post(payload.toString().toRequestBody(jsonMediaType))
                 .build()
             proxyClient.newCall(request).execute().use { response ->
@@ -226,7 +380,8 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
     override suspend fun sendMessage(
         userPrompt: String,
         history: List<ChatMessage>,
-        userId: String
+        userId: String,
+        deviceId: String
     ): ChatResult = withContext(Dispatchers.IO) {
         val cleanPrompt = userPrompt.trim().take(maxPromptChars)
         if (cleanPrompt.isEmpty()) {
@@ -243,7 +398,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
 
         // 1. Preferred secure path: Render Node.js backend (zero secrets in APK).
         if (usesServerProxy) {
-            return@withContext callServerBackend(cleanPrompt, history)
+            return@withContext callServerBackend(cleanPrompt, history, deviceId)
         }
 
         // 2. Direct keyless failover path before backend deployment.
@@ -289,7 +444,11 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         )
     }
 
-    private suspend fun callServerBackend(prompt: String, history: List<ChatMessage>): ChatResult {
+    private suspend fun callServerBackend(
+        prompt: String,
+        history: List<ChatMessage>,
+        deviceId: String
+    ): ChatResult {
         return try {
             val user = Firebase.auth.currentUser
                 ?: return ChatResult.Error(
@@ -315,11 +474,15 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 put("prompt", prompt)
                 put("history", historyArr)
             }
-            val request = Request.Builder()
+            val requestBuilder = Request.Builder()
                 .url(proxyChatUrl)
                 .header("Accept", "application/json")
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer $idToken")
+            if (deviceId.isNotBlank()) {
+                requestBuilder.header("X-Device-Id", deviceId)
+            }
+            val request = requestBuilder
                 .post(payload.toString().toRequestBody(jsonMediaType))
                 .build()
 
@@ -362,6 +525,16 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                         message = json.optString("error").ifBlank { "Your account has been restricted." },
                         serverEpochMs = serverEpoch,
                         handledByProxy = true
+                    )
+                }
+                if (response.code == 403 && json.optString("code") == "DEVICE_LOCKED") {
+                    return ChatResult.Error(
+                        message = json.optString("error").ifBlank {
+                            "This device is already linked to another Google account. Only 1 Gmail account is allowed per device."
+                        },
+                        serverEpochMs = serverEpoch,
+                        handledByProxy = true,
+                        deviceLocked = true
                     )
                 }
                 ChatResult.Error(

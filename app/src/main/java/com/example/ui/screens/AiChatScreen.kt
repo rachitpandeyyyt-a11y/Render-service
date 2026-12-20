@@ -22,18 +22,18 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,6 +69,8 @@ import com.example.ui.theme.CatRedFg
 import com.example.ui.theme.RojIndigo
 import com.example.ui.theme.RojPurple
 import com.example.ui.theme.RojPurpleSoft
+import com.example.ui.theme.softTint
+import com.example.ui.theme.AppIcons
 
 @Composable
 fun AiChatScreen(
@@ -92,7 +94,25 @@ fun AiChatScreen(
     var reportNote by remember { mutableStateOf("") }
     var reportNotice by remember { mutableStateOf<String?>(null) }
     var copiedMsgId by remember { mutableStateOf<Long?>(null) }
+    var showClearConfirm by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("Clear Chat?") },
+            text = { Text("This clears the current conversation on screen.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showClearConfirm = false
+                    onClearChat()
+                }) { Text("Clear", color = CatRedFg) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
 
     val reportReasons = remember {
         listOf(
@@ -108,11 +128,18 @@ fun AiChatScreen(
             onDismissRequest = { reportingMessage = null },
             title = { Text("Report AI Response") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     reportReasons.forEach { (code, label) ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { reportReason = code }
+                                .padding(end = 6.dp)
                         ) {
                             RadioButton(
                                 selected = reportReason == code,
@@ -193,7 +220,7 @@ fun AiChatScreen(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = if (limitReached) CatRedBg else RojPurpleSoft
+                        color = if (limitReached) softTint(CatRedFg, CatRedBg) else softTint(RojPurple, RojPurpleSoft)
                     ) {
                         Text(
                             "$remainingToday / $dailyLimit left today",
@@ -215,11 +242,11 @@ fun AiChatScreen(
                 modifier = Modifier.size(48.dp),
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surface,
-                onClick = onClearChat
+                onClick = { if (messages.size > 1) showClearConfirm = true else onClearChat() }
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        Icons.Rounded.DeleteOutline,
+                        AppIcons.DeleteOutline,
                         contentDescription = "Clear chat",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(21.dp)
@@ -235,15 +262,15 @@ fun AiChatScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 shape = RoundedCornerShape(14.dp),
-                color = RojPurpleSoft
+                color = softTint(RojPurple, RojPurpleSoft)
             ) {
                 Row(
                     modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(reportNotice.orEmpty(), style = MaterialTheme.typography.bodySmall, color = RojIndigo, modifier = Modifier.weight(1f))
+                    Text(reportNotice.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.weight(1f))
                     IconButton(onClick = { reportNotice = null }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = RojIndigo, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -254,7 +281,7 @@ fun AiChatScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 shape = RoundedCornerShape(14.dp),
-                color = CatRedBg,
+                color = softTint(CatRedFg, CatRedBg),
                 border = BorderStroke(1.dp, CatRedFg.copy(alpha = 0.35f))
             ) {
                 Row(
@@ -298,7 +325,7 @@ fun AiChatScreen(
                                 .background(Brush.linearGradient(listOf(RojPurple, RojIndigo))),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Icon(AppIcons.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                         }
                     }
                     Column(horizontalAlignment = if (msg.isUser) Alignment.End else Alignment.Start) {
@@ -314,12 +341,14 @@ fun AiChatScreen(
                             tonalElevation = 0.dp,
                             modifier = Modifier.widthIn(max = 285.dp)
                         ) {
-                            Text(
-                                text = msg.text,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (msg.isUser) Color.White else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
-                            )
+                            SelectionContainer {
+                                Text(
+                                    text = msg.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (msg.isUser) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
+                                )
+                            }
                         }
                         if (!msg.isUser && msg.id != 1L) {
                             val isCopied = copiedMsgId == msg.id
@@ -331,7 +360,7 @@ fun AiChatScreen(
                                     }
                                 ) {
                                     Icon(
-                                        if (isCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                        if (isCopied) Icons.Rounded.Check else AppIcons.ContentCopy,
                                         contentDescription = if (isCopied) "Copied" else "Copy reply",
                                         tint = if (isCopied) RojPurple else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
@@ -346,7 +375,7 @@ fun AiChatScreen(
                                     modifier = Modifier.testTag("chat_report_button")
                                 ) {
                                     Icon(
-                                        Icons.Rounded.Flag,
+                                        AppIcons.Flag,
                                         contentDescription = "Report reply",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
@@ -359,7 +388,7 @@ fun AiChatScreen(
             }
 
             if (isSending) {
-                item {
+                item(key = "typing_indicator") {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 40.dp, top = 4.dp)) {
                         CircularProgressIndicator(color = RojPurple, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
@@ -429,12 +458,11 @@ fun AiChatScreen(
                             .testTag("chat_send_button"),
                         shape = CircleShape,
                         color = Color.Transparent,
+                        enabled = canSend,
                         onClick = {
-                            if (canSend) {
-                                val toSend = draft
-                                draft = ""
-                                onSendMessage(toSend)
-                            }
+                            val toSend = draft
+                            draft = ""
+                            onSendMessage(toSend)
                         }
                     ) {
                         Box(contentAlignment = Alignment.Center) {

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -20,8 +21,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Backspace
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,8 +51,8 @@ import com.example.ui.components.RojCard
 import com.example.ui.components.ToolSuiteTopBar
 import com.example.ui.theme.CatBlueBg
 import com.example.ui.theme.CatBlueFg
-import com.example.ui.theme.RojIndigo
 import com.example.ui.theme.RojPurple
+import com.example.ui.theme.softTint
 import java.text.DecimalFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -66,6 +65,7 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
+import com.example.ui.theme.AppIcons
 
 @Composable
 fun CalculatorScreen(
@@ -92,20 +92,30 @@ fun CalculatorScreen(
         val evaluated = evaluateMathExpression(expr)
         if (evaluated != null && evaluated.isFinite()) {
             livePreview = formatNumber(evaluated)
+        } else if (evaluated != null && !evaluated.isFinite()) {
+            livePreview = "∞"
         }
     }
 
     fun submit() {
         if (expression.isBlank()) return
         val evaluated = evaluateMathExpression(expression)
-        if (evaluated != null && evaluated.isFinite()) {
-            val formatted = formatNumber(evaluated)
-            onSaveHistory(expression, formatted)
-            expression = formatted
-            livePreview = formatted
-            errorMsg = null
-        } else {
-            errorMsg = "Invalid expression"
+        when {
+            evaluated != null && evaluated.isFinite() -> {
+                val formatted = formatNumber(evaluated)
+                onSaveHistory(expression, formatted)
+                expression = formatted
+                livePreview = formatted
+                errorMsg = null
+            }
+            evaluated != null && !evaluated.isFinite() -> {
+                livePreview = ""
+                errorMsg = "Cannot divide by 0"
+            }
+            else -> {
+                livePreview = ""
+                errorMsg = "Invalid expression"
+            }
         }
     }
 
@@ -157,7 +167,7 @@ fun CalculatorScreen(
                     )
                     if (history.isNotEmpty()) {
                         TextButton(onClick = onClearHistory) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null)
+                            Icon(AppIcons.DeleteOutline, contentDescription = null)
                             Spacer(Modifier.width(4.dp))
                             Text("Clear")
                         }
@@ -176,7 +186,7 @@ fun CalculatorScreen(
                 } else {
                     val fmt = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(history) { item ->
+                        items(history, key = { it.id }) { item ->
                             RojCard(
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = {
@@ -218,13 +228,14 @@ fun CalculatorScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 18.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // Display Card
                 RojCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .weight(1f)
+                        .heightIn(min = 84.dp),
                     cornerRadius = 24.dp
                 ) {
                     Column(
@@ -275,7 +286,7 @@ fun CalculatorScreen(
                                         .height(48.dp)
                                         .clip(RoundedCornerShape(14.dp))
                                         .clickable { recompute(expression + token) },
-                                    color = CatBlueBg,
+                                    color = softTint(CatBlueFg, CatBlueBg),
                                     shape = RoundedCornerShape(14.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
@@ -310,20 +321,20 @@ fun CalculatorScreen(
                             val isClear = key == "C" || key == "DEL"
                             val bg = when {
                                 isEq -> RojPurple
-                                isOp -> CatBlueBg
+                                isOp -> softTint(CatBlueFg, CatBlueBg)
                                 isClear -> MaterialTheme.colorScheme.secondaryContainer
                                 else -> MaterialTheme.colorScheme.surface
                             }
                             val fg = when {
                                 isEq -> Color.White
                                 isOp -> CatBlueFg
-                                isClear -> RojIndigo
+                                isClear -> MaterialTheme.colorScheme.onSecondaryContainer
                                 else -> MaterialTheme.colorScheme.onSurface
                             }
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(58.dp)
+                                    .heightIn(min = 48.dp, max = 58.dp)
                                     .clip(RoundedCornerShape(18.dp))
                                     .clickable {
                                         when (key) {
@@ -340,7 +351,7 @@ fun CalculatorScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     if (key == "DEL") {
-                                        Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "Backspace", tint = fg)
+                                        Icon(AppIcons.Backspace, contentDescription = "Backspace", tint = fg)
                                     } else {
                                         Text(
                                             text = key,
@@ -437,6 +448,17 @@ private fun evaluateMathExpression(raw: String): Double? {
                     eat(')'.code)
                 } else if (ch in '0'.code..'9'.code || ch == '.'.code) {
                     while (ch in '0'.code..'9'.code || ch == '.'.code) nextChar()
+                    if (ch == 'E'.code || ch == 'e'.code) {
+                        val savedPos = pos
+                        nextChar()
+                        if (ch == '+'.code || ch == '-'.code) nextChar()
+                        if (ch in '0'.code..'9'.code) {
+                            while (ch in '0'.code..'9'.code) nextChar()
+                        } else {
+                            pos = savedPos
+                            ch = expr[pos].code
+                        }
+                    }
                     x = expr.substring(startPos, pos).toDouble()
                 } else if (ch in 'a'.code..'z'.code) {
                     while (ch in 'a'.code..'z'.code) nextChar()

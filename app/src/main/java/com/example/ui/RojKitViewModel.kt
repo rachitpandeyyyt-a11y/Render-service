@@ -37,9 +37,14 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import com.example.data.DeviceBindResult
+import com.example.data.RemoteNotification
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +52,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
@@ -57,7 +63,9 @@ data class AppNotification(
     val title: String,
     val message: String,
     val timeLabel: String,
-    val unread: Boolean = true
+    val unread: Boolean = true,
+    val remoteId: String? = null,
+    val type: String = "info"
 )
 
 class RojKitViewModel(application: Application) : AndroidViewModel(application) {
@@ -145,14 +153,29 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     private val _vaultUnlocked = MutableStateFlow(false)
     val vaultUnlocked: StateFlow<Boolean> = _vaultUnlocked.asStateFlow()
 
-    private val _notifications = MutableStateFlow(
-        listOf(
-            AppNotification(1, "Welcome to RojKit", "All everyday tools are ready to use right away.", "Just now", true),
-            AppNotification(2, "New: RojKit AI", "Ask anything directly — up to 25 messages per day.", "Today", true),
-            AppNotification(3, "Live Language Tools", "Translator & Dictionary connect directly to live online services.", "Today", false)
-        )
+    private val defaultNotifications = listOf(
+        AppNotification(1, "Welcome to RojKit", "All everyday tools are ready to use right away.", "Ready", false),
+        AppNotification(2, "RojKit AI", "Ask anything directly — up to 25 messages per day.", "Daily", false),
+        AppNotification(3, "Direct Language Tools", "Translator & Dictionary connect directly to public online services.", "Live", false)
     )
+
+    private val _notifications = MutableStateFlow(defaultNotifications)
     val notifications: StateFlow<List<AppNotification>> = _notifications.asStateFlow()
+
+    private val _notificationsRefreshing = MutableStateFlow(false)
+    val notificationsRefreshing: StateFlow<Boolean> = _notificationsRefreshing.asStateFlow()
+
+    private val _announcementBanner = MutableStateFlow("")
+    val announcementBanner: StateFlow<String> = _announcementBanner.asStateFlow()
+
+    private val _maintenanceMode = MutableStateFlow(false)
+    val maintenanceMode: StateFlow<Boolean> = _maintenanceMode.asStateFlow()
+
+    private val _deviceLockError = MutableStateFlow<String?>(null)
+    val deviceLockError: StateFlow<String?> = _deviceLockError.asStateFlow()
+
+    private var lastLiveSyncElapsedMs: Long = 0L
+    private var cachedDeviceId: String? = null
 
     private val _chatMessages = MutableStateFlow<List<ChatMessage>>(
         listOf(
@@ -171,12 +194,66 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     private val _chatError = MutableStateFlow<String?>(null)
     val chatError: StateFlow<String?> = _chatError.asStateFlow()
 
-    private val anonymousDeviceId: String by lazy {
-        val raw = Settings.Secure.getString(application.contentResolver, Settings.Secure.ANDROID_ID)
-            ?.takeIf { it.isNotBlank() && it != "9774d56d682e549c" }
-            ?: UUID.randomUUID().toString()
+    private suspend fun resolveDeviceId(): String {
+        cachedDeviceId?.let { return it }
+        val androidId = Settings.Secure.getString(
+            getApplication<Application>().contentResolver,
+            Settings.Secure.ANDROID_ID
+        )?.takeIf { it.isNotBlank() && it != "9774d56d682e549c" }
+        val raw = if (androidId != null) {
+            androidId
+        } else {
+            val saved = prefsRepo.preferences.first().fallbackDeviceId
+            if (saved.isNotBlank()) {
+                saved
+            } else {
+                UUID.randomUUID().toString().also { prefsRepo.setFallbackDeviceId(it) }
+            }
+        }
         val digest = MessageDigest.getInstance("SHA-256").digest("rojkit:$raw".toByteArray(Charsets.UTF_8))
-        digest.joinToString("") { "%02x".format(it) }.take(24)
+        return digest.joinToString("") { "%02x".format(it) }.take(24).also { cachedDeviceId = it }
+    }
+
+    private fun formatNotificationTime(iso: String): String {
+        if (iso.isBlank()) return "LIVE"
+        return try {
+            val parser = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            val parsed = parser.parse(iso.take(19)) ?: return "LIVE"
+            val now = System.currentTimeMillis()
+            val diffMin = ((now - parsed.time) / 60_000L).coerceAtLeast(0L)
+            when {
+                diffMin < 1L -> "Just now"
+                diffMin < 60L -> "${diffMin}m ago"
+                diffMin < 1440L -> "${diffMin / 60L}h ago"
+                else -> SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(parsed.time))
+            }
+        } catch (_: Exception) {
+            "LIVE"
+        }
+    }
+
+    private fun mergeNotifications(
+        remoteList: List<RemoteNotification>,
+        readIds: Set<String>,
+        dailyLimit: Int
+    ): List<AppNotification> {
+        val remoteMapped = remoteList.map { r ->
+            AppNotification(
+                id = (r.id.hashCode() and 0x7FFFFFFF) + 1000,
+                title = r.title,
+                message = r.message,
+                timeLabel = formatNotificationTime(r.createdAt),
+                unread = r.id !in readIds,
+                remoteId = r.id,
+                type = r.type
+            )
+        }
+        val defaults = defaultNotifications.map { n ->
+            if (n.id == 2) n.copy(message = "Ask anything directly — up to $dailyLimit messages per day.") else n
+        }
+        return remoteMapped + defaults
     }
 
     private fun effectiveNowUtcMs(p: UserPreferences): Long {
@@ -191,21 +268,93 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     fun todayDateKey(p: UserPreferences = preferences.value): String =
         PreferencesRepository.utcDateKeyFor(effectiveNowUtcMs(p))
 
+    fun clearDeviceLockError() {
+        _deviceLockError.value = null
+    }
+
     fun refreshRemoteChatConfig() {
+        refreshLiveUpdates(force = true)
+    }
+
+    fun refreshLiveUpdates(force: Boolean = false) {
         if (!chatRepo.usesServerProxy) return
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (!force && lastLiveSyncElapsedMs > 0L && (nowElapsed - lastLiveSyncElapsedMs) < 15_000L) {
+            return
+        }
+        lastLiveSyncElapsedMs = nowElapsed
         viewModelScope.launch {
-            chatRepo.warmUpServer()
-            val remote = chatRepo.fetchRemoteConfig() ?: return@launch
-            _dailyChatLimit.value = remote.dailyLimit
-            _maxChatChars.value = remote.maxPromptChars
-            remote.serverEpochMs?.let { prefsRepo.syncServerTime(it) }
+            _notificationsRefreshing.value = true
+            try {
+                if (force) {
+                    chatRepo.warmUpServer()
+                }
+                val remote = chatRepo.fetchRemoteConfig()
+                val notifPayload = chatRepo.fetchNotifications()
+                val currentLimit = remote?.dailyLimit ?: _dailyChatLimit.value
+                if (remote != null) {
+                    _dailyChatLimit.value = remote.dailyLimit
+                    _maxChatChars.value = remote.maxPromptChars
+                    _maintenanceMode.value = remote.maintenanceMode
+                    _announcementBanner.value = remote.announcementText
+                    if (_chatMessages.value.size == 1 && _chatMessages.value.first().id == 1L) {
+                        _chatMessages.value = listOf(
+                            ChatMessage(
+                                id = 1L,
+                                text = "Hi! I am RojKit AI. Ask me anything — you have ${remote.dailyLimit} messages every day.",
+                                isUser = false
+                            )
+                        )
+                    }
+                    remote.serverEpochMs?.let { prefsRepo.syncServerTime(it) }
+                }
+                if (notifPayload != null) {
+                    if (remote == null || notifPayload.announcementText.isNotEmpty()) {
+                        _announcementBanner.value = notifPayload.announcementText
+                    }
+                    val readIds = prefsRepo.preferences.first().readNotificationIds
+                    _notifications.value = mergeNotifications(notifPayload.notifications, readIds, currentLimit)
+                    notifPayload.serverEpochMs?.let { prefsRepo.syncServerTime(it) }
+                } else if (remote != null) {
+                    _notifications.value = _notifications.value.map { n ->
+                        if (n.id == 2 && n.remoteId == null) {
+                            n.copy(message = "Ask anything directly — up to ${remote.dailyLimit} messages per day.")
+                        } else {
+                            n
+                        }
+                    }
+                }
+            } finally {
+                _notificationsRefreshing.value = false
+            }
         }
     }
 
     fun onUserSignedIn(user: FirebaseUser) {
         _chatError.value = null
-        refreshRemoteChatConfig()
+        _deviceLockError.value = null
+        refreshLiveUpdates(force = true)
         viewModelScope.launch {
+            if (chatRepo.usesServerProxy) {
+                val deviceId = resolveDeviceId()
+                when (val bindResult = chatRepo.verifyDeviceBinding(deviceId)) {
+                    is DeviceBindResult.Locked -> {
+                        Firebase.auth.signOut()
+                        onUserSignedOut()
+                        _deviceLockError.value = bindResult.message
+                        return@launch
+                    }
+                    is DeviceBindResult.Banned -> {
+                        Firebase.auth.signOut()
+                        onUserSignedOut()
+                        _deviceLockError.value = bindResult.message
+                        return@launch
+                    }
+                    is DeviceBindResult.Allowed, DeviceBindResult.Unavailable -> {
+                        // Proceed normally
+                    }
+                }
+            }
             userCloudRepo.ensureUserDocument(user, todayDateKey())
         }
     }
@@ -293,9 +442,10 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     reservedLocally = true
                 }
+                val deviceId = resolveDeviceId()
                 val userMsg = ChatMessage(id = System.currentTimeMillis(), text = clean, isUser = true)
                 _chatMessages.value = _chatMessages.value + userMsg
-                when (val result = chatRepo.sendMessage(clean, _chatMessages.value, userHash)) {
+                when (val result = chatRepo.sendMessage(clean, _chatMessages.value, userHash, deviceId)) {
                     is ChatResult.Success -> {
                         result.serverEpochMs?.let { prefsRepo.syncServerTime(it) }
                         result.dailyLimit?.let { _dailyChatLimit.value = it }
@@ -319,13 +469,27 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                         if (reservedLocally && !result.handledByProxy) {
                             userCloudRepo.refundChatMessage(user.uid, dateKey)
                         }
-                        _chatError.value = if (result.dailyLimitReached) {
-                            "Daily limit of $dailyChatLimit messages reached. ${chatResetLabel(preferences.value)}."
+                        if (result.deviceLocked) {
+                            Firebase.auth.signOut()
+                            onUserSignedOut()
+                            _deviceLockError.value = result.message
                         } else {
-                            result.message
+                            _chatError.value = if (result.dailyLimitReached) {
+                                "Daily limit of $dailyChatLimit messages reached. ${chatResetLabel(preferences.value)}."
+                            } else {
+                                result.message
+                            }
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("RojKitVM", "Unexpected chat error", e)
+                if (reservedLocally) {
+                    try { userCloudRepo.refundChatMessage(user.uid, dateKey) } catch (_: Exception) {}
+                }
+                _chatError.value = "Something went wrong. Please check your connection and try again."
             } finally {
                 _chatSending.value = false
             }
@@ -335,7 +499,13 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     fun reportAiMessage(messageText: String, reason: String, note: String, onComplete: (Boolean) -> Unit) {
         viewModelScope.launch {
             if (chatRepo.usesServerProxy) {
-                val proxyRes = chatRepo.submitReport(messageSnippet = messageText, reason = reason, note = note)
+                val deviceId = resolveDeviceId()
+                val proxyRes = chatRepo.submitReport(
+                    messageSnippet = messageText,
+                    reason = reason,
+                    note = note,
+                    deviceId = deviceId
+                )
                 if (proxyRes.isSuccess) {
                     onComplete(true)
                     return@launch
@@ -365,7 +535,14 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun markNotificationsRead() {
-        _notifications.value = _notifications.value.map { it.copy(unread = false) }
+        val current = _notifications.value
+        val remoteIds = current.mapNotNull { it.remoteId }
+        _notifications.value = current.map { it.copy(unread = false) }
+        if (remoteIds.isNotEmpty()) {
+            viewModelScope.launch {
+                prefsRepo.markNotificationIdsRead(remoteIds)
+            }
+        }
     }
 
     fun toggleFavorite(toolId: String) {

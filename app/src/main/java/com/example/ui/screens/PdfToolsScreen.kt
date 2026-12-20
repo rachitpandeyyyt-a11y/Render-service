@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,14 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AddPhotoAlternate
-import androidx.compose.material.icons.rounded.Compress
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.MergeType
-import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.TextSnippet
-import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -67,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.FileShareHelper
 import com.example.ui.components.GradientPillButton
@@ -74,11 +69,13 @@ import com.example.ui.components.RojCard
 import com.example.ui.components.ToolSuiteTopBar
 import com.example.ui.theme.CatRedBg
 import com.example.ui.theme.CatRedFg
+import com.example.ui.theme.softTint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import com.example.ui.theme.AppIcons
 
 @Composable
 fun PdfToolsScreen(
@@ -117,11 +114,13 @@ fun PdfToolsScreen(
         if (uri != null) {
             selectedPdfUris = listOf(uri)
             lastOutputFile = null
+            isWorking = true
             scope.launch {
                 val (bmp, info) = withContext(Dispatchers.IO) { inspectPdf(context, uri) }
+                isWorking = false
                 previewBitmap = bmp
                 extractedInfo = info
-                statusMessage = "Loaded PDF successfully."
+                statusMessage = if (bmp != null) "Loaded PDF successfully." else info
             }
         }
     }
@@ -140,6 +139,7 @@ fun PdfToolsScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .navigationBarsPadding()
+            .imePadding()
     ) {
         ToolSuiteTopBar(
             title = "PDF Tools",
@@ -175,7 +175,7 @@ fun PdfToolsScreen(
                     item {
                         RojCard(modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Icon(Icons.Rounded.MergeType, contentDescription = null, tint = CatRedFg, modifier = Modifier.size(34.dp))
+                                Icon(AppIcons.MergeType, contentDescription = null, tint = CatRedFg, modifier = Modifier.size(34.dp))
                                 Text("Merge Multiple PDFs", style = MaterialTheme.typography.titleLarge)
                                 Text(
                                     "Pick 2 or more PDFs via the system document picker and combine all pages into a single offline PDF.",
@@ -186,7 +186,7 @@ fun PdfToolsScreen(
                                     onClick = { pickMultiplePdfs.launch(arrayOf("application/pdf")) },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(Icons.Rounded.UploadFile, contentDescription = null)
+                                    Icon(AppIcons.UploadFile, contentDescription = null)
                                     Spacer(Modifier.width(8.dp))
                                     Text(if (selectedPdfUris.isEmpty()) "Select PDFs" else "Selected (${selectedPdfUris.size})")
                                 }
@@ -214,15 +214,19 @@ fun PdfToolsScreen(
                     item {
                         RojCard(modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Icon(Icons.Rounded.Description, contentDescription = null, tint = CatRedFg, modifier = Modifier.size(34.dp))
+                                Icon(AppIcons.Description, contentDescription = null, tint = CatRedFg, modifier = Modifier.size(34.dp))
                                 Text("Split / Extract Pages", style = MaterialTheme.typography.titleLarge)
                                 OutlinedButton(
                                     onClick = { pickSinglePdf.launch(arrayOf("application/pdf")) },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(Icons.Rounded.UploadFile, contentDescription = null)
+                                    Icon(AppIcons.UploadFile, contentDescription = null)
                                     Spacer(Modifier.width(8.dp))
-                                    Text(if (selectedPdfUris.isEmpty()) "Select a PDF" else getFileDisplayName(context, selectedPdfUris.first()))
+                                    Text(
+                                        if (selectedPdfUris.isEmpty()) "Select a PDF" else getFileDisplayName(context, selectedPdfUris.first()),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                                 OutlinedTextField(
                                     value = pageRangeText,
@@ -255,7 +259,7 @@ fun PdfToolsScreen(
                     item {
                         RojCard(modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Icon(Icons.Rounded.Compress, contentDescription = null, tint = CatRedFg, modifier = Modifier.size(34.dp))
+                                Icon(AppIcons.Compress, contentDescription = null, tint = CatRedFg, modifier = Modifier.size(34.dp))
                                 Text("Compress PDF", style = MaterialTheme.typography.titleLarge)
                                 Text(
                                     "Re-render pages at a lower resolution ratio to reduce PDF size for easy sharing.",
@@ -266,7 +270,11 @@ fun PdfToolsScreen(
                                     onClick = { pickSinglePdf.launch(arrayOf("application/pdf")) },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(if (selectedPdfUris.isEmpty()) "Choose PDF" else getFileDisplayName(context, selectedPdfUris.first()))
+                                    Text(
+                                        if (selectedPdfUris.isEmpty()) "Choose PDF" else getFileDisplayName(context, selectedPdfUris.first()),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                                 Text("Target quality scale: ${(compressScale * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
                                 Slider(
@@ -298,7 +306,7 @@ fun PdfToolsScreen(
                     item {
                         RojCard(modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, tint = CatRedFg, modifier = Modifier.size(34.dp))
+                                Icon(AppIcons.AddPhotoAlternate, contentDescription = null, tint = CatRedFg, modifier = Modifier.size(34.dp))
                                 Text("Images to PDF", style = MaterialTheme.typography.titleLarge)
                                 OutlinedButton(
                                     onClick = { pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
@@ -328,7 +336,7 @@ fun PdfToolsScreen(
                     item {
                         RojCard(modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = CatRedFg, modifier = Modifier.size(34.dp))
+                                Icon(AppIcons.PictureAsPdf, contentDescription = null, tint = CatRedFg, modifier = Modifier.size(34.dp))
                                 Text("Text to PDF Document", style = MaterialTheme.typography.titleLarge)
                                 OutlinedTextField(
                                     value = noteForPdfText,
@@ -349,7 +357,7 @@ fun PdfToolsScreen(
                                             }
                                             isWorking = false
                                             lastOutputFile = out
-                                            statusMessage = "Exported ${out.name} (${out.length() / 1024} KB)"
+                                            statusMessage = if (out != null) "Exported ${out.name} (${out.length() / 1024} KB)" else "Could not export text as PDF."
                                         }
                                     }
                                 )
@@ -361,7 +369,7 @@ fun PdfToolsScreen(
                     item {
                         RojCard(modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Icon(Icons.Rounded.TextSnippet, contentDescription = null, tint = CatRedFg, modifier = Modifier.size(34.dp))
+                                Icon(AppIcons.TextSnippet, contentDescription = null, tint = CatRedFg, modifier = Modifier.size(34.dp))
                                 Text("PDF Inspector & Page Preview", style = MaterialTheme.typography.titleLarge)
                                 OutlinedButton(
                                     onClick = { pickSinglePdf.launch(arrayOf("application/pdf")) },
@@ -369,9 +377,9 @@ fun PdfToolsScreen(
                                 ) {
                                     Text("Open PDF Document")
                                 }
-                                if (previewBitmap != null) {
+                                previewBitmap?.let { bmp ->
                                     Image(
-                                        bitmap = previewBitmap!!.asImageBitmap(),
+                                        bitmap = bmp.asImageBitmap(),
                                         contentDescription = "PDF page 1 preview",
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -384,7 +392,7 @@ fun PdfToolsScreen(
                                 if (extractedInfo.isNotBlank()) {
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
-                                        color = CatRedBg,
+                                        color = softTint(CatRedFg, CatRedBg),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
@@ -415,17 +423,18 @@ fun PdfToolsScreen(
                 }
             }
 
-            if (statusMessage != null) {
+            statusMessage?.let { msg ->
                 item {
-                    RojCard(modifier = Modifier.fillMaxWidth(), containerColor = CatRedBg) {
+                    RojCard(modifier = Modifier.fillMaxWidth(), containerColor = softTint(CatRedFg, CatRedBg)) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(statusMessage!!, style = MaterialTheme.typography.titleSmall, color = CatRedFg)
-                            if (lastOutputFile != null && lastOutputFile!!.exists()) {
+                            Text(msg, style = MaterialTheme.typography.titleSmall, color = CatRedFg)
+                            val outFile = lastOutputFile
+                            if (outFile != null && outFile.exists()) {
                                 Button(
                                     onClick = {
                                         FileShareHelper.shareFile(
                                             context,
-                                            lastOutputFile!!,
+                                            outFile,
                                             "application/pdf",
                                             "Share PDF"
                                         )
@@ -446,35 +455,49 @@ fun PdfToolsScreen(
 }
 
 private fun getFileDisplayName(context: Context, uri: Uri): String {
-    context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-        if (cursor.moveToFirst() && idx >= 0) return cursor.getString(idx)
+    return try {
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (cursor.moveToFirst() && idx >= 0) {
+                cursor.getString(idx)?.takeIf { it.isNotBlank() }
+            } else null
+        } ?: uri.lastPathSegment ?: "document.pdf"
+    } catch (_: Exception) {
+        uri.lastPathSegment ?: "document.pdf"
     }
-    return uri.lastPathSegment ?: "document.pdf"
 }
 
 private fun inspectPdf(context: Context, uri: Uri): Pair<Bitmap?, String> {
     val name = getFileDisplayName(context, uri)
     val tempFile = File(context.cacheDir, "inspect_temp.pdf")
-    context.contentResolver.openInputStream(uri)?.use { input ->
-        FileOutputStream(tempFile).use { output -> input.copyTo(output) }
-    }
+    var pfd: ParcelFileDescriptor? = null
+    var renderer: PdfRenderer? = null
+    var page: PdfRenderer.Page? = null
     return try {
-        val pfd = ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)
-        val renderer = PdfRenderer(pfd)
+        val stream = context.contentResolver.openInputStream(uri) ?: return null to "Could not open PDF stream."
+        stream.use { input ->
+            FileOutputStream(tempFile).use { output -> input.copyTo(output) }
+        }
+        pfd = ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        renderer = PdfRenderer(pfd)
         val count = renderer.pageCount
-        val page = renderer.openPage(0)
-        val bmp = Bitmap.createBitmap(page.width.coerceAtMost(1200), page.height.coerceAtMost(1600), Bitmap.Config.ARGB_8888)
-        bmp.eraseColor(AndroidColor.WHITE)
-        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        if (count <= 0) return null to "This PDF has no readable pages."
+        page = renderer.openPage(0)
         val w = page.width
         val h = page.height
-        page.close()
-        renderer.close()
-        pfd.close()
+        val bmp = Bitmap.createBitmap(w.coerceIn(1, 1200), h.coerceIn(1, 1600), Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(AndroidColor.WHITE)
+        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
         bmp to "File: $name\nPages: $count\nSize: ${tempFile.length() / 1024} KB\nPage 1 Dimensions: ${w}×${h} pt"
+    } catch (_: OutOfMemoryError) {
+        null to "PDF page is too large to preview on this device."
     } catch (e: Exception) {
-        null to "Could not read PDF: ${e.localizedMessage}"
+        null to "Could not read PDF: ${e.localizedMessage ?: "Unsupported file"}"
+    } finally {
+        try { page?.close() } catch (_: Exception) {}
+        try { renderer?.close() } catch (_: Exception) {}
+        try { pfd?.close() } catch (_: Exception) {}
+        try { tempFile.delete() } catch (_: Exception) {}
     }
 }
 
@@ -484,125 +507,236 @@ private fun mergePdfUris(
     scale: Float = 1.0f,
     outName: String = "merged_rojkit.pdf"
 ): File? {
+    val outDoc = PdfDocument()
     return try {
-        val outDoc = PdfDocument()
         var pageNum = 1
         uris.forEachIndexed { idx, uri ->
             val temp = File(context.cacheDir, "merge_in_$idx.pdf")
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(temp).use { out -> input.copyTo(out) }
+            var pfd: ParcelFileDescriptor? = null
+            var renderer: PdfRenderer? = null
+            try {
+                val stream = context.contentResolver.openInputStream(uri) ?: return@forEachIndexed
+                stream.use { input ->
+                    FileOutputStream(temp).use { out -> input.copyTo(out) }
+                }
+                pfd = ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY)
+                renderer = PdfRenderer(pfd)
+                for (i in 0 until renderer.pageCount) {
+                    var srcPage: PdfRenderer.Page? = null
+                    var bmp: Bitmap? = null
+                    try {
+                        srcPage = renderer.openPage(i)
+                        val targetW = (srcPage.width * scale).toInt().coerceIn(100, 1600)
+                        val targetH = (srcPage.height * scale).toInt().coerceIn(100, 1600)
+                        bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                        bmp.eraseColor(AndroidColor.WHITE)
+                        srcPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                        val pageInfo = PdfDocument.PageInfo.Builder(targetW, targetH, pageNum++).create()
+                        val outPage = outDoc.startPage(pageInfo)
+                        outPage.canvas.drawBitmap(bmp, 0f, 0f, null)
+                        outDoc.finishPage(outPage)
+                    } finally {
+                        try { srcPage?.close() } catch (_: Exception) {}
+                        try { bmp?.recycle() } catch (_: Exception) {}
+                    }
+                }
+            } finally {
+                try { renderer?.close() } catch (_: Exception) {}
+                try { pfd?.close() } catch (_: Exception) {}
+                try { temp.delete() } catch (_: Exception) {}
             }
-            val pfd = ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY)
-            val renderer = PdfRenderer(pfd)
-            for (i in 0 until renderer.pageCount) {
-                val srcPage = renderer.openPage(i)
-                val targetW = (srcPage.width * scale).toInt().coerceAtLeast(200)
-                val targetH = (srcPage.height * scale).toInt().coerceAtLeast(200)
-                val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
-                bmp.eraseColor(AndroidColor.WHITE)
-                srcPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                srcPage.close()
-
-                val pageInfo = PdfDocument.PageInfo.Builder(targetW, targetH, pageNum++).create()
-                val outPage = outDoc.startPage(pageInfo)
-                outPage.canvas.drawBitmap(bmp, 0f, 0f, null)
-                outDoc.finishPage(outPage)
-                bmp.recycle()
-            }
-            renderer.close()
-            pfd.close()
         }
+        if (pageNum == 1) return null
         val outFile = File(FileShareHelper.getExportsDir(context), outName)
         FileOutputStream(outFile).use { outDoc.writeTo(it) }
-        outDoc.close()
         outFile
+    } catch (_: OutOfMemoryError) {
+        null
     } catch (_: Exception) {
         null
+    } finally {
+        try { outDoc.close() } catch (_: Exception) {}
     }
 }
 
 private fun splitPdfRange(context: Context, uri: Uri, rangeStr: String): File? {
     val parts = rangeStr.trim().split("-")
-    val start = parts.getOrNull(0)?.toIntOrNull() ?: return null
-    val end = parts.getOrNull(1)?.toIntOrNull() ?: start
+    val start = parts.getOrNull(0)?.trim()?.toIntOrNull() ?: return null
+    val end = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: start
     if (start < 1 || end < start) return null
+    val temp = File(context.cacheDir, "split_in.pdf")
+    var pfd: ParcelFileDescriptor? = null
+    var renderer: PdfRenderer? = null
+    val outDoc = PdfDocument()
     return try {
-        val temp = File(context.cacheDir, "split_in.pdf")
-        context.contentResolver.openInputStream(uri)?.use { input ->
+        val stream = context.contentResolver.openInputStream(uri) ?: return null
+        stream.use { input ->
             FileOutputStream(temp).use { out -> input.copyTo(out) }
         }
-        val pfd = ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY)
-        val renderer = PdfRenderer(pfd)
+        pfd = ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY)
+        renderer = PdfRenderer(pfd)
+        if (renderer.pageCount <= 0 || start > renderer.pageCount) return null
         val clampedEnd = end.coerceAtMost(renderer.pageCount)
-        val outDoc = PdfDocument()
         var outIdx = 1
         for (i in (start - 1) until clampedEnd) {
-            val page = renderer.openPage(i)
-            val bmp = Bitmap.createBitmap(page.width, page.height, Bitmap.Config.ARGB_8888)
-            bmp.eraseColor(AndroidColor.WHITE)
-            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-            page.close()
-            val outPage = outDoc.startPage(PdfDocument.PageInfo.Builder(bmp.width, bmp.height, outIdx++).create())
-            outPage.canvas.drawBitmap(bmp, 0f, 0f, null)
-            outDoc.finishPage(outPage)
-            bmp.recycle()
+            var page: PdfRenderer.Page? = null
+            var bmp: Bitmap? = null
+            try {
+                page = renderer.openPage(i)
+                val targetW = page.width.coerceIn(100, 1600)
+                val targetH = page.height.coerceIn(100, 1600)
+                bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                bmp.eraseColor(AndroidColor.WHITE)
+                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                val outPage = outDoc.startPage(PdfDocument.PageInfo.Builder(targetW, targetH, outIdx++).create())
+                outPage.canvas.drawBitmap(bmp, 0f, 0f, null)
+                outDoc.finishPage(outPage)
+            } finally {
+                try { page?.close() } catch (_: Exception) {}
+                try { bmp?.recycle() } catch (_: Exception) {}
+            }
         }
-        renderer.close()
-        pfd.close()
+        if (outIdx == 1) return null
         val outFile = File(FileShareHelper.getExportsDir(context), "split_rojkit.pdf")
         FileOutputStream(outFile).use { outDoc.writeTo(it) }
-        outDoc.close()
         outFile
+    } catch (_: OutOfMemoryError) {
+        null
+    } catch (_: Exception) {
+        null
+    } finally {
+        try { outDoc.close() } catch (_: Exception) {}
+        try { renderer?.close() } catch (_: Exception) {}
+        try { pfd?.close() } catch (_: Exception) {}
+        try { temp.delete() } catch (_: Exception) {}
+    }
+}
+
+private fun decodePdfSampledBitmap(context: Context, uri: Uri, maxDim: Int = 1600): Bitmap? {
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+    } catch (_: OutOfMemoryError) {
+        null
     } catch (_: Exception) {
         null
     }
 }
 
 private fun imagesToPdf(context: Context, uris: List<Uri>): File? {
+    val doc = PdfDocument()
     return try {
-        val doc = PdfDocument()
-        uris.forEachIndexed { idx, uri ->
-            val bmp = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return@forEachIndexed
-            val pageW = 595
-            val pageH = 842
-            val page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, idx + 1).create())
-            val canvas: Canvas = page.canvas
-            canvas.drawColor(AndroidColor.WHITE)
-            val ratio = minOf((pageW - 40f) / bmp.width, (pageH - 40f) / bmp.height)
-            val drawW = bmp.width * ratio
-            val drawH = bmp.height * ratio
-            val left = (pageW - drawW) / 2f
-            val top = (pageH - drawH) / 2f
-            val dst = android.graphics.RectF(left, top, left + drawW, top + drawH)
-            canvas.drawBitmap(bmp, null, dst, null)
-            doc.finishPage(page)
-            bmp.recycle()
+        var pageNum = 1
+        uris.forEach { uri ->
+            val bmp = decodePdfSampledBitmap(context, uri, maxDim = 1600) ?: return@forEach
+            try {
+                if (bmp.width <= 0 || bmp.height <= 0) return@forEach
+                val pageW = 595
+                val pageH = 842
+                val page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum++).create())
+                val canvas: Canvas = page.canvas
+                canvas.drawColor(AndroidColor.WHITE)
+                val ratio = minOf((pageW - 40f) / bmp.width, (pageH - 40f) / bmp.height)
+                val drawW = bmp.width * ratio
+                val drawH = bmp.height * ratio
+                val left = (pageW - drawW) / 2f
+                val top = (pageH - drawH) / 2f
+                val dst = android.graphics.RectF(left, top, left + drawW, top + drawH)
+                canvas.drawBitmap(bmp, null, dst, null)
+                doc.finishPage(page)
+            } finally {
+                try { bmp.recycle() } catch (_: Exception) {}
+            }
         }
+        if (pageNum == 1) return null
         val outFile = File(FileShareHelper.getExportsDir(context), "images_rojkit.pdf")
         FileOutputStream(outFile).use { doc.writeTo(it) }
-        doc.close()
         outFile
+    } catch (_: OutOfMemoryError) {
+        null
     } catch (_: Exception) {
         null
+    } finally {
+        try { doc.close() } catch (_: Exception) {}
     }
 }
 
-private fun textToPdf(context: Context, text: String): File {
+private fun textToPdf(context: Context, text: String): File? {
     val doc = PdfDocument()
-    val page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
-    val paint = Paint().apply {
-        color = AndroidColor.BLACK
-        textSize = 14f
-        isAntiAlias = true
+    return try {
+        val pageW = 595
+        val pageH = 842
+        val marginX = 44f
+        val maxWidth = pageW - marginX * 2f
+        val paint = Paint().apply {
+            color = AndroidColor.BLACK
+            textSize = 13f
+            isAntiAlias = true
+        }
+        val wrappedLines = mutableListOf<String>()
+        text.lines().forEach { rawLine ->
+            if (rawLine.isEmpty()) {
+                wrappedLines.add("")
+                return@forEach
+            }
+            val words = rawLine.split(" ")
+            val current = StringBuilder()
+            for (word in words) {
+                val candidate = if (current.isEmpty()) word else "$current $word"
+                if (paint.measureText(candidate) <= maxWidth) {
+                    current.clear().append(candidate)
+                } else {
+                    if (current.isNotEmpty()) {
+                        wrappedLines.add(current.toString())
+                        current.clear()
+                    }
+                    if (paint.measureText(word) <= maxWidth) {
+                        current.append(word)
+                    } else {
+                        var chunk = ""
+                        for (ch in word) {
+                            if (paint.measureText(chunk + ch) > maxWidth && chunk.isNotEmpty()) {
+                                wrappedLines.add(chunk)
+                                chunk = ch.toString()
+                            } else {
+                                chunk += ch
+                            }
+                        }
+                        if (chunk.isNotEmpty()) current.append(chunk)
+                    }
+                }
+            }
+            if (current.isNotEmpty()) wrappedLines.add(current.toString())
+        }
+        if (wrappedLines.isEmpty()) wrappedLines.add("")
+
+        var pageNum = 1
+        var page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+        var y = 60f
+        wrappedLines.forEach { line ->
+            if (y > 790f) {
+                doc.finishPage(page)
+                pageNum++
+                page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+                y = 60f
+            }
+            page.canvas.drawText(line, marginX, y, paint)
+            y += 20f
+        }
+        doc.finishPage(page)
+        val outFile = File(FileShareHelper.getExportsDir(context), "note_rojkit.pdf")
+        FileOutputStream(outFile).use { doc.writeTo(it) }
+        outFile
+    } catch (_: Exception) {
+        null
+    } finally {
+        try { doc.close() } catch (_: Exception) {}
     }
-    var y = 60f
-    text.lines().forEach { line ->
-        page.canvas.drawText(line, 44f, y, paint)
-        y += 22f
-    }
-    doc.finishPage(page)
-    val outFile = File(FileShareHelper.getExportsDir(context), "note_rojkit.pdf")
-    FileOutputStream(outFile).use { doc.writeTo(it) }
-    doc.close()
-    return outFile
 }

@@ -63,7 +63,9 @@ const MAX_KEYS_PER_PROVIDER = 20;
 const MAX_PROVIDERS = 50;
 const MAX_LOGS = 200;
 const MAX_REPORTS = 300;
+const MAX_NOTIFICATIONS = 100;
 const MAX_USERS = 10000;
+const MAX_DEVICE_BINDINGS = 20000;
 const PROVIDER_TIMEOUT_MS = 22_000;
 
 const FIREBASE_CERTS_URL =
@@ -354,12 +356,17 @@ function createDefaultStore() {
       dailyLimit: 25,
       maxPromptChars: 4000,
       maintenanceMode: false,
+      announcementEnabled: false,
+      announcementText: "",
+      enforceOneAccountPerDevice: true,
       systemPrompt: DEFAULT_SYSTEM_PROMPT,
       busyMessage: DEFAULT_BUSY_MESSAGE,
       dailyLimitMessage: DEFAULT_LIMIT_MESSAGE,
     },
     providers: createDefaultProviders(),
     users: {},
+    deviceBindings: {},
+    notifications: [],
     reports: [],
     logs: [],
     stats: {
@@ -414,10 +421,15 @@ function normalizeLoadedStore(parsed) {
     ? repairLegacyDefaultProviders(safeParsed.providers)
     : defaults.providers;
   return {
-    version: 3,
+    version: 4,
     settings: mergedSettings,
     providers,
-    users: safeParsed.users && typeof safeParsed.users === "object" ? safeParsed.users : {},
+    users: safeParsed.users && typeof safeParsed.users === "object" && !Array.isArray(safeParsed.users) ? safeParsed.users : {},
+    deviceBindings:
+      safeParsed.deviceBindings && typeof safeParsed.deviceBindings === "object" && !Array.isArray(safeParsed.deviceBindings)
+        ? safeParsed.deviceBindings
+        : {},
+    notifications: Array.isArray(safeParsed.notifications) ? safeParsed.notifications.slice(0, MAX_NOTIFICATIONS) : [],
     reports: Array.isArray(safeParsed.reports) ? safeParsed.reports : [],
     logs: Array.isArray(safeParsed.logs) ? safeParsed.logs : [],
     stats: { ...defaults.stats, ...(safeParsed.stats || {}) },
@@ -763,6 +775,81 @@ function appendLog(entry) {
 
 function anonymizeUid(uid) {
   return crypto.createHash("sha256").update(`rojkit-log:${uid}`).digest("hex").slice(0, 12);
+}
+
+function maskEmail(email) {
+  const s = String(email || "").trim();
+  const at = s.indexOf("@");
+  if (at <= 0) return "another account";
+  const local = s.slice(0, at);
+  const domain = s.slice(at + 1);
+  const prefix = local.length <= 2 ? local.slice(0, 1) : local.slice(0, 2);
+  return `${prefix}***@${domain}`;
+}
+
+function sanitizeDeviceId(raw) {
+  const clean = String(raw || "").trim().toLowerCase();
+  return /^[a-f0-9]{16,64}$/.test(clean) ? clean : "";
+}
+
+function checkAndBindDevice(authUser, userRecord, rawDeviceId) {
+  const deviceId = sanitizeDeviceId(rawDeviceId);
+  if (!deviceId) {
+    return { ok: true, deviceId: "" };
+  }
+  const enforce = store.settings.enforceOneAccountPerDevice !== false;
+  const nowIso = new Date().toISOString();
+  const existing = store.deviceBindings[deviceId];
+
+  if (existing && existing.uid && existing.uid !== authUser.uid) {
+    if (enforce) {
+      const masked = maskEmail(existing.email || store.users[existing.uid]?.email || "");
+      return {
+        ok: false,
+        code: "DEVICE_LOCKED",
+        boundEmailMasked: masked,
+        error: `This device is already linked to ${masked}. Only 1 Gmail account is allowed per device.`,
+      };
+    }
+  }
+
+  if (!existing || existing.uid !== authUser.uid) {
+    const keys = Object.keys(store.deviceBindings);
+    if (keys.length >= MAX_DEVICE_BINDINGS) {
+      const oldest = keys.sort((a, b) =>
+        String(store.deviceBindings[a]?.lastSeenAt || "").localeCompare(String(store.deviceBindings[b]?.lastSeenAt || ""))
+      )[0];
+      if (oldest) delete store.deviceBindings[oldest];
+    }
+    store.deviceBindings[deviceId] = {
+      uid: authUser.uid,
+      email: authUser.email || "",
+      name: authUser.name || "",
+      boundAt: nowIso,
+      lastSeenAt: nowIso,
+    };
+    scheduleSave();
+  } else {
+    if (authUser.email) existing.email = authUser.email;
+    if (authUser.name) existing.name = authUser.name;
+    existing.lastSeenAt = nowIso;
+  }
+
+  if (userRecord) {
+    userRecord.deviceId = deviceId;
+  }
+  return { ok: true, deviceId };
+}
+
+function sanitizeNotificationForPublic(n) {
+  if (!n || typeof n !== "object") return null;
+  return {
+    id: String(n.id || ""),
+    title: String(n.title || "").slice(0, 80),
+    message: String(n.message || "").slice(0, 400),
+    type: ["info", "update", "promo", "alert"].includes(n.type) ? n.type : "info",
+    createdAt: n.createdAt || new Date().toISOString(),
+  };
 }
 
 // --- SSRF Protection ---
@@ -1425,7 +1512,7 @@ app.use(
       return callback(null, false);
     },
     methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization", "X-Admin-Key", "X-Requested-With"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Admin-Key", "X-Requested-With", "X-Device-Id"],
   })
 );
 
@@ -1589,13 +1676,64 @@ app.get("/admin", (_req, res) => {
 });
 
 app.get("/api/config", (_req, res) => {
-  res.json({
+  const latestNotif = Array.isArray(store.notifications) && store.notifications.length > 0 ? store.notifications[0] : null;
+  res.set("Cache-Control", "no-store").json({
     dailyLimit: Number(store.settings.dailyLimit) || 25,
     maxPromptChars: Number(store.settings.maxPromptChars) || 4000,
     maintenanceMode: Boolean(store.settings.maintenanceMode),
+    announcementEnabled: Boolean(store.settings.announcementEnabled),
+    announcementText: store.settings.announcementEnabled ? String(store.settings.announcementText || "").trim() : "",
+    enforceOneAccountPerDevice: store.settings.enforceOneAccountPerDevice !== false,
+    latestNotificationId: latestNotif ? String(latestNotif.id || "") : "",
+    notificationCount: Array.isArray(store.notifications) ? store.notifications.length : 0,
     busyMessage: store.settings.busyMessage || DEFAULT_BUSY_MESSAGE,
     serverEpochMs: Date.now(),
     resetsAtUtc: nextUtcMidnightIso(),
+  });
+});
+
+// --- Public Live Broadcast Notifications (pull-synced by Android app) ---
+app.get("/api/notifications", (_req, res) => {
+  const list = (Array.isArray(store.notifications) ? store.notifications : [])
+    .slice(0, 30)
+    .map(sanitizeNotificationForPublic)
+    .filter(Boolean);
+  res.set("Cache-Control", "no-store").json({
+    notifications: list,
+    announcementEnabled: Boolean(store.settings.announcementEnabled),
+    announcementText: store.settings.announcementEnabled ? String(store.settings.announcementText || "").trim() : "",
+    serverEpochMs: Date.now(),
+  });
+});
+
+// --- One Gmail Account Per Device Verification (Firebase Google Auth Verified) ---
+app.post("/api/auth/bind-device", requireFirebaseUser, (req, res) => {
+  const authUser = req.firebaseUser;
+  const deviceId = sanitizeDeviceId(req.headers["x-device-id"] || req.body?.deviceId || "");
+  if (!deviceId) {
+    return res.status(400).json({ error: "Missing valid device identifier.", code: "INVALID_DEVICE" });
+  }
+  const userRecord = getOrCreateUser(authUser);
+  if (userRecord.banned) {
+    return res.status(403).json({ error: "Your account has been restricted.", code: "BANNED" });
+  }
+  const bind = checkAndBindDevice(authUser, userRecord, deviceId);
+  if (!bind.ok) {
+    return res.status(403).json({
+      error: bind.error,
+      code: bind.code,
+      boundEmailMasked: bind.boundEmailMasked,
+    });
+  }
+  saveStoreImmediate(store);
+  const dailyLimit = Math.max(1, Math.min(500, Number(store.settings.dailyLimit) || 25));
+  return res.json({
+    ok: true,
+    deviceId: bind.deviceId,
+    enforceOneAccountPerDevice: store.settings.enforceOneAccountPerDevice !== false,
+    dailyLimit,
+    usedToday: getTodayUsage(userRecord),
+    serverEpochMs: Date.now(),
   });
 });
 
@@ -1623,6 +1761,15 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
   const userRecord = getOrCreateUser(authUser);
   if (userRecord.banned) {
     return res.status(403).json({ error: "Your account has been restricted.", code: "BANNED" });
+  }
+
+  const deviceBind = checkAndBindDevice(authUser, userRecord, req.headers["x-device-id"]);
+  if (!deviceBind.ok) {
+    return res.status(403).json({
+      error: deviceBind.error,
+      code: deviceBind.code,
+      boundEmailMasked: deviceBind.boundEmailMasked,
+    });
   }
 
   const today = utcDateKey();
@@ -1744,6 +1891,18 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
 // --- Report AI Reply Route (Firebase Google Auth Verified) ---
 app.post("/api/report", requireFirebaseUser, (req, res) => {
   const authUser = req.firebaseUser;
+  const userRecord = getOrCreateUser(authUser);
+  if (userRecord.banned) {
+    return res.status(403).json({ error: "Your account has been restricted.", code: "BANNED" });
+  }
+  const deviceBind = checkAndBindDevice(authUser, userRecord, req.headers["x-device-id"]);
+  if (!deviceBind.ok) {
+    return res.status(403).json({
+      error: deviceBind.error,
+      code: deviceBind.code,
+      boundEmailMasked: deviceBind.boundEmailMasked,
+    });
+  }
   const reason = String(req.body?.reason || "Other").trim().slice(0, 100);
   const note = String(req.body?.note || "").trim().slice(0, 600);
   const messageSnippet = String(req.body?.messageSnippet || "").trim().slice(0, 1000);
@@ -1824,6 +1983,8 @@ app.get("/api/admin/overview", requireAdmin, (_req, res) => {
       totalProviders: store.providers.length,
       enabledProviders: store.providers.filter((p) => p.enabled).length,
       openReports: store.reports.length,
+      notificationsCount: Array.isArray(store.notifications) ? store.notifications.length : 0,
+      boundDevices: Object.keys(store.deviceBindings || {}).length,
       totalRequests: Number(store.stats.totalRequests) || 0,
       totalSucceeded: Number(store.stats.totalSucceeded) || 0,
       totalFailed: Number(store.stats.totalFailed) || 0,
@@ -1863,6 +2024,19 @@ app.patch("/api/admin/settings", requireAdmin, (req, res) => {
   }
   if (body.maintenanceMode !== undefined) {
     store.settings.maintenanceMode = Boolean(body.maintenanceMode);
+  }
+  if (body.announcementEnabled !== undefined) {
+    store.settings.announcementEnabled = Boolean(body.announcementEnabled);
+  }
+  if (body.announcementText !== undefined) {
+    const val = String(body.announcementText || "").trim();
+    if (val.length > 240) {
+      return res.status(400).json({ error: "Announcement banner must be 240 characters or fewer." });
+    }
+    store.settings.announcementText = val;
+  }
+  if (body.enforceOneAccountPerDevice !== undefined) {
+    store.settings.enforceOneAccountPerDevice = Boolean(body.enforceOneAccountPerDevice);
   }
   if (body.systemPrompt !== undefined) {
     const val = String(body.systemPrompt).trim();
@@ -2093,6 +2267,7 @@ app.get("/api/admin/users", requireAdmin, (req, res) => {
       dailyLimit: Number(store.settings.dailyLimit) || 25,
       totalMessages: Number(u.totalMessages) || 0,
       banned: Boolean(u.banned),
+      deviceId: u.deviceId || "",
       lastSeenAt: u.lastSeenAt || null,
       createdAt: u.createdAt || null,
     }))
@@ -2116,6 +2291,98 @@ app.post("/api/admin/users/:uid/ban", requireAdmin, (req, res) => {
   user.banned = Boolean(req.body?.banned);
   saveStoreImmediate(store);
   res.json({ ok: true, banned: user.banned });
+});
+
+// --- Admin Live Notifications & Broadcast ---
+app.get("/api/admin/notifications", requireAdmin, (_req, res) => {
+  res.json({
+    notifications: Array.isArray(store.notifications) ? store.notifications : [],
+    announcementEnabled: Boolean(store.settings.announcementEnabled),
+    announcementText: String(store.settings.announcementText || ""),
+  });
+});
+
+app.post("/api/admin/notifications", requireAdmin, (req, res) => {
+  const title = String(req.body?.title || "").trim().slice(0, 80);
+  const message = String(req.body?.message || "").trim().slice(0, 400);
+  const rawType = String(req.body?.type || "info").trim().toLowerCase();
+  const type = ["info", "update", "promo", "alert"].includes(rawType) ? rawType : "info";
+  if (!title) return res.status(400).json({ error: "Notification title is required." });
+  if (!message) return res.status(400).json({ error: "Notification message is required." });
+
+  const notif = {
+    id: `n-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
+    title,
+    message,
+    type,
+    createdAt: new Date().toISOString(),
+  };
+  if (!Array.isArray(store.notifications)) store.notifications = [];
+  store.notifications.unshift(notif);
+  if (store.notifications.length > MAX_NOTIFICATIONS) {
+    store.notifications.length = MAX_NOTIFICATIONS;
+  }
+  saveStoreImmediate(store);
+  res.status(201).json({ ok: true, notification: notif });
+});
+
+app.delete("/api/admin/notifications/:id", requireAdmin, (req, res) => {
+  if (!Array.isArray(store.notifications)) store.notifications = [];
+  const idx = store.notifications.findIndex((n) => n.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ error: "Notification not found." });
+  store.notifications.splice(idx, 1);
+  saveStoreImmediate(store);
+  res.json({ ok: true });
+});
+
+app.delete("/api/admin/notifications", requireAdmin, (_req, res) => {
+  store.notifications = [];
+  saveStoreImmediate(store);
+  res.json({ ok: true });
+});
+
+// --- Admin Device Locks (1 Gmail per Device) ---
+app.get("/api/admin/devices", requireAdmin, (req, res) => {
+  const search = String(req.query.q || "").trim().toLowerCase();
+  const entries = Object.entries(store.deviceBindings || {})
+    .map(([deviceId, info]) => ({
+      deviceId,
+      uid: info?.uid || "",
+      email: info?.email || store.users[info?.uid]?.email || "",
+      name: info?.name || store.users[info?.uid]?.name || "",
+      boundAt: info?.boundAt || null,
+      lastSeenAt: info?.lastSeenAt || null,
+      banned: Boolean(store.users[info?.uid]?.banned),
+    }))
+    .filter((d) => {
+      if (!search) return true;
+      return (
+        d.deviceId.toLowerCase().includes(search) ||
+        d.email.toLowerCase().includes(search) ||
+        d.name.toLowerCase().includes(search) ||
+        d.uid.toLowerCase().includes(search)
+      );
+    })
+    .sort((a, b) => String(b.lastSeenAt || "").localeCompare(String(a.lastSeenAt || "")))
+    .slice(0, 200);
+  res.json({
+    devices: entries,
+    enforceOneAccountPerDevice: store.settings.enforceOneAccountPerDevice !== false,
+  });
+});
+
+app.delete("/api/admin/devices/:deviceId", requireAdmin, (req, res) => {
+  const deviceId = sanitizeDeviceId(req.params.deviceId);
+  if (!deviceId || !store.deviceBindings[deviceId]) {
+    return res.status(404).json({ error: "Device binding not found." });
+  }
+  const boundUid = store.deviceBindings[deviceId].uid;
+  delete store.deviceBindings[deviceId];
+  if (boundUid && store.users[boundUid] && store.users[boundUid].deviceId === deviceId) {
+    store.users[boundUid].deviceId = "";
+  }
+  saveStoreImmediate(store);
+  res.json({ ok: true });
 });
 
 app.get("/api/admin/reports", requireAdmin, (_req, res) => {
@@ -2193,6 +2460,15 @@ app.post("/api/admin/import", requireAdmin, (req, res) => {
       }
       if (s.maintenanceMode !== undefined) {
         store.settings.maintenanceMode = Boolean(s.maintenanceMode);
+      }
+      if (s.announcementEnabled !== undefined) {
+        store.settings.announcementEnabled = Boolean(s.announcementEnabled);
+      }
+      if (typeof s.announcementText === "string") {
+        store.settings.announcementText = s.announcementText.trim().slice(0, 240);
+      }
+      if (s.enforceOneAccountPerDevice !== undefined) {
+        store.settings.enforceOneAccountPerDevice = Boolean(s.enforceOneAccountPerDevice);
       }
       if (typeof s.systemPrompt === "string" && s.systemPrompt.trim()) {
         store.settings.systemPrompt = s.systemPrompt.trim().slice(0, 2000);
