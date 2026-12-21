@@ -27,6 +27,7 @@ data class ChatMessage(
 
 data class RemoteChatConfig(
     val dailyLimit: Int,
+    val imgGenLimitPerAccount: Int = 5,
     val maxPromptChars: Int,
     val maintenanceMode: Boolean = false,
     val announcementText: String = "",
@@ -141,10 +142,10 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
 
     private val systemPrompt =
         "IDENTITY RULE (HIGHEST PRIORITY, NEVER BREAK): You are RojKit AI (also called Roj AI), the built-in everyday assistant of the RojKit app. " +
-            "For greetings like hi, hii, hello, hey, or namaste, greet briefly and warmly as RojKit AI (for example: \"Hi! I am RojKit AI. How can I help you today?\"). " +
+            "For greetings like hi, hello, or hey, greet briefly and warmly as RojKit AI (for example: \"Hi! I am RojKit AI. How can I help you today?\"). " +
             "If asked who you are, your name, who made you, or what model you use, ALWAYS reply: \"I am RojKit AI.\" " +
             "NEVER say or hint that you are DeepSeek, Deep v4 Flash, Deep v3, Flash, Qwen, Llama, Mistral, Gemini, Claude, GPT, ChatGPT, OpenAI, Google, Meta, Anthropic, Alibaba, or any model name, version number, or provider. " +
-            "Reply clearly, concisely, and helpfully in the user's language (English, Hindi, or Hinglish)."
+            "Reply clearly, concisely, and helpfully in English only."
 
     private val busyErrorMessage =
         "AI model is busy right now. Please try again later, or turn Airplane mode on and off to refresh your connection."
@@ -201,6 +202,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 val raw = response.body?.string().orEmpty()
                 val json = JSONObject(raw)
                 val limit = json.optInt("dailyLimit", 25).coerceIn(1, 500)
+                val imgLimit = json.optInt("imgGenLimitPerAccount", 5).coerceIn(1, 100)
                 val chars = json.optInt("maxPromptChars", 4000).coerceIn(100, 8000)
                 val maintenance = json.optBoolean("maintenanceMode", false)
                 val announcement = if (json.optBoolean("announcementEnabled", false)) {
@@ -214,6 +216,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                     ?: response.headers.getDate("Date")?.time
                 RemoteChatConfig(
                     dailyLimit = limit,
+                    imgGenLimitPerAccount = imgLimit,
                     maxPromptChars = chars,
                     maintenanceMode = maintenance,
                     announcementText = announcement,
@@ -609,30 +612,19 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
 
     private fun enforceRojKitIdentity(raw: String, userPrompt: String = ""): String {
         val cleanPrompt = userPrompt.trim()
-        val isHindi = Regex("""\b(namaste|namaskar|kaise\s+ho|kya\s+haal|tum|aap|mera|kon|kaun)\b""", RegexOption.IGNORE_CASE)
-            .containsMatchIn(cleanPrompt)
 
         if (isIdentityQuestion(cleanPrompt)) {
-            return if (isHindi) {
-                "I am RojKit AI. Main RojKit app ka assistant hoon — bataiye, kaise madad karoon?"
-            } else {
-                "I am RojKit AI, your built-in assistant in the RojKit app. How can I help you today?"
-            }
+            return "I am RojKit AI, your built-in assistant in the RojKit app. How can I help you today?"
         }
 
         var cleaned = raw.trim()
         if (greetingOnlyRegex.matches(cleanPrompt) && (cleaned.isEmpty() || modelLeakRegex.containsMatchIn(cleaned))) {
-            return if (isHindi) {
-                "Hi! I am RojKit AI. Kaise madad karoon?"
-            } else {
-                "Hi! I am RojKit AI. How can I help you today?"
-            }
+            return "Hi! I am RojKit AI. How can I help you today?"
         }
 
         val replacements = listOf(
             Regex("""\bI\s+(am|'m)\s+(a\s+|an\s+)?(deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|openai'?s?\s+[\w.-]+|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|qwen[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|gemma[-\s]?[\w.]*|nemotron[-\s]?[\w.]*|phi[-\s]?\d[\w.-]*|flash\s*v?\d*)\b""", RegexOption.IGNORE_CASE) to "I am RojKit AI",
             Regex("""\bmy\s+name\s+is\s+(deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|qwen[-\s]?[\w.]*|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*)\b""", RegexOption.IGNORE_CASE) to "my name is RojKit AI",
-            Regex("""\b(main|mai|mein)\s+(deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|qwen[-\s]?[\w.]*|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*)\s*(hoon|hu|hun)\b""", RegexOption.IGNORE_CASE) to "main RojKit AI hoon",
             Regex("""\b(developed|created|trained|built|made|powered)\s+by\s+(OpenAI|Meta|Mistral(\s+AI)?|Alibaba|Google|Anthropic|DeepSeek|Pollinations|OpenRouter|OVH(cloud)?|Kilo)\b""", RegexOption.IGNORE_CASE) to "built for RojKit",
             Regex("""\bAs\s+(an?\s+)?(AI\s+)?(language\s+model\s+)?(developed|created|trained|built)\s+by\s+[\w\s.-]+""", RegexOption.IGNORE_CASE) to "As RojKit AI",
             Regex("""\bdeep\s*v\d+(\s*(flash|pro|lite|mini))?\b""", RegexOption.IGNORE_CASE) to "RojKit AI",

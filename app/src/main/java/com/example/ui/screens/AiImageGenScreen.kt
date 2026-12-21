@@ -76,6 +76,8 @@ import com.example.ui.components.RojCard
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.CatGreenBg
 import com.example.ui.theme.CatGreenFg
+import com.example.ui.theme.CatOrangeBg
+import com.example.ui.theme.CatOrangeFg
 import com.example.ui.theme.CatRedBg
 import com.example.ui.theme.CatRedFg
 import com.example.ui.theme.RojIndigo
@@ -131,7 +133,11 @@ fun AiImageGenScreen(
         statusNotice = null
         onGenerate(clean, selectedStyle, selectedAspect) { item ->
             activeItem = item
-            statusNotice = "Created via ${item.providerName} (${item.aspectRatio})"
+            statusNotice = if (item.warningMessage.isNullOrBlank()) {
+                "Created via ${item.providerName} (${item.aspectRatio})"
+            } else {
+                null
+            }
         }
     }
 
@@ -560,6 +566,29 @@ fun AiImageGenScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+
+                // Fallback Quality Warning Notice (when Pollinations fallback is used)
+                val activeWarning = displayItem?.warningMessage
+                if (!activeWarning.isNullOrBlank()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = softTint(CatOrangeFg, CatOrangeBg),
+                            border = BorderStroke(1.dp, CatOrangeFg.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("img_gen_fallback_warning")
+                        ) {
+                            Text(
+                                text = activeWarning,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CatOrangeFg,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            )
                         }
                     }
                 }

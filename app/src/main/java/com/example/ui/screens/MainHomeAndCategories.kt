@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -90,14 +89,22 @@ private val HeroBannerBrush = Brush.linearGradient(
 )
 private val PremiumBannerBrush = Brush.horizontalGradient(listOf(RojPremiumBlue, RojPremiumViolet))
 private val RojPurpleIndigoBrush = Brush.linearGradient(listOf(RojPurple, RojIndigo))
-private val RojPurpleIndigoHorizontalBrush = Brush.horizontalGradient(listOf(RojPurple, RojIndigo))
+private val ImgGenBadgeBrush = Brush.linearGradient(listOf(Color(0xFF7B4BFF), Color(0xFFFF5C8A)))
+
+private val ShapePill = RoundedCornerShape(50)
+private val ShapeLogo = RoundedCornerShape(13.dp)
+private val ShapeCard16 = RoundedCornerShape(16.dp)
+private val ShapeCard18 = RoundedCornerShape(18.dp)
+private val ShapeCard20 = RoundedCornerShape(20.dp)
+private val ShapeHero24 = RoundedCornerShape(24.dp)
+private val CategoryRows: List<List<ToolCategoryId>> = ToolCategoryId.entries.chunked(3)
 
 private fun greetingForCurrentHour(): String {
     val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     return when (hour) {
-        in 5..11 -> "Good Morning \uD83D\uDC4B"
-        in 12..16 -> "Good Afternoon \uD83D\uDC4B"
-        else -> "Good Evening \uD83D\uDC4B"
+        in 5..11 -> "Good Morning"
+        in 12..16 -> "Good Afternoon"
+        else -> "Good Evening"
     }
 }
 
@@ -106,6 +113,7 @@ fun HomeScreen(
     searchQuery: String,
     hasUnreadNotifications: Boolean,
     dailyChatLimit: Int = 25,
+    dailyImgLimit: Int = 5,
     announcementBanner: String = "",
     onSearchChange: (String) -> Unit,
     onOpenNotifications: () -> Unit,
@@ -117,7 +125,6 @@ fun HomeScreen(
     onOpenCategory: (ToolCategoryId, Int) -> Unit
 ) {
     val greeting = remember { greetingForCurrentHour() }
-    val categoryRows = remember { ToolCategoryId.entries.chunked(3) }
     val searchResults = remember(searchQuery) {
         val q = searchQuery.trim().lowercase()
         if (q.isEmpty()) emptyList()
@@ -125,7 +132,7 @@ fun HomeScreen(
             it.title.lowercase().contains(q) ||
                 it.subtitle.lowercase().contains(q) ||
                 it.category.title.lowercase().contains(q)
-        }
+        }.take(8)
     }
 
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -133,337 +140,109 @@ fun HomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 104.dp + navBottom),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 104.dp + navBottom),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Editorial Top Header
-        item(key = "home_header") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_rojkit_logo),
-                    contentDescription = "RojKit Logo",
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(13.dp))
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(13.dp)),
-                    contentScale = ContentScale.Crop
-                )
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(
-                            text = "RojKit",
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontSize = 23.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.5).sp
-                            ),
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = ".",
-                            style = MaterialTheme.typography.headlineMedium.copy(fontSize = 23.sp),
-                            color = RojPurple
-                        )
-                    }
-                    Text(
-                        text = stringResource(R.string.app_tagline).uppercase(),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            letterSpacing = 1.1.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                CircleIconButton(
-                    icon = Icons.Rounded.Notifications,
-                    contentDescription = "Notifications",
-                    onClick = onOpenNotifications,
-                    showBadgeDot = hasUnreadNotifications,
-                    testTag = "notifications_button"
-                )
-                Spacer(Modifier.width(8.dp))
-                CircleIconButton(
-                    icon = Icons.Rounded.Settings,
-                    contentDescription = "Settings",
-                    onClick = onOpenSettings,
-                    testTag = "settings_button"
-                )
-            }
+        item(key = "home_header", contentType = "header") {
+            HomeHeaderBar(
+                hasUnreadNotifications = hasUnreadNotifications,
+                onOpenNotifications = onOpenNotifications,
+                onOpenSettings = onOpenSettings
+            )
         }
 
         if (announcementBanner.isNotBlank()) {
-            item(key = "home_announcement_banner") {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("home_announcement_banner"),
-                    shape = RoundedCornerShape(16.dp),
-                    color = softTint(RojPurple, RojPurpleSoft),
-                    border = BorderStroke(1.dp, RojPurple.copy(alpha = 0.28f)),
+            item(key = "home_announcement", contentType = "announcement") {
+                HomeAnnouncementCard(
+                    announcementText = announcementBanner,
                     onClick = onOpenNotifications
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Notifications,
-                            contentDescription = "Announcement",
-                            tint = RojPurple,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = announcementBanner,
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
+                )
             }
         }
 
-        // 2. Editorial Greeting Hero Banner (zero blur shadow for silky 60fps scrolling)
-        item(key = "home_hero") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(HeroBannerBrush)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, top = 16.dp, bottom = 16.dp, end = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = Color.White.copy(alpha = 0.16f)
-                        ) {
-                            Text(
-                                text = "DAILY WORKSPACE",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 9.5.sp,
-                                    letterSpacing = 1.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = greeting,
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.4).sp
-                            ),
-                            color = Color.White
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Make your day calm & productive.",
-                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 19.sp),
-                            color = Color.White.copy(alpha = 0.88f)
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Image(
-                        painter = painterResource(R.drawable.img_hero_rocket),
-                        contentDescription = "Rocket illustration",
-                        modifier = Modifier
-                            .size(104.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(18.dp)),
-                        contentScale = ContentScale.Crop
-                    )
-                }
-            }
+        item(key = "home_hero", contentType = "hero") {
+            HomeHeroCard(greeting = greeting)
         }
 
-        // 3. Clean Editorial Pill Search Bar (48dp touch target, zero shadow blur)
-        item(key = "home_search") {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp),
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = 18.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (searchQuery.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.search_tools_hint),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                            )
-                        }
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = onSearchChange,
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(
-                                onSearch = {
-                                    searchResults.firstOrNull()?.let { onOpenCategory(it.category, it.tabIndex) }
-                                }
-                            ),
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                color = MaterialTheme.colorScheme.onSurface
-                            ),
-                            cursorBrush = SolidColor(RojPurple),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("home_search_input")
-                        )
-                    }
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchChange("") }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Clear search", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    Surface(
-                        modifier = Modifier.size(48.dp),
-                        shape = CircleShape,
-                        color = RojPurple,
-                        onClick = { if (searchResults.isNotEmpty()) onOpenCategory(searchResults.first().category, searchResults.first().tabIndex) }
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = "Search",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
+        item(key = "home_search", contentType = "search_bar") {
+            HomeSearchBar(
+                searchQuery = searchQuery,
+                onSearchChange = onSearchChange,
+                onSubmitSearch = {
+                    searchResults.firstOrNull()?.let { onOpenCategory(it.category, it.tabIndex) }
                 }
-            }
+            )
         }
 
-        // Live Search Results (emitted only when typing so there is no phantom gap!)
         if (searchQuery.isNotBlank()) {
-            item(key = "home_search_results") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = if (searchResults.isEmpty()) "No matching tools found" else "Matches (${searchResults.size})",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    searchResults.take(8).forEach { tool ->
-                        SubToolRowCard(
-                            tool = tool,
-                            isFavorite = false,
-                            showStar = false,
-                            onClick = { onOpenCategory(tool.category, tool.tabIndex) },
-                            onToggleFav = {}
-                        )
-                    }
-                }
+            item(key = "search_header", contentType = "search_header") {
+                Text(
+                    text = if (searchResults.isEmpty()) "No matching tools found" else "Matches (${searchResults.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            items(
+                items = searchResults,
+                key = { "search_${it.id}" },
+                contentType = { "search_result" }
+            ) { tool ->
+                SubToolRowCard(
+                    tool = tool,
+                    isFavorite = false,
+                    showStar = false,
+                    onClick = { onOpenCategory(tool.category, tool.tabIndex) },
+                    onToggleFav = {}
+                )
             }
         }
 
-        // 4. Premium Banner (flat crisp gradient, zero blur overhead)
-        item(key = "home_premium_banner") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(PremiumBannerBrush)
-                    .clickable(onClick = onOpenPremium)
-                    .padding(horizontal = 16.dp, vertical = 15.dp)
-                    .testTag("premium_banner_card")
+        item(key = "ai_studio_header", contentType = "section_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                Icon(
+                    imageVector = AppIcons.AutoAwesome,
+                    contentDescription = null,
+                    tint = RojPurple,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "AI Studio",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    shape = ShapePill,
+                    color = softTint(RojPurple, RojPurpleSoft)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color.White.copy(alpha = 0.18f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.WorkspacePremium,
-                            contentDescription = "Premium",
-                            tint = RojGold,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.premium_tools),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White
-                        )
-                        Text(
-                            text = stringResource(R.string.premium_subtitle),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.88f)
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = Color.White,
-                        onClick = onOpenPremium,
-                        modifier = Modifier.testTag("premium_explore_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = stringResource(R.string.explore),
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = RojIndigo
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                contentDescription = null,
-                                tint = RojIndigo,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    }
+                    Text(
+                        text = "DAILY QUOTA",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.6.sp
+                        ),
+                        color = RojPurple,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
                 }
             }
         }
 
-        // 5. All Tools Section Header
-        item {
+        item(key = "home_ai_studio_row", contentType = "ai_studio") {
+            HomeAiStudioRow(
+                dailyChatLimit = dailyChatLimit,
+                dailyImgLimit = dailyImgLimit,
+                onOpenChat = onOpenChat,
+                onOpenImageGen = onOpenImageGen
+            )
+        }
+
+        item(key = "all_tools_header", contentType = "section_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -472,19 +251,19 @@ fun HomeScreen(
                     imageVector = AppIcons.GridView,
                     contentDescription = null,
                     tint = RojPurple,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(21.dp)
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = stringResource(R.string.all_tools),
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.weight(1f)
                 )
                 Row(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(50))
+                        .clip(ShapePill)
                         .clickable(onClick = onViewAllTools)
                         .padding(horizontal = 10.dp, vertical = 8.dp)
                         .testTag("view_all_tools_link"),
@@ -506,8 +285,11 @@ fun HomeScreen(
             }
         }
 
-        // 6. Tools Grid (3-column, keyed for minimal recomposition)
-        items(items = categoryRows, key = { row -> row.joinToString("_") { it.name } }) { rowCats ->
+        items(
+            items = CategoryRows,
+            key = { row -> row.joinToString("_") { it.name } },
+            contentType = { "category_row" }
+        ) { rowCats ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -525,25 +307,289 @@ fun HomeScreen(
             }
         }
 
-        // Featured Smart Chat Card
-        item {
-            RojCard(
+        item(key = "home_premium_banner", contentType = "premium_banner") {
+            HomeProFooterCard(onOpenPremium = onOpenPremium)
+        }
+    }
+}
+
+@Composable
+private fun HomeHeaderBar(
+    hasUnreadNotifications: Boolean,
+    onOpenNotifications: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Image(
+            painter = painterResource(R.drawable.ic_rojkit_logo),
+            contentDescription = "RojKit Logo",
+            modifier = Modifier
+                .size(42.dp)
+                .clip(ShapeLogo)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, ShapeLogo),
+            contentScale = ContentScale.Crop
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    text = "RojKit",
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.5).sp
+                    ),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = ".",
+                    style = MaterialTheme.typography.headlineMedium.copy(fontSize = 22.sp),
+                    color = RojPurple
+                )
+            }
+            Text(
+                text = stringResource(R.string.app_tagline).uppercase(),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    letterSpacing = 1.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        CircleIconButton(
+            icon = Icons.Rounded.Notifications,
+            contentDescription = "Notifications",
+            onClick = onOpenNotifications,
+            showBadgeDot = hasUnreadNotifications,
+            testTag = "notifications_button"
+        )
+        Spacer(Modifier.width(8.dp))
+        CircleIconButton(
+            icon = Icons.Rounded.Settings,
+            contentDescription = "Settings",
+            onClick = onOpenSettings,
+            testTag = "settings_button"
+        )
+    }
+}
+
+@Composable
+private fun HomeAnnouncementCard(
+    announcementText: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_announcement_banner"),
+        shape = ShapeCard16,
+        color = softTint(RojPurple, RojPurpleSoft),
+        border = BorderStroke(1.dp, RojPurple.copy(alpha = 0.28f)),
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Notifications,
+                contentDescription = "Announcement",
+                tint = RojPurple,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = announcementText,
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeHeroCard(greeting: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(ShapeHero24)
+            .background(HeroBannerBrush)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 18.dp, top = 14.dp, bottom = 14.dp, end = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Surface(
+                    shape = ShapePill,
+                    color = Color.White.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = "EVERYDAY WORKSPACE",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.5.sp,
+                            letterSpacing = 0.9.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = greeting,
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.4).sp
+                    ),
+                    color = Color.White
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "45+ fast utilities & AI tools ready whenever you are.",
+                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                    color = Color.White.copy(alpha = 0.9f)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Image(
+                painter = painterResource(R.drawable.img_hero_rocket),
+                contentDescription = "Workspace illustration",
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("home_ai_chat_card"),
-                cornerRadius = 22.dp,
-                onClick = onOpenChat
-            ) {
-                Row(
+                    .size(92.dp)
+                    .clip(ShapeCard18)
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), ShapeCard18),
+                contentScale = ContentScale.Crop
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeSearchBar(
+    searchQuery: String,
+    onSearchChange: (String) -> Unit,
+    onSubmitSearch: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(54.dp),
+        shape = ShapePill,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 16.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(Modifier.width(10.dp))
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (searchQuery.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.search_tools_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    )
+                }
+                BasicTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchChange,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSubmitSearch() }),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    cursorBrush = SolidColor(RojPurple),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .testTag("home_search_input")
+                )
+            }
+            if (searchQuery.isNotEmpty()) {
+                IconButton(onClick = { onSearchChange("") }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Clear search",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Surface(
+                modifier = Modifier.size(48.dp),
+                shape = CircleShape,
+                color = RojPurple,
+                onClick = onSubmitSearch
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Search",
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeAiStudioRow(
+    dailyChatLimit: Int,
+    dailyImgLimit: Int,
+    onOpenChat: () -> Unit,
+    onOpenImageGen: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        RojCard(
+            modifier = Modifier
+                .weight(1f)
+                .testTag("home_ai_chat_card"),
+            cornerRadius = 20.dp,
+            onClick = onOpenChat
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(50.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                            .size(42.dp)
+                            .clip(ShapeCard16)
                             .background(RojPurpleIndigoBrush),
                         contentAlignment = Alignment.Center
                     ) {
@@ -551,147 +597,175 @@ fun HomeScreen(
                             imageVector = AppIcons.AutoAwesome,
                             contentDescription = "RojKit Chat",
                             tint = Color.White,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
-                    Spacer(Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
+                    Surface(
+                        shape = ShapePill,
+                        color = softTint(RojPurple, RojPurpleSoft)
+                    ) {
                         Text(
-                            text = "RojKit Chat",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "RojKit AI • $dailyChatLimit messages/day",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "$dailyChatLimit / day",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = RojPurple,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                        contentDescription = "Open Chat",
-                        tint = RojPurple,
-                        modifier = Modifier.size(20.dp)
-                    )
                 }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = "RojKit Chat",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Smart AI assistant",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
-        // Featured AI Image Generator Card
-        item {
-            RojCard(
+        RojCard(
+            modifier = Modifier
+                .weight(1f)
+                .testTag("home_ai_image_gen_card"),
+            cornerRadius = 20.dp,
+            onClick = onOpenImageGen
+        ) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("home_ai_image_gen_card"),
-                cornerRadius = 22.dp,
-                onClick = onOpenImageGen
+                    .padding(14.dp)
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(50.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Brush.linearGradient(listOf(Color(0xFF7B4BFF), Color(0xFFFF5C8A)))),
+                            .size(42.dp)
+                            .clip(ShapeCard16)
+                            .background(ImgGenBadgeBrush),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = AppIcons.AutoFixHigh,
                             contentDescription = "AI Image Generator",
                             tint = Color.White,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
-                    Spacer(Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
+                    Surface(
+                        shape = ShapePill,
+                        color = softTint(Color(0xFFD81B60), Color(0xFFFCE4EC))
+                    ) {
                         Text(
-                            text = "AI Image Generator",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Text to HD Art • Styles & Aspect Ratios",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "$dailyImgLimit / day",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = Color(0xFFD81B60),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                        contentDescription = "Open AI Image Generator",
-                        tint = RojPurple,
-                        modifier = Modifier.size(20.dp)
-                    )
                 }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = "AI Image Gen",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Text to HD artwork",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
+    }
+}
 
-        // 7. Special Promo Card
-        item {
-            RojCard(
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 22.dp,
-                containerColor = MaterialTheme.colorScheme.surface
+@Composable
+private fun HomeProFooterCard(onOpenPremium: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(ShapeCard20)
+            .background(PremiumBannerBrush)
+            .clickable(onClick = onOpenPremium)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .testTag("premium_banner_card")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(ShapeCard16)
+                    .background(Color.White.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = AppIcons.WorkspacePremium,
+                    contentDescription = "Premium",
+                    tint = RojGold,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.premium_tools),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White
+                )
+                Text(
+                    text = stringResource(R.string.premium_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.88f)
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Surface(
+                shape = ShapePill,
+                color = Color.White,
+                onClick = onOpenPremium,
+                modifier = Modifier.testTag("premium_explore_button")
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Image(
-                        painter = painterResource(R.drawable.img_promo_gift),
-                        contentDescription = "Gift box illustration",
-                        modifier = Modifier
-                            .size(92.dp)
-                            .clip(RoundedCornerShape(18.dp)),
-                        contentScale = ContentScale.Crop
+                    Text(
+                        text = stringResource(R.string.explore),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = RojIndigo
                     )
-                    Spacer(Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.special_for_you),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = stringResource(R.string.special_promo_sub),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = Color.Transparent,
-                            onClick = onViewAllTools,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(RojPurpleIndigoHorizontalBrush)
-                                .testTag("special_promo_get_started")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.get_started),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        }
-                    }
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        tint = RojIndigo,
+                        modifier = Modifier.size(14.dp)
+                    )
                 }
             }
         }
@@ -706,19 +780,19 @@ private fun ToolCategoryGridCard(
 ) {
     RojCard(
         modifier = modifier.testTag("grid_tool_${category.name.lowercase()}"),
-        cornerRadius = 20.dp,
+        cornerRadius = 18.dp,
         onClick = onClick
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 14.dp),
+                .padding(horizontal = 8.dp, vertical = 13.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
-                    .size(50.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .size(46.dp)
+                    .clip(ShapeCard16)
                     .background(softTint(category.fgColor, category.bgColor)),
                 contentAlignment = Alignment.Center
             ) {
@@ -726,13 +800,13 @@ private fun ToolCategoryGridCard(
                     imageVector = category.icon,
                     contentDescription = category.title,
                     tint = category.fgColor,
-                    modifier = Modifier.size(26.dp)
+                    modifier = Modifier.size(24.dp)
                 )
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(9.dp))
             Text(
                 text = category.title,
-                style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
@@ -772,7 +846,7 @@ fun CategoriesScreen(
         contentPadding = PaddingValues(top = 12.dp, bottom = 104.dp + navBottom),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
+        item(key = "cat_header", contentType = "cat_header") {
             Column(
                 modifier = Modifier
                     .statusBarsPadding()
@@ -791,29 +865,29 @@ fun CategoriesScreen(
             }
         }
 
-        item {
+        item(key = "cat_chips", contentType = "cat_chips") {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 18.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                item {
+                item(key = "chip_all", contentType = "cat_chip") {
                     FilterChip(
                         selected = selectedCategory == null,
                         onClick = { selectedCategory = null },
                         label = { Text("All") },
-                        shape = RoundedCornerShape(50),
+                        shape = ShapePill,
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = RojPurple,
                             selectedLabelColor = Color.White
                         )
                     )
                 }
-                items(ToolCategoryId.entries, key = { it.name }) { cat ->
+                items(ToolCategoryId.entries, key = { it.name }, contentType = { "cat_chip" }) { cat ->
                     FilterChip(
                         selected = selectedCategory == cat,
                         onClick = { selectedCategory = cat },
                         label = { Text(cat.title) },
-                        shape = RoundedCornerShape(50),
+                        shape = ShapePill,
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = cat.fgColor,
                             selectedLabelColor = Color.White
@@ -823,7 +897,7 @@ fun CategoriesScreen(
             }
         }
 
-        items(displayedCategories, key = { it.route }) { cat ->
+        items(displayedCategories, key = { it.route }, contentType = { "cat_group" }) { cat ->
             val tools = ToolCatalog.byCategory(cat)
             Column(
                 modifier = Modifier.padding(horizontal = 18.dp),

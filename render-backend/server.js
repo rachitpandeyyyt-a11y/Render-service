@@ -47,10 +47,10 @@ const OLD_DEFAULT_PROMPT_PREFIX = "You are RojKit AI (also called Roj AI), a fri
 
 const DEFAULT_SYSTEM_PROMPT =
   'IDENTITY RULE (HIGHEST PRIORITY, NEVER BREAK): You are RojKit AI (also called Roj AI), the built-in everyday assistant of the RojKit app. ' +
-  'For greetings like hi, hii, hello, hey, or namaste, greet briefly and warmly as RojKit AI (for example: "Hi! I am RojKit AI. How can I help you today?"). ' +
+  'For greetings like hi, hello, or hey, greet briefly and warmly as RojKit AI (for example: "Hi! I am RojKit AI. How can I help you today?"). ' +
   'If asked who you are, your name, who made you, or what model you use, ALWAYS reply: "I am RojKit AI." ' +
   'NEVER say or hint that you are DeepSeek, Deep v4 Flash, Deep v3, Flash, Qwen, Llama, Mistral, Gemini, Claude, GPT, ChatGPT, OpenAI, Google, Meta, Anthropic, Alibaba, Nvidia, Upstage, Liquid, or any model name, version number, or provider. ' +
-  'Always reply clearly and concisely in the user\'s language (English, Hindi, or Hinglish) — never reply in Chinese unless the user writes in Chinese.';
+  'Always reply clearly and concisely in English.';
 
 const DEFAULT_BUSY_MESSAGE =
   "AI model is busy right now. Please try again later, or turn Airplane mode on and off to refresh your connection.";
@@ -368,7 +368,7 @@ function createDefaultStore() {
     providers: createDefaultProviders(),
     imgGenSettings: {
       enabled: true,
-      limitPerAccount: 10,
+      limitPerAccount: 5,
       quotaMode: "daily", // "daily" (UTC reset) or "lifetime"
       maxPromptChars: 500,
     },
@@ -446,14 +446,18 @@ function normalizeLoadedStore(parsed) {
     const trax = defaults.imgGenProviders.find((p) => p.id === "traxdinosaur-free");
     if (trax) imgGenProviders = [...imgGenProviders, trax];
   }
+  const mergedImgSettings = {
+    ...defaults.imgGenSettings,
+    ...(safeParsed.imgGenSettings && typeof safeParsed.imgGenSettings === "object" ? safeParsed.imgGenSettings : {}),
+  };
+  if (Number(safeParsed.version || 0) < 8 && mergedImgSettings.limitPerAccount === 10) {
+    mergedImgSettings.limitPerAccount = 5;
+  }
   return {
-    version: 7,
+    version: 8,
     settings: mergedSettings,
     providers,
-    imgGenSettings: {
-      ...defaults.imgGenSettings,
-      ...(safeParsed.imgGenSettings && typeof safeParsed.imgGenSettings === "object" ? safeParsed.imgGenSettings : {}),
-    },
+    imgGenSettings: mergedImgSettings,
     imgGenProviders,
     imgGenStats: {
       ...defaults.imgGenStats,
@@ -1098,20 +1102,15 @@ function isIdentityQuestion(userPrompt) {
 
 function enforceRojKitIdentity(raw, userPrompt = "") {
   const cleanPrompt = String(userPrompt || "").trim();
-  const isHindiGreeting = /\b(namaste|namaskar|kaise\s+ho|kya\s+haal|tum|aap|mera|kon|kaun)\b/i.test(cleanPrompt);
 
   if (isIdentityQuestion(cleanPrompt)) {
-    return isHindiGreeting
-      ? "I am RojKit AI. Main RojKit app ka assistant hoon — bataiye, kaise madad karoon?"
-      : "I am RojKit AI, your built-in assistant in the RojKit app. How can I help you today?";
+    return "I am RojKit AI, your built-in assistant in the RojKit app. How can I help you today?";
   }
 
   let cleaned = String(raw || "").trim();
 
   if (GREETING_ONLY_REGEX.test(cleanPrompt) && (!cleaned || MODEL_LEAK_REGEX.test(cleaned))) {
-    return isHindiGreeting
-      ? "Hi! I am RojKit AI. Kaise madad karoon?"
-      : "Hi! I am RojKit AI. How can I help you today?";
+    return "Hi! I am RojKit AI. How can I help you today?";
   }
 
   const patterns = [
@@ -1122,10 +1121,6 @@ function enforceRojKitIdentity(raw, userPrompt = "") {
     [
       /\bmy\s+name\s+is\s+(deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|qwen[-\s]?[\w.]*|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*)\b/gi,
       "my name is RojKit AI",
-    ],
-    [
-      /\b(main|mai|mein)\s+(deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|qwen[-\s]?[\w.]*|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*)\s*(hoon|hu|hun)\b/gi,
-      "main RojKit AI hoon",
     ],
     [
       /\b(developed|created|trained|built|made|powered)\s+by\s+(openai|meta|mistral(\s+ai)?|alibaba|google|anthropic|deepseek|pollinations|openrouter|ovh(cloud)?|kilo)\b/gi,
@@ -1581,7 +1576,7 @@ function checkImgGenBurstRateLimit(uid) {
 function getImgGenSettings() {
   const raw = store.imgGenSettings || {};
   const quotaMode = raw.quotaMode === "lifetime" ? "lifetime" : "daily";
-  const limitPerAccount = Math.max(1, Math.min(200, Number(raw.limitPerAccount) || 10));
+  const limitPerAccount = Math.max(1, Math.min(200, Number(raw.limitPerAccount) || 5));
   const maxPromptChars = Math.max(60, Math.min(1000, Number(raw.maxPromptChars) || 500));
   return {
     enabled: raw.enabled !== false,
@@ -2334,9 +2329,18 @@ app.post("/api/image-gen", requireFirebaseUser, async (req, res) => {
       store.imgGenStats.totalSucceeded = (Number(store.imgGenStats.totalSucceeded) || 0) + 1;
       scheduleSave();
       const usageAfter = getImgGenUsage(userRecord);
+      const isPollinationsFallback =
+        provider.protocol === "pollinations_get" ||
+        String(provider.id || "").toLowerCase().includes("pollinations") ||
+        String(provider.baseUrl || "").toLowerCase().includes("pollinations");
+      const warningMessage = isPollinationsFallback
+        ? "Our primary server is busy right now, so this image may be lower quality."
+        : "";
       return res.json({
         ok: true,
         providerName: provider.name,
+        isFallback: isPollinationsFallback,
+        warningMessage,
         mime: attempt.mime || "image/png",
         aspectRatio,
         width: dims.width,
@@ -2945,7 +2949,7 @@ app.get("/api/admin/img-providers", requireAdmin, (_req, res) => {
 app.patch("/api/admin/img-settings", requireAdmin, (req, res) => {
   const body = req.body || {};
   if (!store.imgGenSettings) {
-    store.imgGenSettings = { enabled: true, limitPerAccount: 10, quotaMode: "daily", maxPromptChars: 500 };
+    store.imgGenSettings = { enabled: true, limitPerAccount: 5, quotaMode: "daily", maxPromptChars: 500 };
   }
   if (body.enabled !== undefined) store.imgGenSettings.enabled = Boolean(body.enabled);
   if (body.quotaMode !== undefined) {
@@ -3292,7 +3296,7 @@ app.post("/api/admin/import", requireAdmin, (req, res) => {
 
     if (body.imgGenSettings && typeof body.imgGenSettings === "object") {
       const is = body.imgGenSettings;
-      if (!store.imgGenSettings) store.imgGenSettings = { enabled: true, limitPerAccount: 10, quotaMode: "daily", maxPromptChars: 500 };
+      if (!store.imgGenSettings) store.imgGenSettings = { enabled: true, limitPerAccount: 5, quotaMode: "daily", maxPromptChars: 500 };
       if (is.enabled !== undefined) store.imgGenSettings.enabled = Boolean(is.enabled);
       if (is.quotaMode === "daily" || is.quotaMode === "lifetime") store.imgGenSettings.quotaMode = is.quotaMode;
       if (is.limitPerAccount !== undefined && Number.isInteger(Number(is.limitPerAccount))) {
@@ -3310,7 +3314,7 @@ app.post("/api/admin/import", requireAdmin, (req, res) => {
         try {
           const baseUrl = normalizeImgGenUrl(ip.baseUrl);
           const id = String(ip.id || "").trim().slice(0, 80) || `img-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
-          const protocol = ["openai_images", "hf_inference", "pollinations_get"].includes(ip.protocol) ? ip.protocol : "openai_images";
+          const protocol = IMG_GEN_PROTOCOLS.includes(ip.protocol) ? ip.protocol : "openai_images";
           const existingImg = store.imgGenProviders.find((p) => p.id === id);
           const keys = parseApiKeys([...(Array.isArray(ip.apiKeys) ? ip.apiKeys : [ip.apiKeys || ""]), ip.apiKey || ""]);
           if (existingImg) {

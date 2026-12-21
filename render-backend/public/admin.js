@@ -269,12 +269,12 @@
     const stats = data.imgGenStats || {};
     const providers = Array.isArray(data.providers) ? data.providers : [];
 
-    if ($("imgLimitInput")) $("imgLimitInput").value = cfg.limitPerAccount ?? 10;
+    if ($("imgLimitInput")) $("imgLimitInput").value = cfg.limitPerAccount ?? 5;
     if ($("imgQuotaModeInput")) $("imgQuotaModeInput").value = cfg.quotaMode === "lifetime" ? "lifetime" : "daily";
     if ($("imgMaxPromptInput")) $("imgMaxPromptInput").value = cfg.maxPromptChars ?? 500;
     if ($("imgEnabledInput")) $("imgEnabledInput").checked = cfg.enabled !== false;
     if ($("imgStatusBadge")) {
-      $("imgStatusBadge").textContent = `${cfg.limitPerAccount ?? 10} / ${cfg.quotaMode === "lifetime" ? "account" : "day"}`;
+      $("imgStatusBadge").textContent = `${cfg.limitPerAccount ?? 5} / ${cfg.quotaMode === "lifetime" ? "account" : "day"}`;
     }
     if ($("imgStatsSummary")) {
       $("imgStatsSummary").textContent =

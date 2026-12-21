@@ -95,6 +95,9 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     val dailyChatLimitFlow: StateFlow<Int> = _dailyChatLimit.asStateFlow()
     val dailyChatLimit: Int get() = _dailyChatLimit.value
 
+    private val _dailyImgLimit = MutableStateFlow(5)
+    val dailyImgLimitFlow: StateFlow<Int> = _dailyImgLimit.asStateFlow()
+
     private val _maxChatChars = MutableStateFlow(chatRepo.maxPromptChars)
     val maxChatCharsFlow: StateFlow<Int> = _maxChatChars.asStateFlow()
     val maxChatChars: Int get() = _maxChatChars.value
@@ -246,6 +249,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
             aiImageGenService.fetchStatus(deviceId)
                 .onSuccess { serverQuota ->
                     _imgGenQuota.value = serverQuota
+                    _dailyImgLimit.value = serverQuota.limit
                 }
                 .onFailure { err ->
                     if (err is ImgGenServiceException && err.code == "DEVICE_LOCKED") {
@@ -285,11 +289,13 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                 when (val result = aiImageGenService.generateImage(clean, style, aspect, deviceId)) {
                     is ImgGenResult.Success -> {
                         _imgGenQuota.value = result.quota
+                        _dailyImgLimit.value = result.quota.limit
                         _imgGenHistory.value = (listOf(result.item) + _imgGenHistory.value).take(6)
                         onSuccess(result.item)
                     }
                     is ImgGenResult.LimitReached -> {
                         _imgGenQuota.value = result.quota
+                        _dailyImgLimit.value = result.quota.limit
                         _imgGenError.value = result.message
                     }
                     is ImgGenResult.DeviceLocked -> {
@@ -415,6 +421,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                 val currentLimit = remote?.dailyLimit ?: _dailyChatLimit.value
                 if (remote != null) {
                     _dailyChatLimit.value = remote.dailyLimit
+                    _dailyImgLimit.value = remote.imgGenLimitPerAccount
                     _maxChatChars.value = remote.maxPromptChars
                     _maintenanceMode.value = remote.maintenanceMode
                     _announcementBanner.value = remote.announcementText

@@ -1,8 +1,7 @@
 package com.example.ui
 
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
@@ -151,20 +150,22 @@ fun RojKitApp(vm: RojKitViewModel) {
             navController = navController,
             startDestination = MainTab.HOME.route,
             modifier = Modifier.fillMaxSize(),
-            enterTransition = { fadeIn(tween(120)) },
-            exitTransition = { fadeOut(tween(90)) },
-            popEnterTransition = { fadeIn(tween(120)) },
-            popExitTransition = { fadeOut(tween(90)) }
+            enterTransition = { EnterTransition.None },
+            exitTransition = { ExitTransition.None },
+            popEnterTransition = { EnterTransition.None },
+            popExitTransition = { ExitTransition.None }
         ) {
             composable(MainTab.HOME.route) {
                 val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
                 val hasUnread by vm.hasUnreadNotifications.collectAsStateWithLifecycle()
                 val dailyChatLimit by vm.dailyChatLimitFlow.collectAsStateWithLifecycle()
+                val dailyImgLimit by vm.dailyImgLimitFlow.collectAsStateWithLifecycle()
                 val announcementBanner by vm.announcementBanner.collectAsStateWithLifecycle()
                 HomeScreen(
                     searchQuery = searchQuery,
                     hasUnreadNotifications = hasUnread,
                     dailyChatLimit = dailyChatLimit,
+                    dailyImgLimit = dailyImgLimit,
                     announcementBanner = announcementBanner,
                     onSearchChange = vm::updateSearchQuery,
                     onOpenNotifications = {

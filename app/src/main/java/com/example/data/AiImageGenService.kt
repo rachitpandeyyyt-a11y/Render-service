@@ -35,8 +35,8 @@ enum class ImgGenAspectRatio(val id: String, val label: String) {
 
 data class ImgGenQuotaState(
     val used: Int = 0,
-    val limit: Int = 10,
-    val remaining: Int = 10,
+    val limit: Int = 5,
+    val remaining: Int = 5,
     val quotaMode: String = "daily",
     val enabled: Boolean = true,
     val ready: Boolean = true,
@@ -50,7 +50,9 @@ data class GeneratedImageItem(
     val styleLabel: String,
     val aspectRatio: String,
     val providerName: String,
-    val bitmap: Bitmap
+    val bitmap: Bitmap,
+    val isFallback: Boolean = false,
+    val warningMessage: String? = null
 )
 
 sealed interface ImgGenResult {
@@ -172,13 +174,23 @@ class AiImageGenService {
                         } ?: return@withContext ImgGenResult.Error("Could not decode generated image.", quota)
 
                         val providerLabel = json.optString("providerName").ifBlank { "RojKit AI" }
+                        val isFallback = json.optBoolean("isFallback", false) ||
+                            providerLabel.contains("pollinations", ignoreCase = true)
+                        val rawWarning = json.optString("warningMessage", "").trim()
+                        val warningMessage = when {
+                            rawWarning.isNotBlank() -> rawWarning
+                            isFallback -> "Our primary server is busy right now, so this image may be lower quality."
+                            else -> null
+                        }
                         val item = GeneratedImageItem(
                             id = System.currentTimeMillis(),
                             prompt = prompt.trim(),
                             styleLabel = style.label,
                             aspectRatio = aspectRatio.label,
                             providerName = providerLabel,
-                            bitmap = decoded
+                            bitmap = decoded,
+                            isFallback = isFallback,
+                            warningMessage = warningMessage
                         )
                         ImgGenResult.Success(
                             item = item,
@@ -187,7 +199,7 @@ class AiImageGenService {
                     }
                     code == "IMG_GEN_LIMIT" -> ImgGenResult.LimitReached(
                         message = serverMsg.ifBlank { "Daily AI image limit reached." },
-                        quota = quota ?: ImgGenQuotaState(remaining = 0, used = 10, limit = 10, loadedFromServer = true)
+                        quota = quota ?: ImgGenQuotaState(remaining = 0, used = 5, limit = 5, loadedFromServer = true)
                     )
                     code == "DEVICE_LOCKED" -> ImgGenResult.DeviceLocked(
                         serverMsg.ifBlank { "This device is already linked to another Gmail account." }
@@ -207,7 +219,7 @@ class AiImageGenService {
     }
 
     private fun parseQuota(json: JSONObject, loaded: Boolean): ImgGenQuotaState {
-        val limit = json.optInt("limit", 10).coerceAtLeast(1)
+        val limit = json.optInt("limit", 5).coerceAtLeast(1)
         val used = json.optInt("used", 0).coerceAtLeast(0)
         val remaining = json.optInt("remaining", (limit - used).coerceAtLeast(0)).coerceAtLeast(0)
         return ImgGenQuotaState(

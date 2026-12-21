@@ -64,14 +64,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.graphics.BitmapFactory
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.credentials.CredentialManager
-import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.UserPreferences
 import com.example.data.deleteGoogleAccount
 import com.example.data.signOutFromGoogle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
 import com.example.model.ToolCatalog
 import com.example.model.ToolCategoryId
 import com.example.ui.AppNotification
@@ -247,6 +255,53 @@ fun FavoritesScreen(
     }
 }
 
+private val AvatarHttpClient: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .build()
+}
+
+@Composable
+private fun ProfileAvatarImage(
+    photoUrl: String?,
+    modifier: Modifier = Modifier
+) {
+    var remoteBitmap by remember(photoUrl) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(photoUrl) {
+        if (photoUrl.isNullOrBlank() || !photoUrl.startsWith("https://")) {
+            remoteBitmap = null
+            return@LaunchedEffect
+        }
+        val decoded = withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder().url(photoUrl).get().build()
+                AvatarHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val bytes = resp.body?.bytes() ?: return@use null
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                }
+            }.getOrNull()
+        }
+        remoteBitmap = decoded
+    }
+    if (remoteBitmap != null) {
+        Image(
+            bitmap = remoteBitmap!!,
+            contentDescription = "Google profile photo",
+            modifier = modifier,
+            contentScale = ContentScale.Crop
+        )
+    } else {
+        Image(
+            painter = painterResource(R.drawable.img_profile_avatar),
+            contentDescription = "Profile avatar",
+            modifier = modifier,
+            contentScale = ContentScale.Crop
+        )
+    }
+}
+
 @Composable
 fun ProfileScreen(
     prefs: UserPreferences,
@@ -395,27 +450,12 @@ fun ProfileScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val photoUrl = currentUser?.photoUrl?.toString()
-                        if (!photoUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = photoUrl,
-                                contentDescription = "Google profile photo",
-                                placeholder = painterResource(R.drawable.img_profile_avatar),
-                                error = painterResource(R.drawable.img_profile_avatar),
-                                modifier = Modifier
-                                    .size(66.dp)
-                                    .clip(CircleShape),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else {
-                            Image(
-                                painter = painterResource(R.drawable.img_profile_avatar),
-                                contentDescription = "Profile avatar",
-                                modifier = Modifier
-                                    .size(66.dp)
-                                    .clip(CircleShape),
-                                contentScale = ContentScale.Crop
-                            )
-                        }
+                        ProfileAvatarImage(
+                            photoUrl = photoUrl,
+                            modifier = Modifier
+                                .size(66.dp)
+                                .clip(CircleShape)
+                        )
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
