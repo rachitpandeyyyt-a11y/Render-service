@@ -6,6 +6,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
@@ -37,7 +39,6 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -46,8 +47,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -56,11 +64,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import com.example.ui.theme.AppIcons
+import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.RojBadgeRed
 import com.example.ui.theme.RojIndigo
 import com.example.ui.theme.RojPurple
 import java.io.File
-import com.example.ui.theme.AppIcons
 
 enum class MainTab(
     val route: String,
@@ -74,6 +83,99 @@ enum class MainTab(
     PROFILE("tab_profile", "Profile", Icons.Rounded.Person, Icons.Outlined.Person)
 }
 
+private val DefaultLightLip = Color(0xFFDAD3F2)
+private val DefaultDarkLip = Color(0xFF141028)
+private val DockShape28 = RoundedCornerShape(28.dp)
+private val PillShape50 = RoundedCornerShape(50)
+private val TabClip18 = RoundedCornerShape(18.dp)
+
+/**
+ * Lightweight 3D tactile icon badge using a single cached GPU draw pass (bottom bevel +
+ * vertical gloss gradient + specular highlight + rim) and one Icon, minimizing Compose node count.
+ */
+@Composable
+fun IconBadge3D(
+    icon: ImageVector,
+    fgColor: Color,
+    bgColor: Color,
+    modifier: Modifier = Modifier,
+    size: Dp = 48.dp,
+    cornerRadius: Dp = 16.dp,
+    iconSize: Dp = 24.dp,
+    contentDescription: String? = null,
+    useSolidGradient: Boolean = false
+) {
+    val isDark = LocalIsDarkTheme.current
+    val faceColors = remember(fgColor, bgColor, isDark, useSolidGradient) {
+        if (useSolidGradient) {
+            val top = lerp(fgColor, Color.White, 0.24f)
+            val bottom = lerp(fgColor, Color.Black, 0.16f)
+            val lip = lerp(fgColor, Color.Black, 0.36f)
+            Triple(listOf(top, fgColor, bottom), lip, Color.White)
+        } else if (isDark) {
+            val top = fgColor.copy(alpha = 0.28f)
+            val bottom = fgColor.copy(alpha = 0.14f)
+            val lip = lerp(fgColor, Color.Black, 0.55f).copy(alpha = 0.55f)
+            Triple(listOf(top, bottom), lip, fgColor)
+        } else {
+            val top = lerp(bgColor, Color.White, 0.55f)
+            val bottom = lerp(bgColor, fgColor, 0.14f)
+            val lip = lerp(fgColor, bgColor, 0.62f)
+            Triple(listOf(top, bottom), lip, fgColor)
+        }
+    }
+    val innerRim = when {
+        useSolidGradient -> Color.White.copy(alpha = 0.28f)
+        isDark -> Color.White.copy(alpha = 0.12f)
+        else -> Color.White.copy(alpha = 0.85f)
+    }
+    val glossAlpha = if (useSolidGradient) 0.18f else if (isDark) 0.08f else 0.45f
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .drawWithCache {
+                val r = cornerRadius.toPx()
+                val cr = CornerRadius(r, r)
+                val lipPx = 3.dp.toPx()
+                val strokePx = 1.dp.toPx()
+                val faceHeight = (this.size.height - lipPx).coerceAtLeast(0f)
+                val faceSize = Size(this.size.width, faceHeight)
+                val faceBrush = Brush.verticalGradient(
+                    colors = faceColors.first,
+                    startY = 0f,
+                    endY = faceHeight
+                )
+                val glossRadius = (minOf(this.size.width, faceHeight)) * 0.42f
+                val glossCenter = Offset(this.size.width * 0.28f, faceHeight * 0.22f)
+                onDrawBehind {
+                    drawRoundRect(color = faceColors.second, cornerRadius = cr)
+                    drawRoundRect(brush = faceBrush, size = faceSize, cornerRadius = cr)
+                    drawCircle(
+                        color = Color.White.copy(alpha = glossAlpha),
+                        radius = glossRadius,
+                        center = glossCenter
+                    )
+                    drawRoundRect(
+                        color = innerRim,
+                        size = faceSize,
+                        cornerRadius = cr,
+                        style = Stroke(width = strokePx)
+                    )
+                }
+            }
+            .padding(bottom = 3.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = faceColors.third,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
 @Composable
 fun RojCard(
     modifier: Modifier = Modifier,
@@ -81,30 +183,33 @@ fun RojCard(
     onClick: (() -> Unit)? = null,
     containerColor: Color = MaterialTheme.colorScheme.surface,
     border: BorderStroke? = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    bevelDp: Dp = 2.5.dp,
     content: @Composable () -> Unit
 ) {
+    val isDark = LocalIsDarkTheme.current
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
-    if (onClick != null) {
-        Surface(
-            modifier = modifier,
-            shape = shape,
-            color = containerColor,
-            border = border,
-            tonalElevation = 0.dp,
-            onClick = onClick
-        ) {
-            content()
-        }
-    } else {
-        Surface(
-            modifier = modifier,
-            shape = shape,
-            color = containerColor,
-            border = border,
-            tonalElevation = 0.dp
-        ) {
-            content()
-        }
+    val lipColor = if (isDark) DefaultDarkLip else DefaultLightLip
+
+    Box(
+        modifier = modifier
+            .drawWithCache {
+                val r = cornerRadius.toPx()
+                val cr = CornerRadius(r, r)
+                val lipPx = bevelDp.toPx()
+                val faceHeight = (this.size.height - lipPx).coerceAtLeast(0f)
+                val faceSize = Size(this.size.width, faceHeight)
+                onDrawBehind {
+                    drawRoundRect(color = lipColor, cornerRadius = cr)
+                    drawRoundRect(color = containerColor, size = faceSize, cornerRadius = cr)
+                }
+            }
+            .padding(bottom = bevelDp)
+            .clip(shape)
+            .then(if (border != null) Modifier.border(border, shape) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        propagateMinConstraints = true
+    ) {
+        content()
     }
 }
 
@@ -117,31 +222,39 @@ fun CircleIconButton(
     showBadgeDot: Boolean = false,
     testTag: String = ""
 ) {
-    Surface(
+    val isDark = LocalIsDarkTheme.current
+    val lipColor = if (isDark) DefaultDarkLip else DefaultLightLip
+    Box(
         modifier = modifier
             .size(48.dp)
+            .background(lipColor, CircleShape)
+            .padding(bottom = 2.dp)
             .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier),
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        onClick = onClick
+        propagateMinConstraints = true
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(21.dp)
-            )
-            if (showBadgeDot) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = (-11).dp, y = 11.dp)
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(RojBadgeRed)
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            onClick = onClick
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(21.dp)
                 )
+                if (showBadgeDot) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = (-10).dp, y = 10.dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(RojBadgeRed)
+                    )
+                }
             }
         }
     }
@@ -156,6 +269,8 @@ fun ToolSuiteTopBar(
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit
 ) {
+    val isDark = LocalIsDarkTheme.current
+    val lipColor = if (isDark) DefaultDarkLip else DefaultLightLip
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -185,22 +300,28 @@ fun ToolSuiteTopBar(
                 maxLines = 1
             )
         }
-        Surface(
+        Box(
             modifier = Modifier
                 .size(48.dp)
+                .background(lipColor, CircleShape)
+                .padding(bottom = 2.dp)
                 .testTag("tool_favorite_button"),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            onClick = onToggleFavorite
+            propagateMinConstraints = true
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = if (isFavorite) Icons.Rounded.Star else AppIcons.StarOutline,
-                    contentDescription = if (isFavorite) "Remove favorite" else "Add to favorites",
-                    tint = if (isFavorite) Color(0xFFF5B041) else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(21.dp)
-                )
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                onClick = onToggleFavorite
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Rounded.Star else AppIcons.StarOutline,
+                        contentDescription = if (isFavorite) "Remove favorite" else "Add to favorites",
+                        tint = if (isFavorite) Color(0xFFF5B041) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
             }
         }
     }
@@ -221,38 +342,45 @@ fun GradientPillButton(
             else listOf(Color(0xFFBDB8D8), Color(0xFFA39DC4))
         )
     }
-    val pillShape = remember { RoundedCornerShape(50) }
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        shape = pillShape,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = Color.Transparent,
-            disabledContainerColor = Color.Transparent,
-            contentColor = Color.White,
-            disabledContentColor = Color.White.copy(alpha = 0.7f)
-        ),
-        contentPadding = PaddingValues(0.dp),
+    val lipColor = if (enabled) Color(0xFF332699) else Color(0xFF938DB4)
+    Box(
         modifier = modifier
-            .height(50.dp)
-            .background(brush, shape = pillShape)
-            .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
+            .background(lipColor, PillShape50)
+            .padding(bottom = 3.dp),
+        propagateMinConstraints = true
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 22.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+        Button(
+            onClick = onClick,
+            enabled = enabled,
+            shape = PillShape50,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color.Transparent,
+                disabledContainerColor = Color.Transparent,
+                contentColor = Color.White,
+                disabledContentColor = Color.White.copy(alpha = 0.7f)
+            ),
+            contentPadding = PaddingValues(0.dp),
+            modifier = Modifier
+                .height(48.dp)
+                .background(brush, shape = PillShape50)
+                .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
         ) {
-            if (leadingIcon != null) {
-                Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
+            Row(
+                modifier = Modifier.padding(horizontal = 22.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                if (leadingIcon != null) {
+                    Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }
@@ -262,56 +390,73 @@ fun RojKitBottomBar(
     currentTab: MainTab,
     onSelectTab: (MainTab) -> Unit
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    val isDark = LocalIsDarkTheme.current
+    val lipColor = if (isDark) DefaultDarkLip else DefaultLightLip
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
+                .background(lipColor, DockShape28)
+                .padding(bottom = 3.dp)
         ) {
-            MainTab.entries.forEach { tab ->
-                val selected = tab == currentTab
-                val tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                val pillBg = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
-                Column(
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = DockShape28,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                tonalElevation = 0.dp
+            ) {
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { onSelectTab(tab) }
-                        .padding(vertical = 4.dp)
-                        .testTag("bottom_nav_${tab.name.lowercase()}"),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(pillBg)
-                            .padding(horizontal = 16.dp, vertical = 5.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                            contentDescription = tab.label,
-                            tint = tint,
-                            modifier = Modifier.size(22.dp)
-                        )
+                    MainTab.entries.forEach { tab ->
+                        val selected = tab == currentTab
+                        val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        val pillBg = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(TabClip18)
+                                .clickable { onSelectTab(tab) }
+                                .padding(vertical = 4.dp)
+                                .testTag("bottom_nav_${tab.name.lowercase()}"),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(PillShape50)
+                                    .background(pillBg)
+                                    .padding(horizontal = 18.dp, vertical = 5.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = tab.label,
+                                    tint = tint,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = tint,
+                                maxLines = 1
+                            )
+                        }
                     }
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                        ),
-                        color = tint,
-                        maxLines = 1
-                    )
                 }
             }
         }

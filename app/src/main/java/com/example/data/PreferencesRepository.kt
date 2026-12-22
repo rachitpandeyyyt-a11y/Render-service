@@ -37,7 +37,11 @@ data class UserPreferences(
     val chatServerEpochMs: Long = 0L,
     val chatServerElapsedMs: Long = 0L,
     val readNotificationIds: Set<String> = emptySet(),
-    val fallbackDeviceId: String = ""
+    val fallbackDeviceId: String = "",
+    val boundUid: String = "",
+    val boundEmailMasked: String = "",
+    val proxyChatDateKey: String = "",
+    val proxyChatUsedToday: Int = 0
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -58,6 +62,10 @@ class PreferencesRepository(private val context: Context) {
         val CHAT_SERVER_ELAPSED_MS = longPreferencesKey("chat_server_elapsed_ms")
         val READ_NOTIFICATION_IDS = stringPreferencesKey("read_notification_ids")
         val FALLBACK_DEVICE_ID = stringPreferencesKey("fallback_device_id")
+        val BOUND_UID = stringPreferencesKey("bound_uid")
+        val BOUND_EMAIL_MASKED = stringPreferencesKey("bound_email_masked")
+        val PROXY_CHAT_DATE_KEY = stringPreferencesKey("proxy_chat_date_key")
+        val PROXY_CHAT_USED_TODAY = intPreferencesKey("proxy_chat_used_today")
     }
 
     val preferences: Flow<UserPreferences> = context.rojKitDataStore.data.map { prefs ->
@@ -82,7 +90,11 @@ class PreferencesRepository(private val context: Context) {
                 ?.filter { it.isNotEmpty() }
                 ?.toSet()
                 ?: emptySet(),
-            fallbackDeviceId = prefs[Keys.FALLBACK_DEVICE_ID] ?: ""
+            fallbackDeviceId = prefs[Keys.FALLBACK_DEVICE_ID] ?: "",
+            boundUid = prefs[Keys.BOUND_UID] ?: "",
+            boundEmailMasked = prefs[Keys.BOUND_EMAIL_MASKED] ?: "",
+            proxyChatDateKey = prefs[Keys.PROXY_CHAT_DATE_KEY] ?: "",
+            proxyChatUsedToday = prefs[Keys.PROXY_CHAT_USED_TODAY] ?: 0
         )
     }
 
@@ -174,6 +186,22 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    /**
+     * Permanently binds this local app installation to the first verified Google UID.
+     * Kept intact across sign-out so a second account cannot sign up or sign in offline.
+     */
+    suspend fun bindDeviceAccount(uid: String, emailMasked: String) {
+        val cleanUid = uid.trim()
+        if (cleanUid.isBlank()) return
+        val cleanEmail = emailMasked.trim().ifBlank { "Google Account" }.take(160)
+        context.rojKitDataStore.edit { prefs ->
+            if ((prefs[Keys.BOUND_UID] ?: "").isBlank()) {
+                prefs[Keys.BOUND_UID] = cleanUid
+                prefs[Keys.BOUND_EMAIL_MASKED] = cleanEmail
+            }
+        }
+    }
+
     suspend fun syncServerTime(serverEpochMs: Long) {
         if (serverEpochMs <= 0L) return
         val nowElapsed = SystemClock.elapsedRealtime()
@@ -246,6 +274,27 @@ class PreferencesRepository(private val context: Context) {
                     prefs[Keys.CHAT_COUNT_TODAY] = currentCount - 1
                 }
             }
+        }
+    }
+
+    suspend fun syncProxyChatUsage(dateKey: String, usedToday: Int) {
+        if (dateKey.isBlank() || usedToday < 0) return
+        context.rojKitDataStore.edit { prefs ->
+            val prevDate = prefs[Keys.PROXY_CHAT_DATE_KEY] ?: ""
+            val prevUsed = prefs[Keys.PROXY_CHAT_USED_TODAY] ?: 0
+            if (dateKey > prevDate) {
+                prefs[Keys.PROXY_CHAT_DATE_KEY] = dateKey
+                prefs[Keys.PROXY_CHAT_USED_TODAY] = usedToday
+            } else if (dateKey == prevDate && usedToday >= prevUsed) {
+                prefs[Keys.PROXY_CHAT_USED_TODAY] = usedToday
+            }
+        }
+    }
+
+    suspend fun clearProxyChatUsage() {
+        context.rojKitDataStore.edit { prefs ->
+            prefs.remove(Keys.PROXY_CHAT_DATE_KEY)
+            prefs.remove(Keys.PROXY_CHAT_USED_TODAY)
         }
     }
 

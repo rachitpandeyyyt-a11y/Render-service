@@ -49,6 +49,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.ChatMessage
 import com.example.ui.components.CircleIconButton
+import com.example.ui.components.MarkdownMessageContent
 import com.example.ui.theme.CatRedBg
 import com.example.ui.theme.CatRedFg
 import com.example.ui.theme.RojIndigo
@@ -71,6 +74,7 @@ import com.example.ui.theme.RojPurple
 import com.example.ui.theme.RojPurpleSoft
 import com.example.ui.theme.softTint
 import com.example.ui.theme.AppIcons
+import kotlinx.coroutines.delay
 
 private val ChatAvatarBrush = Brush.linearGradient(listOf(RojPurple, RojIndigo))
 private val SendEnabledBrush = Brush.horizontalGradient(listOf(RojPurple, RojIndigo))
@@ -83,6 +87,7 @@ fun AiChatScreen(
     errorMessage: String?,
     remainingToday: Int,
     dailyLimit: Int,
+    usedToday: Int = (dailyLimit - remainingToday).coerceAtLeast(0),
     maxChars: Int,
     resetLabel: String,
     onBack: () -> Unit,
@@ -100,6 +105,12 @@ fun AiChatScreen(
     var copiedMsgId by remember { mutableStateOf<Long?>(null) }
     var showClearConfirm by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    // Track message IDs already animated so scrolling back never replays the typing effect.
+    val completedTypingIds = remember { mutableStateMapOf<Long, Boolean>() }
+    val initialLastId = remember { messages.lastOrNull()?.id ?: 1L }
+    LaunchedEffect(Unit) {
+        messages.forEach { if (it.id <= initialLastId) completedTypingIds[it.id] = true }
+    }
 
     if (showClearConfirm) {
         AlertDialog(
@@ -186,7 +197,7 @@ fun AiChatScreen(
     }
 
     val quickPrompts = remember {
-        listOf("Plan my day", "Write a quick email", "Password tips", "Study schedule")
+        listOf("Plan my day ✨", "Write a quick email 📧", "Password tips 🔐", "Kotlin code sample 💻")
     }
     val limitReached = remainingToday <= 0
 
@@ -227,7 +238,7 @@ fun AiChatScreen(
                         color = if (limitReached) softTint(CatRedFg, CatRedBg) else softTint(RojPurple, RojPurpleSoft)
                     ) {
                         Text(
-                            "$remainingToday / $dailyLimit left today",
+                            "Used $usedToday/$dailyLimit • $remainingToday left",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = if (limitReached) CatRedFg else RojPurple,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -333,6 +344,39 @@ fun AiChatScreen(
                         }
                     }
                     Column(horizontalAlignment = if (msg.isUser) Alignment.End else Alignment.Start) {
+                        val shouldAnimate = !msg.isUser && msg.id > initialLastId && completedTypingIds[msg.id] != true
+                        var visibleLength by remember(msg.id) {
+                            mutableIntStateOf(if (shouldAnimate) 0 else msg.text.length)
+                        }
+                        val isTypingNow = shouldAnimate && visibleLength < msg.text.length
+
+                        LaunchedEffect(msg.id, shouldAnimate) {
+                            if (!shouldAnimate) return@LaunchedEffect
+                            val total = msg.text.length
+                            val step = when {
+                                total > 700 -> 14
+                                total > 300 -> 8
+                                else -> 4
+                            }
+                            while (visibleLength < total && completedTypingIds[msg.id] != true) {
+                                visibleLength = (visibleLength + step).coerceAtMost(total)
+                                delay(16L)
+                            }
+                            visibleLength = total
+                            completedTypingIds[msg.id] = true
+                        }
+
+                        val displayText = if (isTypingNow) {
+                            // Never split a surrogate pair (emoji) mid-code-point
+                            var safeEnd = visibleLength.coerceIn(0, msg.text.length)
+                            if (safeEnd > 0 && safeEnd < msg.text.length && Character.isHighSurrogate(msg.text[safeEnd - 1])) {
+                                safeEnd--
+                            }
+                            msg.text.substring(0, safeEnd)
+                        } else {
+                            msg.text
+                        }
+
                         Surface(
                             shape = RoundedCornerShape(
                                 topStart = 18.dp,
@@ -343,15 +387,41 @@ fun AiChatScreen(
                             color = if (msg.isUser) RojPurple else MaterialTheme.colorScheme.surface,
                             border = if (msg.isUser) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             tonalElevation = 0.dp,
-                            modifier = Modifier.widthIn(max = 285.dp)
+                            modifier = Modifier
+                                .widthIn(max = 300.dp)
+                                .then(
+                                    if (isTypingNow) {
+                                        Modifier.clickable {
+                                            visibleLength = msg.text.length
+                                            completedTypingIds[msg.id] = true
+                                        }
+                                    } else Modifier
+                                )
                         ) {
                             SelectionContainer {
-                                Text(
-                                    text = msg.text,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (msg.isUser) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
-                                )
+                                if (msg.isUser) {
+                                    Text(
+                                        text = msg.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
+                                    )
+                                } else {
+                                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
+                                        MarkdownMessageContent(
+                                            markdown = displayText,
+                                            textColor = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (isTypingNow) {
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = "▌ Typing... tap to finish",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = RojPurple
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                         if (!msg.isUser && msg.id != 1L) {

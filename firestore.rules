@@ -45,6 +45,13 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
+    function isValidDeviceLock(data) {
+      return data.deviceId is string && data.deviceId.size() >= 8 && data.deviceId.size() <= 128 &&
+             data.ownerUid is string && data.ownerUid == request.auth.uid &&
+             data.ownerEmailMasked is string && data.ownerEmailMasked.size() >= 3 && data.ownerEmailMasked.size() <= 160 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
     match /users/{userId} {
       // Strictly owner-only read; list disallowed to protect user emails (PII).
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
@@ -85,6 +92,23 @@ service cloud.firestore {
                        incoming().keys().hasAll(['userId', 'reason', 'messageSnippet', 'createdAt']) &&
                        incoming().keys().hasOnly(['userId', 'reason', 'messageSnippet', 'note', 'createdAt']) &&
                        isValidAiReport(incoming());
+
+      allow update, delete: if false;
+    }
+
+    match /device_locks/{deviceId} {
+      // Signed-in users can read their phone's exact device lock doc by ID to verify ownership.
+      // Only a non-PII masked email hint is stored; listing all devices is denied.
+      allow get: if isSignedIn() && isValidId(deviceId);
+      allow list: if false;
+
+      // Immutable once claimed: first Firebase Auth UID bound to this deviceId stays locked.
+      allow create: if isSignedIn() &&
+                       isValidId(deviceId) &&
+                       incoming().deviceId == deviceId &&
+                       incoming().keys().hasAll(['deviceId', 'ownerUid', 'ownerEmailMasked', 'createdAt']) &&
+                       incoming().keys().hasOnly(['deviceId', 'ownerUid', 'ownerEmailMasked', 'createdAt']) &&
+                       isValidDeviceLock(incoming());
 
       allow update, delete: if false;
     }

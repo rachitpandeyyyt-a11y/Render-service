@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <!-- Subtle outer halo rings -->
+    <path
+        android:fillColor="#1A6C5CE7"
+        android:pathData="M60,6 A54,54 0 1,1 59.99,6 Z" />
+    <path
+        android:fillColor="#266C5CE7"
+        android:pathData="M60,16 A44,44 0 1,1 59.99,16 Z" />
+    <!-- Ground contact shadow -->
+    <path
+        android:fillColor="#261A1044"
+        android:pathData="M34,98 Q60,106 86,98 Q60,94 34,98 Z" />
+    <!-- 3D bottom lip / depth bevel -->
+    <path
+        android:fillColor="#FF3D2AB5"
+        android:pathData="M40,29 L80,29 A19,19 0 0 1 99,48 L99,80 A19,19 0 0 1 80,99 L40,99 A19,19 0 0 1 21,80 L21,48 A19,19 0 0 1 40,29 Z" />
+    <!-- Main 3D squircle face with rich gradient -->
+    <path
+        android:pathData="M40,22 L80,22 A19,19 0 0 1 99,41 L99,73 A19,19 0 0 1 80,92 L40,92 A19,19 0 0 1 21,73 L21,41 A19,19 0 0 1 40,22 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="21"
+                android:startY="22"
+                android:endX="99"
+                android:endY="92"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FF8C7DFF" />
+                <item android:offset="0.5" android:color="#FF6C5CE7" />
+                <item android:offset="1.0" android:color="#FF4C3AD1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Glossy upper inner highlight -->
+    <path
+        android:fillColor="#2EFFFFFF"
+        android:pathData="M40,24 L80,24 A17,17 0 0 1 97,41 L97,46 Q60,57 23,46 L23,41 A17,17 0 0 1 40,24 Z" />
+    <!-- Crisp inner spark rim -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeWidth="1.4"
+        android:strokeColor="#38FFFFFF"
+        android:pathData="M40,23 L80,23 A18,18 0 0 1 98,41 L98,73 A18,18 0 0 1 80,91 L40,91 A18,18 0 0 1 22,73 L22,41 A18,18 0 0 1 40,23 Z" />
+    <!-- Soft shadow under bolt -->
+    <path
+        android:fillColor="#30211261"
+        android:pathData="M64,34 L45,60 L58,60 L54,82 L75,53 L61,53 Z" />
+    <!-- Crisp white toolkit bolt -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M64,32 L45,58 L58,58 L54,80 L75,51 L61,51 Z" />
+    <!-- Accent spark dot -->
+    <path
+        android:fillColor="#FFFFD166"
+        android:pathData="M81,31 L82.8,35.2 L87,37 L82.8,38.8 L81,43 L79.2,38.8 L75,37 L79.2,35.2 Z" />
+</vector>

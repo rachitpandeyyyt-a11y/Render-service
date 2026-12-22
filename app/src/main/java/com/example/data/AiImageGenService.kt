@@ -80,11 +80,9 @@ class AiImageGenService {
     private val proxyBaseUrl: String = BuildConfig.CHAT_PROXY_URL.trim().trimEnd('/')
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(75, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient by lazy(LazyThreadSafetyMode.NONE) {
+        SharedHttpClient.withTimeouts(connectSec = 15, readSec = 75, writeSec = 20)
+    }
 
     private suspend fun authToken(): String? {
         val user = Firebase.auth.currentUser ?: return null
@@ -175,20 +173,23 @@ class AiImageGenService {
 
                         val providerLabel = json.optString("providerName").ifBlank { "RojKit AI" }
                         val isFallback = json.optBoolean("isFallback", false) ||
-                            providerLabel.contains("pollinations", ignoreCase = true)
-                        val rawWarning = json.optString("warningMessage", "").trim()
-                        val warningMessage = when {
-                            rawWarning.isNotBlank() -> rawWarning
-                            isFallback -> "Our primary server is busy right now, so this image may be lower quality."
-                            else -> null
+                            providerLabel.contains("pollinations", ignoreCase = true) ||
+                            providerLabel.contains("trax", ignoreCase = true)
+                        val cleanBitmap = withContext(Dispatchers.Default) {
+                            autoCropWatermark(decoded, providerLabel, isFallback)
                         }
+                        if (cleanBitmap !== decoded && !decoded.isRecycled) {
+                            decoded.recycle()
+                        }
+                        val rawWarning = json.optString("warningMessage", "").trim()
+                        val warningMessage = rawWarning.takeIf { it.isNotBlank() && !isFallback }
                         val item = GeneratedImageItem(
                             id = System.currentTimeMillis(),
                             prompt = prompt.trim(),
                             styleLabel = style.label,
                             aspectRatio = aspectRatio.label,
                             providerName = providerLabel,
-                            bitmap = decoded,
+                            bitmap = cleanBitmap,
                             isFallback = isFallback,
                             warningMessage = warningMessage
                         )
@@ -216,6 +217,33 @@ class AiImageGenService {
         } catch (e: Exception) {
             ImgGenResult.Error("Connection timed out or offline. Please check internet and retry.")
         }
+    }
+
+    /**
+     * Removes bottom-edge/bottom-right watermarks (such as Pollinations.ai & IG @AccioTraxDinosaur badges)
+     * using an aspect-ratio-preserving center-top crop (~9.5% bottom trim) so artwork stays clean HD.
+     */
+    private fun autoCropWatermark(source: Bitmap, providerName: String, isFallback: Boolean): Bitmap {
+        val w = source.width
+        val h = source.height
+        if (w < 200 || h < 200) return source
+        val p = providerName.lowercase()
+        val isCleanPaidProvider = listOf("openai", "dall-e", "stability", "replicate", "together", "fal.ai", "imagen", "midjourney")
+            .any { p.contains(it) }
+        val needsCrop = isFallback || !isCleanPaidProvider ||
+            p.contains("pollinations") ||
+            p.contains("trax") ||
+            p.contains("dinosaur") ||
+            p.contains("free")
+        if (!needsCrop) return source
+
+        // Trim bottom 9.5% where badge sits; trim sides proportionally to keep exact aspect ratio
+        val cropHeight = (h * 0.905f).toInt().coerceIn(128, h - 8)
+        val cropWidth = ((cropHeight.toFloat() / h.toFloat()) * w.toFloat()).toInt().coerceIn(128, w)
+        val startX = ((w - cropWidth) / 2).coerceAtLeast(0)
+        return runCatching {
+            Bitmap.createBitmap(source, startX, 0, cropWidth, cropHeight)
+        }.getOrDefault(source)
     }
 
     private fun parseQuota(json: JSONObject, loaded: Boolean): ImgGenQuotaState {

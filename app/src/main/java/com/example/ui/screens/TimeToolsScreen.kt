@@ -24,18 +24,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,7 +63,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +75,7 @@ import com.example.data.AlarmEntity
 import com.example.ui.components.GradientPillButton
 import com.example.ui.components.RojCard
 import com.example.ui.components.ToolSuiteTopBar
+import com.example.ui.theme.AppIcons
 import com.example.ui.theme.CatOrangeBg
 import com.example.ui.theme.CatOrangeFg
 import com.example.ui.theme.softTint
@@ -76,7 +84,59 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
-import com.example.ui.theme.AppIcons
+import kotlin.math.abs
+
+private data class WorldZoneItem(
+    val id: String,
+    val city: String,
+    val region: String,
+    val gmtLabel: String,
+    val searchKey: String
+)
+
+private val PinnedZoneIds = listOf(
+    "Asia/Kolkata",
+    "America/New_York",
+    "Europe/London",
+    "Asia/Dubai",
+    "Asia/Tokyo",
+    "Asia/Singapore",
+    "Australia/Sydney",
+    "Europe/Paris"
+)
+
+private val WorldRegions = listOf("Pinned", "All", "Asia", "Europe", "Americas", "Africa", "Pacific")
+
+private fun buildAllWorldTimeZones(): List<WorldZoneItem> {
+    val validPrefixes = setOf("Africa", "America", "Antarctica", "Arctic", "Asia", "Atlantic", "Australia", "Europe", "Indian", "Pacific")
+    val now = System.currentTimeMillis()
+    val items = TimeZone.getAvailableIDs()
+        .asSequence()
+        .filter { id ->
+            val slash = id.indexOf('/')
+            slash > 0 && id.substring(0, slash) in validPrefixes
+        }
+        .distinct()
+        .map { id ->
+            val region = id.substringBefore('/')
+            val city = id.substringAfterLast('/').replace('_', ' ')
+            val tz = TimeZone.getTimeZone(id)
+            val offsetMin = tz.getOffset(now) / 60_000
+            val sign = if (offsetMin >= 0) "+" else "-"
+            val absMin = abs(offsetMin)
+            val gmt = "GMT$sign%02d:%02d".format(Locale.US, absMin / 60, absMin % 60)
+            WorldZoneItem(
+                id = id,
+                city = if (id == "Asia/Kolkata") "Mumbai / New Delhi" else city,
+                region = region,
+                gmtLabel = gmt,
+                searchKey = "$city $region $id $gmt".lowercase(Locale.US)
+            )
+        }
+        .sortedBy { it.city }
+        .toList()
+    return items
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -122,10 +182,24 @@ fun TimeToolsScreen(
         }
     }
 
-    // World Clock Live Tick
+    // World Clock Live Tick + Search State
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
+    var worldSearch by remember { mutableStateOf("") }
+    var worldRegion by remember { mutableStateOf("Pinned") }
+    val allZones = remember { buildAllWorldTimeZones() }
+    val displayedZones = remember(worldSearch, worldRegion, allZones) {
+        val q = worldSearch.trim().lowercase(Locale.US)
+        when {
+            q.isNotEmpty() -> allZones.filter { it.searchKey.contains(q) }
+            worldRegion == "Pinned" -> PinnedZoneIds.mapNotNull { pid -> allZones.firstOrNull { it.id == pid } }
+            worldRegion == "All" -> allZones
+            worldRegion == "Americas" -> allZones.filter { it.region == "America" }
+            worldRegion == "Pacific" -> allZones.filter { it.region == "Pacific" || it.region == "Australia" }
+            else -> allZones.filter { it.region == worldRegion }
+        }
+    }
+    LaunchedEffect(selectedTab) {
+        while (selectedTab == 2) {
             nowMillis = System.currentTimeMillis()
             delay(1000)
         }
@@ -329,20 +403,53 @@ fun TimeToolsScreen(
                     }
                 }
                 2 -> {
-                    val cities = listOf(
-                        "New York" to "America/New_York",
-                        "London" to "Europe/London",
-                        "Mumbai" to "Asia/Kolkata",
-                        "Tokyo" to "Asia/Tokyo",
-                        "Dubai" to "Asia/Dubai",
-                        "Sydney" to "Australia/Sydney"
-                    )
-                    items(cities) { (city, zoneId) ->
-                        val fmt = remember(zoneId) {
-                            SimpleDateFormat("hh:mm:ss a", Locale.getDefault()).apply { timeZone = TimeZone.getTimeZone(zoneId) }
+                    item(key = "wc_search") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = worldSearch,
+                                onValueChange = { worldSearch = it },
+                                label = { Text("Search ${allZones.size} world time zones") },
+                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = CatOrangeFg) },
+                                trailingIcon = {
+                                    if (worldSearch.isNotEmpty()) {
+                                        IconButton(onClick = { worldSearch = "" }) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("world_clock_search_input")
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(WorldRegions, key = { it }) { region ->
+                                    FilterChip(
+                                        selected = worldRegion == region && worldSearch.isBlank(),
+                                        onClick = { worldRegion = region; worldSearch = "" },
+                                        label = { Text(if (region == "All") "All (${allZones.size})" else region) },
+                                        shape = RoundedCornerShape(50),
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = CatOrangeFg,
+                                            selectedLabelColor = Color.White
+                                        )
+                                    )
+                                }
+                            }
                         }
-                        val dayFmt = remember(zoneId) {
-                            SimpleDateFormat("EEE, MMM d", Locale.getDefault()).apply { timeZone = TimeZone.getTimeZone(zoneId) }
+                    }
+
+                    items(
+                        items = displayedZones,
+                        key = { "tz_${it.id}" },
+                        contentType = { "world_clock" }
+                    ) { zone ->
+                        val fmt = remember(zone.id) {
+                            SimpleDateFormat("hh:mm:ss a", Locale.getDefault()).apply { timeZone = TimeZone.getTimeZone(zone.id) }
+                        }
+                        val dayFmt = remember(zone.id) {
+                            SimpleDateFormat("EEE, MMM d", Locale.getDefault()).apply { timeZone = TimeZone.getTimeZone(zone.id) }
                         }
                         RojCard(modifier = Modifier.fillMaxWidth()) {
                             Row(
@@ -352,9 +459,21 @@ fun TimeToolsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(city, style = MaterialTheme.typography.titleMedium)
-                                    Text(dayFmt.format(Date(nowMillis)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        text = zone.city,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${zone.region} • ${zone.gmtLabel} • ${dayFmt.format(Date(nowMillis))}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
+                                Spacer(Modifier.width(8.dp))
                                 Surface(shape = RoundedCornerShape(12.dp), color = softTint(CatOrangeFg, CatOrangeBg)) {
                                     Text(
                                         fmt.format(Date(nowMillis)),

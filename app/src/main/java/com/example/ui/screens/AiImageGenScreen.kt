@@ -107,6 +107,7 @@ fun AiImageGenScreen(
     isGenerating: Boolean,
     errorMessage: String?,
     history: List<GeneratedImageItem>,
+    boundEmailMasked: String = "",
     onSignedIn: (FirebaseUser) -> Unit,
     onRefreshQuota: () -> Unit,
     onDismissError: () -> Unit,
@@ -194,7 +195,7 @@ fun AiImageGenScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (currentUser != null) "${quota.remaining}/${quota.limit} left • Create HD Art" else "Sign in to unlock free daily images",
+                        text = if (currentUser != null) "Used ${quota.used}/${quota.limit} • ${quota.remaining} left" else "Sign in to unlock free daily images",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -264,7 +265,7 @@ fun AiImageGenScreen(
                                     color = softTint(RojPurple, Color(0xFFEEEBFF))
                                 ) {
                                     Text(
-                                        "1 Gmail = 1 Device",
+                                        text = if (boundEmailMasked.isNotBlank()) "Linked: $boundEmailMasked" else "1 Gmail = 1 Device",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = RojPurple,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -327,7 +328,7 @@ fun AiImageGenScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = "${quota.remaining} / ${quota.limit} left (${if (quota.quotaMode == "lifetime") "Account" else "Today"})",
+                                    text = "Used ${quota.used}/${quota.limit} • ${quota.remaining} left (${if (quota.quotaMode == "lifetime") "Account" else "Today"})",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = if (quota.remaining > 0) RojPurple else CatRedFg

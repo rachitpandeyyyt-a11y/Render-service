@@ -84,6 +84,36 @@
         "messageSnippet",
         "createdAt"
       ]
+    },
+    "DeviceLock": {
+      "title": "DeviceLock",
+      "description": "Immutable binding between a hashed device identifier and the single Google/Firebase account allowed on that phone.",
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "description": "Hashed device identifier matching the document ID."
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID permanently bound to this device."
+        },
+        "ownerEmailMasked": {
+          "type": "string",
+          "description": "Non-PII masked Google email hint for display when a different account tries to sign in."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when device was bound (clients submit FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "deviceId",
+        "ownerUid",
+        "ownerEmailMasked",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -98,6 +128,12 @@
         "$ref": "#/entities/AiReport"
       },
       "description": "Immutable user-submitted reports flagging RojKit AI responses."
+    },
+    "/device_locks/{deviceId}": {
+      "schema": {
+        "$ref": "#/entities/DeviceLock"
+      },
+      "description": "Immutable one-account-per-phone device binding record."
     }
   }
 }

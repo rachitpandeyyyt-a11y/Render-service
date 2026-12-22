@@ -17,21 +17,28 @@ import com.example.ui.theme.RojKitTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+        )
         setContent {
             val vm: RojKitViewModel = viewModel()
             val isDarkTheme by vm.isDarkTheme.collectAsStateWithLifecycle()
+            val lastAppliedDark = androidx.compose.runtime.remember { booleanArrayOf(false) }
             LaunchedEffect(isDarkTheme) {
-                if (isDarkTheme) {
-                    enableEdgeToEdge(
-                        statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
-                        navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                    )
-                } else {
-                    enableEdgeToEdge(
-                        statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
-                        navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-                    )
+                if (isDarkTheme != lastAppliedDark[0]) {
+                    lastAppliedDark[0] = isDarkTheme
+                    if (isDarkTheme) {
+                        enableEdgeToEdge(
+                            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+                            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                        )
+                    } else {
+                        enableEdgeToEdge(
+                            statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+                            navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                        )
+                    }
                 }
             }
             RojKitTheme(darkTheme = isDarkTheme) {

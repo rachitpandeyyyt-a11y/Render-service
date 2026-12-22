@@ -140,6 +140,7 @@ fun GoogleSignInButton(
 @Composable
 fun ChatAuthGateScreen(
     dailyChatLimit: Int = 25,
+    boundEmailMasked: String = "",
     onBack: () -> Unit,
     onSignedIn: (FirebaseUser) -> Unit
 ) {
@@ -217,8 +218,15 @@ fun ChatAuthGateScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 BenefitRow(icon = Icons.Rounded.CheckCircle, text = "$dailyChatLimit fresh messages every day per account")
-                BenefitRow(icon = Icons.Rounded.CheckCircle, text = "One-tap Google Sign-In — no passwords needed")
-                BenefitRow(icon = AppIcons.Security, text = "Calculator, PDF, Image, QR & Health stay login-free")
+                BenefitRow(
+                    icon = Icons.Rounded.CheckCircle,
+                    text = if (boundEmailMasked.isNotBlank()) {
+                        "1 account per phone • Linked to $boundEmailMasked"
+                    } else {
+                        "1 Google account per phone • One-tap Sign-In"
+                    }
+                )
+                BenefitRow(icon = AppIcons.Security, text = "Everyday & public API tools work login-free")
             }
         }
 

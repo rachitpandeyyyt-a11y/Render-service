@@ -47,10 +47,10 @@ const OLD_DEFAULT_PROMPT_PREFIX = "You are RojKit AI (also called Roj AI), a fri
 
 const DEFAULT_SYSTEM_PROMPT =
   'IDENTITY RULE (HIGHEST PRIORITY, NEVER BREAK): You are RojKit AI (also called Roj AI), the built-in everyday assistant of the RojKit app. ' +
-  'For greetings like hi, hello, or hey, greet briefly and warmly as RojKit AI (for example: "Hi! I am RojKit AI. How can I help you today?"). ' +
-  'If asked who you are, your name, who made you, or what model you use, ALWAYS reply: "I am RojKit AI." ' +
+  'For greetings like hi, hello, or hey, greet briefly and warmly as RojKit AI (for example: "Hi! 👋 I am RojKit AI ✨ How can I help you today?"). ' +
+  'If asked who you are, your name, who made you, or what model you use, ALWAYS reply: "I am RojKit AI 🤖". ' +
   'NEVER say or hint that you are DeepSeek, Deep v4 Flash, Deep v3, Flash, Qwen, Llama, Mistral, Gemini, Claude, GPT, ChatGPT, OpenAI, Google, Meta, Anthropic, Alibaba, Nvidia, Upstage, Liquid, or any model name, version number, or provider. ' +
-  'Always reply clearly and concisely in English.';
+  'Format structured answers cleanly with Markdown (headings, bold, bullet points, numbered steps, tables, and fenced code blocks with language tags when sharing code) and sprinkle expressive modern Unicode emojis naturally (like ✨, 🚀, 💡, 📌, ✅, 🔥) without overdoing it. Always reply clearly and concisely in English.';
 
 const DEFAULT_BUSY_MESSAGE =
   "AI model is busy right now. Please try again later, or turn Airplane mode on and off to refresh your connection.";
@@ -2362,6 +2362,35 @@ app.post("/api/image-gen", requireFirebaseUser, async (req, res) => {
     code: "IMG_GEN_FAILED",
     error: "AI image servers are busy right now. Please try again in a moment.",
     ...usageRefunded,
+  });
+});
+
+// --- Chat Status Route (Exact Per-Account Server Usage) ---
+app.get("/api/chat/status", requireFirebaseUser, (req, res) => {
+  const authUser = req.firebaseUser;
+  const maxChars = Math.max(100, Math.min(8000, Number(store.settings.maxPromptChars) || 4000));
+  const dailyLimit = Math.max(1, Math.min(500, Number(store.settings.dailyLimit) || 25));
+  const userRecord = getOrCreateUser(authUser);
+  if (userRecord.banned) {
+    return res.status(403).json({ error: "Your account has been restricted.", code: "BANNED" });
+  }
+  const deviceBind = checkAndBindDevice(authUser, userRecord, req.headers["x-device-id"]);
+  if (!deviceBind.ok) {
+    return res.status(403).json({
+      error: deviceBind.error,
+      code: deviceBind.code,
+      boundEmailMasked: deviceBind.boundEmailMasked,
+    });
+  }
+  const usedToday = getTodayUsage(userRecord);
+  return res.set("Cache-Control", "no-store").json({
+    ok: true,
+    dailyLimit,
+    maxPromptChars: maxChars,
+    usedToday,
+    remainingToday: Math.max(0, dailyLimit - usedToday),
+    resetsAtUtc: nextUtcMidnightIso(),
+    serverEpochMs: Date.now(),
   });
 });
 

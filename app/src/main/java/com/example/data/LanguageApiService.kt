@@ -50,10 +50,9 @@ sealed interface ApiResult<out T> {
  * - Dictionary: Free Dictionary API (https://api.dictionaryapi.dev)
  */
 class LanguageApiService {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(14, TimeUnit.SECONDS)
-        .build()
+    private val client by lazy(LazyThreadSafetyMode.NONE) {
+        SharedHttpClient.withTimeouts(connectSec = 10, readSec = 14)
+    }
 
     val supportedLanguages: List<LanguageOption> = listOf(
         LanguageOption("Auto Detect", "auto"),

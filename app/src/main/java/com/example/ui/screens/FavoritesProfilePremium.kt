@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.credentials.CredentialManager
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.UserPreferences
 import com.example.data.deleteGoogleAccount
@@ -285,9 +286,10 @@ private fun ProfileAvatarImage(
         }
         remoteBitmap = decoded
     }
-    if (remoteBitmap != null) {
+    val bmp = remoteBitmap
+    if (bmp != null) {
         Image(
-            bitmap = remoteBitmap!!,
+            bitmap = bmp,
             contentDescription = "Google profile photo",
             modifier = modifier,
             contentScale = ContentScale.Crop
@@ -310,6 +312,7 @@ fun ProfileScreen(
     noteCount: Int,
     todoCount: Int,
     dailyChatLimit: Int = 25,
+    isDarkTheme: Boolean = prefs.darkTheme,
     onToggleTheme: (Boolean) -> Unit,
     onUpdateName: (String) -> Unit,
     onOpenPremium: () -> Unit,
@@ -509,7 +512,11 @@ fun ProfileScreen(
 
                     if (currentUser == null) {
                         Text(
-                            text = "Sign in with Google to unlock RojKit AI with $dailyChatLimit messages daily per account.",
+                            text = if (prefs.boundEmailMasked.isNotBlank()) {
+                                "This phone is linked to ${prefs.boundEmailMasked}. Only that Google account can sign in on this device."
+                            } else {
+                                "Only 1 Google account can sign up and sign in per phone. Sign in to unlock RojKit AI ($dailyChatLimit messages/day)."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -632,7 +639,9 @@ fun ProfileScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .clickable { onToggleTheme(!isDarkTheme) }
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .testTag("theme_toggle_row"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
@@ -643,7 +652,7 @@ fun ProfileScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                if (prefs.darkTheme) AppIcons.DarkMode else AppIcons.LightMode,
+                                if (isDarkTheme) AppIcons.DarkMode else AppIcons.LightMode,
                                 contentDescription = null,
                                 tint = RojPurple
                             )
@@ -652,15 +661,22 @@ fun ProfileScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Dark Theme", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                             Text(
-                                if (prefs.darkTheme) "Midnight lavender active" else "Soft lavender light active",
+                                if (isDarkTheme) "Midnight lavender active" else "Soft lavender light active",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Switch(
-                            checked = prefs.darkTheme,
+                            checked = isDarkTheme,
                             onCheckedChange = onToggleTheme,
-                            colors = SwitchDefaults.colors(checkedTrackColor = RojPurple),
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = RojPurple,
+                                checkedBorderColor = RojPurple,
+                                uncheckedThumbColor = RojPurple,
+                                uncheckedTrackColor = RojPurpleSoft,
+                                uncheckedBorderColor = RojPurple.copy(alpha = 0.35f)
+                            ),
                             modifier = Modifier.testTag("theme_toggle_switch")
                         )
                     }
@@ -712,7 +728,7 @@ fun ProfileScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("About RojKit", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                             Text(
-                                "Version 1.0.0 • Your Everyday Toolkit",
+                                "Version ${BuildConfig.VERSION_NAME} • Your Everyday Toolkit",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

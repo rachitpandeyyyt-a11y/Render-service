@@ -203,3 +203,49 @@ test("Authenticated owner can submit valid AI report; invalid reasons, edits, an
     })
   );
 });
+
+test("Device lock can be claimed once per deviceId and cannot be overwritten or deleted by another user", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const devId = "a1b2c3d4e5f60718293a4b5c";
+  const created = new Date(Date.now() - 1000);
+
+  await assertFails(unauthDb.collection("device_locks").doc(devId).get());
+  await assertFails(aliceDb.collection("device_locks").get());
+
+  // Spoofing another UID is denied
+  await assertFails(
+    aliceDb.collection("device_locks").doc(devId).set({
+      deviceId: devId,
+      ownerUid: BOB_UID,
+      ownerEmailMasked: "al***@gmail.com",
+      createdAt: created,
+    })
+  );
+
+  // Alice claims deviceId once
+  await assertSucceeds(
+    aliceDb.collection("device_locks").doc(devId).set({
+      deviceId: devId,
+      ownerUid: ALICE_UID,
+      ownerEmailMasked: "al***@gmail.com",
+      createdAt: created,
+    })
+  );
+
+  // Signed-in Bob can inspect lock by ID, but CANNOT overwrite, update, or delete it
+  await assertSucceeds(bobDb.collection("device_locks").doc(devId).get());
+  await assertFails(
+    bobDb.collection("device_locks").doc(devId).set({
+      deviceId: devId,
+      ownerUid: BOB_UID,
+      ownerEmailMasked: "bo***@gmail.com",
+      createdAt: created,
+    })
+  );
+  await assertFails(
+    bobDb.collection("device_locks").doc(devId).update({ ownerUid: BOB_UID })
+  );
+  await assertFails(aliceDb.collection("device_locks").doc(devId).delete());
+});

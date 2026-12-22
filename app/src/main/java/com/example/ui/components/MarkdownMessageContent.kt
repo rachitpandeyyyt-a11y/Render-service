@@ -1,0 +1,632 @@
+package com.example.ui.components
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.ClickableText
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.AppIcons
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.RojPurple
+import com.example.ui.theme.RojPurpleSoft
+import com.example.ui.theme.softTint
+
+private sealed interface MdBlock {
+    data class Heading(val level: Int, val text: String) : MdBlock
+    data class Paragraph(val text: String) : MdBlock
+    data class BulletList(val items: List<String>) : MdBlock
+    data class OrderedList(val items: List<Pair<Int, String>>) : MdBlock
+    data class CodeBlock(val language: String, val code: String) : MdBlock
+    data class Quote(val text: String) : MdBlock
+    data class Table(val headers: List<String>, val rows: List<List<String>>) : MdBlock
+    data object Divider : MdBlock
+}
+
+@Composable
+fun MarkdownMessageContent(
+    markdown: String,
+    textColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val blocks = remember(markdown) { parseMarkdownBlocks(markdown) }
+    val isDark = LocalIsDarkTheme.current
+    val inlineCodeBg = if (isDark) Color(0xFF2D274D) else Color(0xFFEDE9FE)
+    val inlineCodeFg = if (isDark) Color(0xFFD6CCFF) else Color(0xFF4C1D95)
+    val linkColor = if (isDark) Color(0xFF93C5FD) else Color(0xFF2563EB)
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        blocks.forEach { block ->
+            when (block) {
+                is MdBlock.Heading -> {
+                    val headingStyle = when (block.level) {
+                        1 -> MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, lineHeight = 26.sp)
+                        2 -> MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, lineHeight = 23.sp)
+                        3 -> MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, lineHeight = 21.sp)
+                        else -> MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold, lineHeight = 20.sp)
+                    }
+                    MdRichText(
+                        raw = block.text,
+                        style = headingStyle,
+                        textColor = textColor,
+                        inlineCodeBg = inlineCodeBg,
+                        inlineCodeFg = inlineCodeFg,
+                        linkColor = linkColor
+                    )
+                }
+
+                is MdBlock.Paragraph -> {
+                    MdRichText(
+                        raw = block.text,
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                        textColor = textColor,
+                        inlineCodeBg = inlineCodeBg,
+                        inlineCodeFg = inlineCodeFg,
+                        linkColor = linkColor
+                    )
+                }
+
+                is MdBlock.BulletList -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        block.items.forEach { item ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Text(
+                                    text = "•",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = RojPurple,
+                                    modifier = Modifier.padding(start = 2.dp, end = 8.dp)
+                                )
+                                MdRichText(
+                                    raw = item,
+                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                                    textColor = textColor,
+                                    inlineCodeBg = inlineCodeBg,
+                                    inlineCodeFg = inlineCodeFg,
+                                    linkColor = linkColor,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                is MdBlock.OrderedList -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        block.items.forEach { (num, item) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Text(
+                                    text = "$num.",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = RojPurple,
+                                    modifier = Modifier.padding(end = 8.dp)
+                                )
+                                MdRichText(
+                                    raw = item,
+                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                                    textColor = textColor,
+                                    inlineCodeBg = inlineCodeBg,
+                                    inlineCodeFg = inlineCodeFg,
+                                    linkColor = linkColor,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                is MdBlock.CodeBlock -> {
+                    MarkdownCodeCard(language = block.language, code = block.code)
+                }
+
+                is MdBlock.Quote -> {
+                    Surface(
+                        shape = RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp, topStart = 4.dp, bottomStart = 4.dp),
+                        color = softTint(RojPurple, RojPurpleSoft),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(4.dp)
+                                    .fillMaxHeight()
+                                    .background(RojPurple)
+                            )
+                            MdRichText(
+                                raw = block.text,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontStyle = FontStyle.Italic,
+                                    lineHeight = 20.sp
+                                ),
+                                textColor = textColor,
+                                inlineCodeBg = inlineCodeBg,
+                                inlineCodeFg = inlineCodeFg,
+                                linkColor = linkColor,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+
+                is MdBlock.Table -> {
+                    MarkdownTableCard(headers = block.headers, rows = block.rows, textColor = textColor)
+                }
+
+                MdBlock.Divider -> {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        thickness = 1.dp,
+                        modifier = Modifier.padding(vertical = 2.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarkdownCodeCard(
+    language: String,
+    code: String
+) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(code) { mutableStateOf(false) }
+    val codeBg = Color(0xFF151324)
+    val headerBg = Color(0xFF211E36)
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = codeBg,
+        border = BorderStroke(1.dp, Color(0xFF332E52)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(headerBg)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color(0xFF332B66)
+                ) {
+                    Text(
+                        text = language.ifBlank { "code" }.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.5.sp
+                        ),
+                        color = Color(0xFFD6CCFF),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (copied) Color(0xFF1E3A2F) else Color(0xFF2C2847),
+                    onClick = {
+                        clipboard.setText(AnnotatedString(code))
+                        copied = true
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (copied) Icons.Rounded.Check else AppIcons.ContentCopy,
+                            contentDescription = "Copy code",
+                            tint = if (copied) Color(0xFF4ADE80) else Color(0xFFE2E8F0),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (copied) "Copied" else "Copy",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            color = if (copied) Color(0xFF4ADE80) else Color(0xFFE2E8F0)
+                        )
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(12.dp)
+            ) {
+                Text(
+                    text = code,
+                    style = TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        color = Color(0xFFF1F5F9)
+                    )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarkdownTableCard(
+    headers: List<String>,
+    rows: List<List<String>>,
+    textColor: Color
+) {
+    val colCount = maxOf(headers.size, rows.maxOfOrNull { it.size } ?: 0).coerceAtLeast(1)
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+        ) {
+            Row(
+                modifier = Modifier
+                    .background(softTint(RojPurple, RojPurpleSoft))
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+            ) {
+                for (i in 0 until colCount) {
+                    Text(
+                        text = headers.getOrElse(i) { "" },
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = RojPurple,
+                        modifier = Modifier
+                            .width(105.dp)
+                            .padding(end = 8.dp)
+                    )
+                }
+            }
+            rows.forEachIndexed { rIdx, row ->
+                if (rIdx > 0) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+                Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    for (i in 0 until colCount) {
+                        Text(
+                            text = row.getOrElse(i) { "" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = textColor,
+                            modifier = Modifier
+                                .width(105.dp)
+                                .padding(end = 8.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Suppress("DEPRECATION")
+@Composable
+private fun MdRichText(
+    raw: String,
+    style: TextStyle,
+    textColor: Color,
+    inlineCodeBg: Color,
+    inlineCodeFg: Color,
+    linkColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val annotated = remember(raw, inlineCodeBg, inlineCodeFg, linkColor) {
+        parseInlineMarkdown(raw, inlineCodeBg, inlineCodeFg, linkColor)
+    }
+    val hasLinks = remember(annotated) {
+        annotated.getStringAnnotations(tag = "URL", start = 0, end = annotated.length).isNotEmpty()
+    }
+    if (!hasLinks) {
+        Text(
+            text = annotated,
+            style = style,
+            color = textColor,
+            modifier = modifier
+        )
+    } else {
+        ClickableText(
+            text = annotated,
+            style = style.copy(color = textColor),
+            modifier = modifier,
+            onClick = { offset ->
+                annotated.getStringAnnotations(tag = "URL", start = offset, end = offset)
+                    .firstOrNull()
+                    ?.let { ann ->
+                        val url = ann.item
+                        if (url.startsWith("https://") || url.startsWith("http://")) {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            }
+                        }
+                    }
+            }
+        )
+    }
+}
+
+private fun parseInlineMarkdown(
+    text: String,
+    inlineCodeBg: Color,
+    inlineCodeFg: Color,
+    linkColor: Color
+): AnnotatedString {
+    val inlineRegex = Regex(
+        """(`[^`]+`|\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\*[^*\n]+\*|\[[^\]\n]+\]\(https?://[^)\s]+\))"""
+    )
+    return buildAnnotatedString {
+        var idx = 0
+        for (match in inlineRegex.findAll(text)) {
+            if (match.range.first > idx) {
+                append(text.substring(idx, match.range.first))
+            }
+            val token = match.value
+            when {
+                token.startsWith("`") && token.endsWith("`") && token.length >= 2 -> {
+                    withStyle(
+                        SpanStyle(
+                            fontFamily = FontFamily.Monospace,
+                            background = inlineCodeBg,
+                            color = inlineCodeFg,
+                            fontSize = 13.sp
+                        )
+                    ) {
+                        append(" ${token.substring(1, token.length - 1)} ")
+                    }
+                }
+                token.startsWith("***") && token.endsWith("***") && token.length >= 6 -> {
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic)) {
+                        append(token.substring(3, token.length - 3))
+                    }
+                }
+                (token.startsWith("**") && token.endsWith("**") || token.startsWith("__") && token.endsWith("__")) && token.length >= 4 -> {
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                        append(token.substring(2, token.length - 2))
+                    }
+                }
+                token.startsWith("~~") && token.endsWith("~~") && token.length >= 4 -> {
+                    withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) {
+                        append(token.substring(2, token.length - 2))
+                    }
+                }
+                token.startsWith("*") && token.endsWith("*") && token.length >= 2 -> {
+                    withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
+                        append(token.substring(1, token.length - 1))
+                    }
+                }
+                token.startsWith("[") -> {
+                    val splitIdx = token.indexOf("](")
+                    if (splitIdx > 1 && token.endsWith(")")) {
+                        val label = token.substring(1, splitIdx)
+                        val url = token.substring(splitIdx + 2, token.length - 1)
+                        pushStringAnnotation(tag = "URL", annotation = url)
+                        withStyle(
+                            SpanStyle(
+                                color = linkColor,
+                                textDecoration = TextDecoration.Underline,
+                                fontWeight = FontWeight.Medium
+                            )
+                        ) {
+                            append(label)
+                        }
+                        pop()
+                    } else {
+                        append(token)
+                    }
+                }
+                else -> append(token)
+            }
+            idx = match.range.last + 1
+        }
+        if (idx < text.length) {
+            append(text.substring(idx))
+        }
+    }
+}
+
+private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
+    val lines = raw.replace("\r\n", "\n").split("\n")
+    val out = mutableListOf<MdBlock>()
+    var i = 0
+
+    while (i < lines.size) {
+        val line = lines[i]
+        val trimmed = line.trim()
+
+        if (trimmed.isEmpty()) {
+            i++
+            continue
+        }
+
+        // Fenced code block
+        if (trimmed.startsWith("```")) {
+            val lang = trimmed.removePrefix("```").trim()
+            val codeLines = mutableListOf<String>()
+            i++
+            while (i < lines.size && !lines[i].trim().startsWith("```")) {
+                codeLines.add(lines[i])
+                i++
+            }
+            if (i < lines.size && lines[i].trim().startsWith("```")) {
+                i++
+            }
+            out.add(MdBlock.CodeBlock(language = lang, code = codeLines.joinToString("\n")))
+            continue
+        }
+
+        // Horizontal rule
+        if (trimmed == "---" || trimmed == "***" || trimmed == "___") {
+            out.add(MdBlock.Divider)
+            i++
+            continue
+        }
+
+        // Heading (# - ####)
+        val headingMatch = Regex("""^(#{1,4})\s+(.+)$""").matchEntire(trimmed)
+        if (headingMatch != null) {
+            out.add(MdBlock.Heading(headingMatch.groupValues[1].length, headingMatch.groupValues[2].trim()))
+            i++
+            continue
+        }
+
+        // Markdown Table (| col1 | col2 | followed by | --- | --- |)
+        if (trimmed.startsWith("|") && i + 1 < lines.size && isTableSeparatorLine(lines[i + 1])) {
+            val headers = splitTableRow(trimmed)
+            i += 2
+            val tableRows = mutableListOf<List<String>>()
+            while (i < lines.size && lines[i].trim().startsWith("|")) {
+                tableRows.add(splitTableRow(lines[i].trim()))
+                i++
+            }
+            out.add(MdBlock.Table(headers = headers, rows = tableRows))
+            continue
+        }
+
+        // Blockquote
+        if (trimmed.startsWith(">")) {
+            val qLines = mutableListOf<String>()
+            while (i < lines.size && lines[i].trim().startsWith(">")) {
+                qLines.add(lines[i].trim().removePrefix(">").trim())
+                i++
+            }
+            out.add(MdBlock.Quote(qLines.joinToString("\n")))
+            continue
+        }
+
+        // Bullet list (- , * , • )
+        if (trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("• ")) {
+            val items = mutableListOf<String>()
+            while (i < lines.size) {
+                val t = lines[i].trim()
+                when {
+                    t.startsWith("- ") -> items.add(t.drop(2).trim())
+                    t.startsWith("* ") -> items.add(t.drop(2).trim())
+                    t.startsWith("• ") -> items.add(t.drop(2).trim())
+                    else -> break
+                }
+                i++
+            }
+            out.add(MdBlock.BulletList(items))
+            continue
+        }
+
+        // Numbered list (1. , 2. )
+        val orderedMatch = Regex("""^(\d+)\.\s+(.+)$""").matchEntire(trimmed)
+        if (orderedMatch != null) {
+            val items = mutableListOf<Pair<Int, String>>()
+            while (i < lines.size) {
+                val m = Regex("""^(\d+)\.\s+(.+)$""").matchEntire(lines[i].trim()) ?: break
+                items.add((m.groupValues[1].toIntOrNull() ?: (items.size + 1)) to m.groupValues[2].trim())
+                i++
+            }
+            out.add(MdBlock.OrderedList(items))
+            continue
+        }
+
+        // Paragraph (accumulate consecutive non-special lines)
+        val para = mutableListOf<String>()
+        while (i < lines.size) {
+            val cur = lines[i]
+            val t = cur.trim()
+            if (t.isEmpty() ||
+                t.startsWith("```") ||
+                t.startsWith("#") ||
+                t.startsWith(">") ||
+                t.startsWith("- ") ||
+                t.startsWith("* ") ||
+                t.startsWith("• ") ||
+                t == "---" ||
+                t == "***" ||
+                Regex("""^\d+\.\s+.+$""").matches(t) ||
+                (t.startsWith("|") && i + 1 < lines.size && isTableSeparatorLine(lines[i + 1]))
+            ) {
+                break
+            }
+            para.add(cur.trimEnd())
+            i++
+        }
+        if (para.isNotEmpty()) {
+            out.add(MdBlock.Paragraph(para.joinToString("\n")))
+        } else {
+            i++
+        }
+    }
+
+    return out
+}
+
+private fun isTableSeparatorLine(line: String): Boolean {
+    val t = line.trim()
+    return t.startsWith("|") && t.contains("---") && t.all { it == '|' || it == '-' || it == ':' || it == ' ' }
+}
+
+private fun splitTableRow(line: String): List<String> =
+    line.trim()
+        .removePrefix("|")
+        .removeSuffix("|")
+        .split("|")
+        .map { it.trim() }

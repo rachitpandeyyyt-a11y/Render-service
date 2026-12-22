@@ -84,15 +84,41 @@ data class UserAccount(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+sealed interface CloudDeviceLockResult {
+    data object Allowed : CloudDeviceLockResult
+    data class Locked(val boundEmailMasked: String) : CloudDeviceLockResult
+    data class Unavailable(val reason: String) : CloudDeviceLockResult
+}
+
+fun maskEmailForDisplay(email: String?): String {
+    val clean = email.orEmpty().trim()
+    val atIdx = clean.indexOf('@')
+    if (atIdx <= 0) return "another Google account"
+    val local = clean.substring(0, atIdx)
+    val domain = clean.substring(atIdx)
+    val prefix = if (local.length >= 2) local.take(2) else local.take(1)
+    return "$prefix***$domain"
+}
+
 class UserCloudRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    dbProvider: () -> FirebaseFirestore,
+    authProvider: () -> FirebaseAuth = { Firebase.auth }
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        dbProvider = {
+            FirebaseFirestore.getInstance(
+                context.applicationContext.getString(R.string.firestore_database_id)
+            )
+        }
     )
+
+    constructor(db: FirebaseFirestore, auth: FirebaseAuth = Firebase.auth) : this(
+        dbProvider = { db },
+        authProvider = { auth }
+    )
+
+    private val db: FirebaseFirestore by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { dbProvider() }
+    private val auth: FirebaseAuth by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { authProvider() }
 
     private fun requireUserId(): String =
         auth.currentUser?.uid
@@ -124,6 +150,56 @@ class UserCloudRepository(
                     throw error
                 }
         )
+    }
+
+    /**
+     * Atomically verifies or claims /device_locks/{deviceId} for the first authenticated account.
+     * Prevents a second Google account from signing up or signing in on the same phone, even after reinstall.
+     */
+    suspend fun verifyOrClaimDeviceLock(
+        user: FirebaseUser,
+        deviceId: String
+    ): CloudDeviceLockResult {
+        val uid = user.uid
+        val cleanDevice = deviceId.trim()
+        if (cleanDevice.length < 8) {
+            return CloudDeviceLockResult.Unavailable("Invalid device identifier.")
+        }
+        val path = "device_locks/$cleanDevice"
+        return try {
+            val activeUid = requireUserId()
+            check(activeUid == uid) { "Signed-in account changed." }
+            val lockRef = db.collection("device_locks").document(cleanDevice)
+            val masked = maskEmailForDisplay(user.email).take(160)
+            db.runTransaction { tx ->
+                val snapshot = tx.get(lockRef)
+                if (!snapshot.exists()) {
+                    tx.set(
+                        lockRef,
+                        mapOf(
+                            "deviceId" to cleanDevice,
+                            "ownerUid" to uid,
+                            "ownerEmailMasked" to masked,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    CloudDeviceLockResult.Allowed
+                } else {
+                    val ownerUid = snapshot.getString("ownerUid").orEmpty()
+                    if (ownerUid == uid) {
+                        CloudDeviceLockResult.Allowed
+                    } else {
+                        val hint = snapshot.getString("ownerEmailMasked").orEmpty().ifBlank { "another Google account" }
+                        CloudDeviceLockResult.Locked(hint)
+                    }
+                }
+            }.await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            CloudDeviceLockResult.Unavailable(e.localizedMessage ?: "Device verification failed.")
+        }
     }
 
     /**

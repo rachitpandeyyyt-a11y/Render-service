@@ -5,8 +5,12 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.example.ui.theme.CatAmberBg
+import com.example.ui.theme.CatAmberFg
 import com.example.ui.theme.CatBlueBg
 import com.example.ui.theme.CatBlueFg
+import com.example.ui.theme.CatCyanBg
+import com.example.ui.theme.CatCyanFg
 import com.example.ui.theme.CatGreenBg
 import com.example.ui.theme.CatGreenFg
 import com.example.ui.theme.CatOrangeBg
@@ -23,6 +27,8 @@ import com.example.ui.theme.CatShieldBg
 import com.example.ui.theme.CatShieldFg
 import com.example.ui.theme.CatSkyBg
 import com.example.ui.theme.CatSkyFg
+import com.example.ui.theme.CatTealBg
+import com.example.ui.theme.CatTealFg
 import com.example.ui.theme.AppIcons
 
 enum class ToolCategoryId(
@@ -106,6 +112,57 @@ enum class ToolCategoryId(
         icon = AppIcons.QrCode2,
         fgColor = CatQrFg,
         bgColor = CatQrBg
+    ),
+    CONVERTER(
+        route = "tool_converter",
+        title = "Converters",
+        subtitle = "Currency & Units",
+        icon = AppIcons.CurrencyDollar,
+        fgColor = CatTealFg,
+        bgColor = CatTealBg,
+        isOnline = true
+    ),
+    WEATHER(
+        route = "tool_weather",
+        title = "Weather & Sky",
+        subtitle = "Forecast & AQI",
+        icon = AppIcons.LightMode,
+        fgColor = CatCyanFg,
+        bgColor = CatCyanBg,
+        isOnline = true
+    ),
+    EXPLORE(
+        route = "tool_explore",
+        title = "Explore & Fun",
+        subtitle = "Wiki, Quiz & Dice",
+        icon = AppIcons.Explore,
+        fgColor = CatAmberFg,
+        bgColor = CatAmberBg,
+        isOnline = true
+    ),
+    CREATOR(
+        route = "tool_creator",
+        title = "Text & Unicode",
+        subtitle = "Keyboard & Bio",
+        icon = AppIcons.Keyboard,
+        fgColor = CatPurpleFg,
+        bgColor = CatPurpleBg
+    ),
+    FINANCE(
+        route = "tool_finance",
+        title = "Finance & Math",
+        subtitle = "EMI, SIP & Split",
+        icon = AppIcons.AccountBalance,
+        fgColor = CatTealFg,
+        bgColor = CatTealBg
+    ),
+    POCKET(
+        route = "tool_pocket",
+        title = "Device & Pocket",
+        subtitle = "Level, Compass & Torch",
+        icon = AppIcons.Sensors,
+        fgColor = CatOrangeFg,
+        bgColor = CatOrangeBg
     )
 }
 
@@ -171,7 +228,42 @@ object ToolCatalog {
 
         // QR Tools
         SubToolItem("qr_scan", "QR Scanner", "Live camera-based scanning", ToolCategoryId.QR, 0, AppIcons.QrCodeScanner),
-        SubToolItem("qr_gen", "QR Generator", "Text, URL, Contact & WiFi QR", ToolCategoryId.QR, 1, AppIcons.QrCode2)
+        SubToolItem("qr_gen", "QR Generator", "Text, URL, Contact & WiFi QR", ToolCategoryId.QR, 1, AppIcons.QrCode2),
+
+        // Converters
+        SubToolItem("conv_currency", "Live Currency", "150+ currencies with live rates", ToolCategoryId.CONVERTER, 0, AppIcons.CurrencyDollar, requiresOnline = true),
+        SubToolItem("conv_units", "Unit Converter", "Length, weight, temp, speed & data", ToolCategoryId.CONVERTER, 1, AppIcons.Straighten),
+        SubToolItem("conv_age_gst", "Age & GST Calc", "Exact age & tax/discount calc", ToolCategoryId.CONVERTER, 2, AppIcons.Calculate),
+
+        // Weather & Sky
+        SubToolItem("weather_city", "City Weather", "Live temp, wind & 5-day forecast", ToolCategoryId.WEATHER, 0, AppIcons.LightMode, requiresOnline = true),
+        SubToolItem("weather_aqi", "Air Quality & Sun", "Live US AQI, PM2.5 & sunrise", ToolCategoryId.WEATHER, 1, AppIcons.Air, requiresOnline = true),
+
+        // Explore & Fun
+        SubToolItem("explore_wiki", "Wiki Quick Search", "Instant Wikipedia article summaries", ToolCategoryId.EXPLORE, 0, AppIcons.MenuBook, requiresOnline = true),
+        SubToolItem("explore_trivia", "Trivia & Facts", "Live trivia quiz & fun facts", ToolCategoryId.EXPLORE, 1, AppIcons.Lightbulb, requiresOnline = true),
+        SubToolItem("explore_dice", "Decision Kit", "Coin flip, dice roll & choice picker", ToolCategoryId.EXPLORE, 2, AppIcons.Casino),
+
+        // Text & Unicode (5 Offline Tools)
+        SubToolItem("text_unicode_kb", "Unicode Keyboard", "In-app stylish fonts & emoji board", ToolCategoryId.CREATOR, 0, AppIcons.Keyboard),
+        SubToolItem("text_bio_maker", "Stylish Bio Maker", "Aesthetic framed bios & names", ToolCategoryId.CREATOR, 1, AppIcons.AutoAwesome),
+        SubToolItem("text_case_stats", "Case & Word Stats", "Live counts & case transforms", ToolCategoryId.CREATOR, 2, AppIcons.TextFields),
+        SubToolItem("text_list_diff", "List & Diff Cleaner", "Dedupe, sort & compare lists", ToolCategoryId.CREATOR, 3, AppIcons.Checklist),
+        SubToolItem("text_morse_code", "Morse & Code", "Morse, Binary, Base64 & URL", ToolCategoryId.CREATOR, 4, AppIcons.Transform),
+
+        // Finance & Math (5 Offline Tools)
+        SubToolItem("fin_emi", "EMI Loan Calc", "Monthly EMI & interest chart", ToolCategoryId.FINANCE, 0, AppIcons.AccountBalance),
+        SubToolItem("fin_sip", "SIP & Compound", "Monthly investment projection", ToolCategoryId.FINANCE, 1, AppIcons.TrendUp),
+        SubToolItem("fin_split", "Split Bill & Tip", "Split expenses & share summary", ToolCategoryId.FINANCE, 2, AppIcons.Receipt),
+        SubToolItem("fin_discount", "Discount & Profit", "Sale savings, margin & markup", ToolCategoryId.FINANCE, 3, AppIcons.CurrencyDollar),
+        SubToolItem("fin_base_roman", "Base & Roman", "Bin/Oct/Hex/Roman & prime check", ToolCategoryId.FINANCE, 4, AppIcons.Calculate),
+
+        // Device & Pocket (5 Offline Tools)
+        SubToolItem("pkt_level", "Bubble Level", "Live 2-axis surface spirit level", ToolCategoryId.POCKET, 0, AppIcons.Straighten),
+        SubToolItem("pkt_compass", "Compass", "Magnetic heading & cardinal dial", ToolCategoryId.POCKET, 1, AppIcons.Explore),
+        SubToolItem("pkt_flashlight", "Flashlight & SOS", "Instant torch & SOS signal blink", ToolCategoryId.POCKET, 2, AppIcons.FlashlightOn),
+        SubToolItem("pkt_breathe", "Focus Breathing", "Box 4-4-4-4 & calm 4-7-8 orb", ToolCategoryId.POCKET, 3, AppIcons.SelfImprovement),
+        SubToolItem("pkt_tally", "Habit Tally", "Tap counter with haptic goal ring", ToolCategoryId.POCKET, 4, AppIcons.TouchApp)
     )
 
     fun byCategory(category: ToolCategoryId): List<SubToolItem> =

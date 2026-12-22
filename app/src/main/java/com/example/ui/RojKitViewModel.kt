@@ -17,33 +17,45 @@ import com.example.data.ImgGenQuotaState
 import com.example.data.ImgGenResult
 import com.example.data.ImgGenServiceException
 import com.example.data.ImgGenStyle
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
 import com.example.data.CalcHistoryEntity
 import com.example.data.CalorieLogEntity
 import com.example.data.ChatMessage
 import com.example.data.ChatResult
+import com.example.data.CityWeatherResult
+import com.example.data.CloudDeviceLockResult
 import com.example.data.DictionaryEntry
+import com.example.data.ExchangeRatesResult
+import com.example.data.FactResult
 import com.example.data.KeylessMultiProviderChatRepository
 import com.example.data.LanguageApiService
 import com.example.data.LanguageOption
 import com.example.data.NoteEntity
 import com.example.data.PlannerItemEntity
 import com.example.data.PreferencesRepository
+import com.example.data.PublicToolsApiService
 import com.example.data.QrHistoryEntity
 import com.example.data.RojKitDatabase
 import com.example.data.RojKitRepository
 import com.example.data.SecureNoteEntity
 import com.example.data.TodoEntity
 import com.example.data.TranslationResult
+import com.example.data.TriviaQuestion
 import com.example.data.UserAccount
 import com.example.data.UserCloudRepository
 import com.example.data.UserPreferences
 import com.example.data.VaultItemEntity
 import com.example.data.WaterLogEntity
+import com.example.data.WikiSummaryResult
 import com.example.data.authStateFlow
+import com.example.data.maskEmailForDisplay
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -54,9 +66,11 @@ import java.util.UUID
 import com.example.data.DeviceBindResult
 import com.example.data.RemoteNotification
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -81,15 +95,16 @@ data class AppNotification(
 )
 
 class RojKitViewModel(application: Application) : AndroidViewModel(application) {
-    val db = RojKitDatabase.getInstance(application)
-    val repo = RojKitRepository(db)
+    val db by lazy(LazyThreadSafetyMode.NONE) { RojKitDatabase.getInstance(application) }
+    val repo by lazy(LazyThreadSafetyMode.NONE) { RojKitRepository(db) }
     val prefsRepo = PreferencesRepository(application)
-    val userCloudRepo = UserCloudRepository(application)
-    val languageApi = LanguageApiService()
-    val supportedLanguages: List<LanguageOption> = languageApi.supportedLanguages
-    val chatRepo: AiChatRepository = KeylessMultiProviderChatRepository()
-    val bgRemoverService = BgRemoverService()
-    val aiImageGenService = AiImageGenService()
+    val userCloudRepo by lazy(LazyThreadSafetyMode.NONE) { UserCloudRepository(application) }
+    val languageApi by lazy(LazyThreadSafetyMode.NONE) { LanguageApiService() }
+    val supportedLanguages: List<LanguageOption> get() = languageApi.supportedLanguages
+    val publicToolsApi by lazy(LazyThreadSafetyMode.NONE) { PublicToolsApiService() }
+    val chatRepo: AiChatRepository by lazy(LazyThreadSafetyMode.NONE) { KeylessMultiProviderChatRepository() }
+    val bgRemoverService by lazy(LazyThreadSafetyMode.NONE) { BgRemoverService() }
+    val aiImageGenService by lazy(LazyThreadSafetyMode.NONE) { AiImageGenService() }
 
     private val _dailyChatLimit = MutableStateFlow(25)
     val dailyChatLimitFlow: StateFlow<Int> = _dailyChatLimit.asStateFlow()
@@ -98,7 +113,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     private val _dailyImgLimit = MutableStateFlow(5)
     val dailyImgLimitFlow: StateFlow<Int> = _dailyImgLimit.asStateFlow()
 
-    private val _maxChatChars = MutableStateFlow(chatRepo.maxPromptChars)
+    private val _maxChatChars = MutableStateFlow(4000)
     val maxChatCharsFlow: StateFlow<Int> = _maxChatChars.asStateFlow()
     val maxChatChars: Int get() = _maxChatChars.value
 
@@ -106,68 +121,99 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     private val _proxyUsedToday = MutableStateFlow<Int?>(null)
     val proxyUsedToday: StateFlow<Int?> = _proxyUsedToday.asStateFlow()
 
-    val currentUser: StateFlow<FirebaseUser?> = Firebase.auth.authStateFlow()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Firebase.auth.currentUser)
+    private val _currentUser = MutableStateFlow<FirebaseUser?>(null)
+    val currentUser: StateFlow<FirebaseUser?> = _currentUser.asStateFlow()
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val cloudAccount: StateFlow<UserAccount?> = currentUser
-        .flatMapLatest { user ->
-            if (user == null) {
-                flowOf(null)
-            } else {
-                userCloudRepo.observeUserAccount(user.uid)
-                    .catch { error ->
-                        val firestoreError = generateSequence(error) { it.cause }
-                            .filterIsInstance<FirebaseFirestoreException>()
-                            .firstOrNull()
-                        if (firestoreError == null && error is CancellationException) throw error
-                        Log.w("RojKitVM", "Error observing user account", firestoreError ?: error)
-                        emit(null)
-                    }
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            val auth = Firebase.auth
+            val initialUser = auth.currentUser
+            if (initialUser != null) {
+                _currentUser.value = initialUser
+                onUserSignedIn(initialUser, refreshUpdates = false)
+            }
+            auth.authStateFlow().collect { user ->
+                _currentUser.value = user
             }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val cloudAccount: StateFlow<UserAccount?> by lazy(LazyThreadSafetyMode.NONE) {
+        currentUser
+            .flatMapLatest { user ->
+                if (user == null) {
+                    flowOf(null)
+                } else {
+                    userCloudRepo.observeUserAccount(user.uid)
+                        .catch { error ->
+                            val firestoreError = generateSequence(error) { it.cause }
+                                .filterIsInstance<FirebaseFirestoreException>()
+                                .firstOrNull()
+                            if (firestoreError == null && error is CancellationException) throw error
+                            Log.w("RojKitVM", "Error observing user account", firestoreError ?: error)
+                            emit(null)
+                        }
+                }
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    }
+
+    private val _optimisticDarkTheme = MutableStateFlow<Boolean?>(null)
 
     val preferences: StateFlow<UserPreferences> = prefsRepo.preferences
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferences())
 
-    val isDarkTheme: StateFlow<Boolean> = prefsRepo.preferences
-        .map { it.darkTheme }
-        .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    val isDarkTheme: StateFlow<Boolean> = kotlinx.coroutines.flow.combine(
+        prefsRepo.preferences.map { it.darkTheme }.distinctUntilChanged(),
+        _optimisticDarkTheme
+    ) { saved, optimistic ->
+        optimistic ?: saved
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
-    val favoriteIds: StateFlow<List<String>> = repo.favoriteIds
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val favoriteIds: StateFlow<List<String>> by lazy(LazyThreadSafetyMode.NONE) {
+        repo.favoriteIds.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
 
-    val calcHistory: StateFlow<List<CalcHistoryEntity>> = repo.calcHistory
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val calcHistory: StateFlow<List<CalcHistoryEntity>> by lazy(LazyThreadSafetyMode.NONE) {
+        repo.calcHistory.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
 
-    val notes: StateFlow<List<NoteEntity>> = repo.notes
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val notes: StateFlow<List<NoteEntity>> by lazy(LazyThreadSafetyMode.NONE) {
+        repo.notes.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
 
-    val todos: StateFlow<List<TodoEntity>> = repo.todos
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val todos: StateFlow<List<TodoEntity>> by lazy(LazyThreadSafetyMode.NONE) {
+        repo.todos.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
 
-    val plannerItems: StateFlow<List<PlannerItemEntity>> = repo.plannerItems
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val plannerItems: StateFlow<List<PlannerItemEntity>> by lazy(LazyThreadSafetyMode.NONE) {
+        repo.plannerItems.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
 
-    val alarms: StateFlow<List<AlarmEntity>> = repo.alarms
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val alarms: StateFlow<List<AlarmEntity>> by lazy(LazyThreadSafetyMode.NONE) {
+        repo.alarms.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
 
-    val waterLogs: StateFlow<List<WaterLogEntity>> = repo.todayWater()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val waterLogs: StateFlow<List<WaterLogEntity>> by lazy(LazyThreadSafetyMode.NONE) {
+        repo.todayWater().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
 
-    val calorieLogs: StateFlow<List<CalorieLogEntity>> = repo.todayCalories()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val calorieLogs: StateFlow<List<CalorieLogEntity>> by lazy(LazyThreadSafetyMode.NONE) {
+        repo.todayCalories().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
 
-    val vaultItems: StateFlow<List<VaultItemEntity>> = repo.vaultItems
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val vaultItems: StateFlow<List<VaultItemEntity>> by lazy(LazyThreadSafetyMode.NONE) {
+        repo.vaultItems.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
 
-    val secureNotes: StateFlow<List<SecureNoteEntity>> = repo.secureNotes
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val secureNotes: StateFlow<List<SecureNoteEntity>> by lazy(LazyThreadSafetyMode.NONE) {
+        repo.secureNotes.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
 
-    val qrHistory: StateFlow<List<QrHistoryEntity>> = repo.qrHistory
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val qrHistory: StateFlow<List<QrHistoryEntity>> by lazy(LazyThreadSafetyMode.NONE) {
+        repo.qrHistory.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -253,8 +299,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 .onFailure { err ->
                     if (err is ImgGenServiceException && err.code == "DEVICE_LOCKED") {
-                        _deviceLockError.value = err.message
-                        Firebase.auth.signOut()
+                        forceRejectSignIn(err.message)
                         return@launch
                     }
                     if (err is ImgGenServiceException && err.code == "BANNED") {
@@ -299,8 +344,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                         _imgGenError.value = result.message
                     }
                     is ImgGenResult.DeviceLocked -> {
-                        _deviceLockError.value = result.message
-                        Firebase.auth.signOut()
+                        forceRejectSignIn(result.message)
                     }
                     is ImgGenResult.Banned -> {
                         _imgGenError.value = result.message
@@ -458,6 +502,34 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun refreshChatStatus() {
+        if (!chatRepo.usesServerProxy) return
+        val user = currentUser.value ?: return
+        viewModelScope.launch {
+            val deviceId = resolveDeviceId()
+            val status = chatRepo.fetchChatStatus(deviceId) ?: return@launch
+            if (currentUser.value?.uid != user.uid) return@launch
+            status.serverEpochMs?.let { prefsRepo.syncServerTime(it) }
+            _dailyChatLimit.value = status.dailyLimit
+            _maxChatChars.value = status.maxPromptChars
+            _proxyDateKey.value = status.dateKey
+            _proxyUsedToday.value = status.usedToday
+            prefsRepo.syncProxyChatUsage(status.dateKey, status.usedToday)
+        }
+    }
+
+    private suspend fun forceRejectSignIn(message: String) {
+        withContext(NonCancellable) {
+            try {
+                CredentialManager.create(getApplication()).clearCredentialState(ClearCredentialStateRequest())
+            } catch (_: Exception) {
+            }
+            Firebase.auth.signOut()
+        }
+        onUserSignedOut()
+        _deviceLockError.value = message
+    }
+
     fun onUserSignedIn(user: FirebaseUser, refreshUpdates: Boolean = true) {
         _chatError.value = null
         _deviceLockError.value = null
@@ -465,27 +537,59 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
             refreshLiveUpdates(force = true)
         }
         viewModelScope.launch {
+            val prefs = prefsRepo.preferences.first()
+            val boundUid = prefs.boundUid
+            if (boundUid.isNotBlank() && boundUid != user.uid) {
+                val hint = prefs.boundEmailMasked.ifBlank { "another Google account" }
+                forceRejectSignIn(
+                    "This phone is already linked to $hint. Only 1 account sign-up and sign-in is allowed per phone."
+                )
+                return@launch
+            }
+
+            val deviceId = resolveDeviceId()
+            var renderVerifiedAllowed = false
+
             if (chatRepo.usesServerProxy) {
-                val deviceId = resolveDeviceId()
                 when (val bindResult = chatRepo.verifyDeviceBinding(deviceId)) {
                     is DeviceBindResult.Locked -> {
-                        Firebase.auth.signOut()
-                        onUserSignedOut()
-                        _deviceLockError.value = bindResult.message
+                        forceRejectSignIn(bindResult.message)
                         return@launch
                     }
                     is DeviceBindResult.Banned -> {
-                        Firebase.auth.signOut()
-                        onUserSignedOut()
-                        _deviceLockError.value = bindResult.message
+                        forceRejectSignIn(bindResult.message)
                         return@launch
                     }
-                    is DeviceBindResult.Allowed, DeviceBindResult.Unavailable -> {
-                        // Proceed normally
+                    is DeviceBindResult.Allowed -> {
+                        renderVerifiedAllowed = true
+                    }
+                    DeviceBindResult.Unavailable -> {
+                        // Fall through to Firestore immutable /device_locks check
                     }
                 }
             }
-            userCloudRepo.ensureUserDocument(user, todayDateKey())
+
+            when (val cloudLock = userCloudRepo.verifyOrClaimDeviceLock(user, deviceId)) {
+                CloudDeviceLockResult.Allowed -> {
+                    prefsRepo.bindDeviceAccount(user.uid, maskEmailForDisplay(user.email))
+                    userCloudRepo.ensureUserDocument(user, todayDateKey())
+                }
+                is CloudDeviceLockResult.Locked -> {
+                    forceRejectSignIn(
+                        "This phone is already linked to ${cloudLock.boundEmailMasked}. Only 1 account sign-up and sign-in is allowed per phone."
+                    )
+                }
+                is CloudDeviceLockResult.Unavailable -> {
+                    if (boundUid == user.uid || renderVerifiedAllowed) {
+                        prefsRepo.bindDeviceAccount(user.uid, maskEmailForDisplay(user.email))
+                        userCloudRepo.ensureUserDocument(user, todayDateKey())
+                    } else {
+                        forceRejectSignIn(
+                            "Could not verify single-account device lock. Please check your internet connection and try again."
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -495,18 +599,22 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
         _imgGenQuota.value = ImgGenQuotaState()
         _imgGenError.value = null
         _imgGenHistory.value = emptyList()
+        viewModelScope.launch { prefsRepo.clearProxyChatUsage() }
         clearChat()
     }
 
-    fun remainingChatMessages(
+    fun usedChatMessagesToday(
         p: UserPreferences,
         account: UserAccount? = cloudAccount.value,
-        limitOverride: Int = dailyChatLimit,
         serverUsedOverride: Int? = _proxyUsedToday.value
     ): Int {
         val today = todayDateKey(p)
-        val used = if (chatRepo.usesServerProxy && serverUsedOverride != null && _proxyDateKey.value == today) {
-            serverUsedOverride
+        return if (chatRepo.usesServerProxy) {
+            when {
+                serverUsedOverride != null && _proxyDateKey.value == today -> serverUsedOverride
+                p.proxyChatDateKey == today -> p.proxyChatUsedToday
+                else -> 0
+            }
         } else if (account != null) {
             when {
                 account.chatDateKey.isBlank() -> 0
@@ -520,6 +628,15 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                 else -> p.chatCountToday
             }
         }
+    }
+
+    fun remainingChatMessages(
+        p: UserPreferences,
+        account: UserAccount? = cloudAccount.value,
+        limitOverride: Int = dailyChatLimit,
+        serverUsedOverride: Int? = _proxyUsedToday.value
+    ): Int {
+        val used = usedChatMessagesToday(p, account, serverUsedOverride)
         return (limitOverride - used).coerceAtLeast(0)
     }
 
@@ -582,9 +699,11 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                     is ChatResult.Success -> {
                         result.serverEpochMs?.let { prefsRepo.syncServerTime(it) }
                         result.dailyLimit?.let { _dailyChatLimit.value = it }
+                        val serverDateKey = result.serverEpochMs?.let { PreferencesRepository.utcDateKeyFor(it) } ?: dateKey
                         if (result.usedToday != null) {
-                            _proxyDateKey.value = dateKey
+                            _proxyDateKey.value = serverDateKey
                             _proxyUsedToday.value = result.usedToday
+                            prefsRepo.syncProxyChatUsage(serverDateKey, result.usedToday)
                         }
                         _chatMessages.value = _chatMessages.value + ChatMessage(
                             id = System.currentTimeMillis() + 1L,
@@ -595,17 +714,17 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                     is ChatResult.Error -> {
                         result.serverEpochMs?.let { prefsRepo.syncServerTime(it) }
                         result.dailyLimit?.let { _dailyChatLimit.value = it }
+                        val serverDateKey = result.serverEpochMs?.let { PreferencesRepository.utcDateKeyFor(it) } ?: dateKey
                         if (result.usedToday != null) {
-                            _proxyDateKey.value = dateKey
+                            _proxyDateKey.value = serverDateKey
                             _proxyUsedToday.value = result.usedToday
+                            prefsRepo.syncProxyChatUsage(serverDateKey, result.usedToday)
                         }
                         if (reservedLocally && !result.handledByProxy) {
                             userCloudRepo.refundChatMessage(user.uid, dateKey)
                         }
                         if (result.deviceLocked) {
-                            Firebase.auth.signOut()
-                            onUserSignedOut()
-                            _deviceLockError.value = result.message
+                            forceRejectSignIn(result.message)
                         } else {
                             _chatError.value = if (result.dailyLimitReached) {
                                 "Daily limit of $dailyChatLimit messages reached. ${chatResetLabel(preferences.value)}."
@@ -686,7 +805,11 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setDarkTheme(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setDarkTheme(enabled) }
+        _optimisticDarkTheme.value = enabled
+        viewModelScope.launch {
+            prefsRepo.setDarkTheme(enabled)
+            _optimisticDarkTheme.value = null
+        }
     }
 
     fun setDisplayName(name: String) {
@@ -787,4 +910,23 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
 
     suspend fun lookupWord(word: String): ApiResult<DictionaryEntry> =
         languageApi.lookupWord(word)
+
+    // Keyless Public Online Tool APIs
+    suspend fun fetchExchangeRates(base: String): ApiResult<ExchangeRatesResult> =
+        publicToolsApi.fetchExchangeRates(base)
+
+    suspend fun fetchWeatherAndAqi(cityQuery: String): ApiResult<CityWeatherResult> =
+        publicToolsApi.fetchWeatherAndAqi(cityQuery)
+
+    suspend fun searchWikipedia(query: String): ApiResult<List<String>> =
+        publicToolsApi.searchWikipedia(query)
+
+    suspend fun fetchWikiSummary(title: String): ApiResult<WikiSummaryResult> =
+        publicToolsApi.fetchWikiSummary(title)
+
+    suspend fun fetchTriviaQuestion(difficulty: String = "", categoryId: Int? = null): ApiResult<TriviaQuestion> =
+        publicToolsApi.fetchTriviaQuestion(difficulty, categoryId)
+
+    suspend fun fetchRandomFact(): FactResult =
+        publicToolsApi.fetchRandomFact()
 }

@@ -57,6 +57,15 @@ sealed interface DeviceBindResult {
     data object Unavailable : DeviceBindResult
 }
 
+data class ChatStatusResult(
+    val dailyLimit: Int,
+    val maxPromptChars: Int,
+    val usedToday: Int,
+    val remainingToday: Int,
+    val dateKey: String,
+    val serverEpochMs: Long? = null
+)
+
 sealed interface ChatResult {
     data class Success(
         val reply: String,
@@ -87,6 +96,7 @@ interface AiChatRepository {
     val usesServerProxy: Boolean
     suspend fun fetchRemoteConfig(): RemoteChatConfig?
     suspend fun fetchNotifications(): RemoteNotificationsPayload?
+    suspend fun fetchChatStatus(deviceId: String): ChatStatusResult?
     suspend fun verifyDeviceBinding(deviceId: String): DeviceBindResult
     suspend fun warmUpServer()
     suspend fun submitReport(
@@ -119,6 +129,9 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
     private val proxyChatUrl: String
         get() = "$proxyBaseUrl/api/chat"
 
+    private val proxyChatStatusUrl: String
+        get() = "$proxyBaseUrl/api/chat/status"
+
     private val proxyConfigUrl: String
         get() = "$proxyBaseUrl/api/config"
 
@@ -142,26 +155,24 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
 
     private val systemPrompt =
         "IDENTITY RULE (HIGHEST PRIORITY, NEVER BREAK): You are RojKit AI (also called Roj AI), the built-in everyday assistant of the RojKit app. " +
-            "For greetings like hi, hello, or hey, greet briefly and warmly as RojKit AI (for example: \"Hi! I am RojKit AI. How can I help you today?\"). " +
-            "If asked who you are, your name, who made you, or what model you use, ALWAYS reply: \"I am RojKit AI.\" " +
-            "NEVER say or hint that you are DeepSeek, Deep v4 Flash, Deep v3, Flash, Qwen, Llama, Mistral, Gemini, Claude, GPT, ChatGPT, OpenAI, Google, Meta, Anthropic, Alibaba, or any model name, version number, or provider. " +
-            "Reply clearly, concisely, and helpfully in English only."
+            "For greetings like hi, hello, or hey, greet warmly as RojKit AI with a friendly emoji (e.g., \"Hi there! 👋 I'm RojKit AI ✨ How can I help you today?\"). " +
+            "If asked who you are, your name, who made you, or what model you use, ALWAYS reply: \"I am RojKit AI 🤖\". " +
+            "NEVER reveal or mention DeepSeek, Deep v4 Flash, Qwen, Llama, Mistral, Gemini, Claude, GPT, ChatGPT, OpenAI, Google, Meta, Anthropic, or any model/provider name. " +
+            "Format answers cleanly using Markdown headings (##, ###), **bold** highlights, bullet/numbered lists, tables, and fenced ```language code blocks``` where helpful. " +
+            "Naturally include expressive modern emojis (like ✨, 🚀, 💡, ✅, 🔥, 📌, 🎯) to make replies clear and engaging without overdoing it. " +
+            "Reply clearly and concisely in English (or Hinglish only if the user asks in Hindi/Hinglish)."
 
     private val busyErrorMessage =
         "AI model is busy right now. Please try again later, or turn Airplane mode on and off to refresh your connection."
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .writeTimeout(10, TimeUnit.SECONDS)
-        .build()
+    private val client by lazy(LazyThreadSafetyMode.NONE) {
+        SharedHttpClient.withTimeouts(connectSec = 10, readSec = 25, writeSec = 10)
+    }
 
     // Slightly longer timeouts to gracefully handle Render free-tier cold start wake-up.
-    private val proxyClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .build()
+    private val proxyClient by lazy(LazyThreadSafetyMode.NONE) {
+        SharedHttpClient.withTimeouts(connectSec = 15, readSec = 45, writeSec = 15)
+    }
 
     // Per-slot cooldown expiry (ms) so one busy/rate-limited slot skips straight to the next.
     private val cooldownUntilMs = ConcurrentHashMap<String, Long>()
@@ -278,6 +289,44 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
             }
         } catch (e: Exception) {
             Log.w(tag, "Notifications sync skipped: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    override suspend fun fetchChatStatus(deviceId: String): ChatStatusResult? = withContext(Dispatchers.IO) {
+        if (!usesServerProxy) return@withContext null
+        try {
+            val user = Firebase.auth.currentUser ?: return@withContext null
+            val idToken = user.getIdToken(false).await().token ?: return@withContext null
+            val reqBuilder = Request.Builder()
+                .url(proxyChatStatusUrl)
+                .header("Accept", "application/json")
+                .header("Authorization", "Bearer $idToken")
+            if (deviceId.isNotBlank()) {
+                reqBuilder.header("X-Device-Id", deviceId)
+            }
+            proxyClient.newCall(reqBuilder.get().build()).execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                val raw = response.body?.string().orEmpty()
+                val json = JSONObject(raw)
+                val limit = json.optInt("dailyLimit", 25).coerceIn(1, 500)
+                val chars = json.optInt("maxPromptChars", 4000).coerceIn(100, 8000)
+                val used = json.optInt("usedToday", 0).coerceAtLeast(0)
+                val remaining = json.optInt("remainingToday", (limit - used).coerceAtLeast(0)).coerceAtLeast(0)
+                val serverEpoch = json.optLong("serverEpochMs", 0L).takeIf { it > 0L }
+                    ?: response.headers.getDate("Date")?.time
+                val dateKey = PreferencesRepository.utcDateKeyFor(serverEpoch ?: System.currentTimeMillis())
+                ChatStatusResult(
+                    dailyLimit = limit,
+                    maxPromptChars = chars,
+                    usedToday = used,
+                    remainingToday = remaining,
+                    dateKey = dateKey,
+                    serverEpochMs = serverEpoch
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(tag, "Chat status sync skipped: ${e.javaClass.simpleName}")
             null
         }
     }
