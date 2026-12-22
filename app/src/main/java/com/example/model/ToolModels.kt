@@ -142,9 +142,9 @@ enum class ToolCategoryId(
     ),
     CREATOR(
         route = "tool_creator",
-        title = "Text & Unicode",
-        subtitle = "Keyboard & Bio",
-        icon = AppIcons.Keyboard,
+        title = "Text & Fonts",
+        subtitle = "Styles, Bio & Code",
+        icon = AppIcons.TextFields,
         fgColor = CatPurpleFg,
         bgColor = CatPurpleBg
     ),
@@ -244,8 +244,8 @@ object ToolCatalog {
         SubToolItem("explore_trivia", "Trivia & Facts", "Live trivia quiz & fun facts", ToolCategoryId.EXPLORE, 1, AppIcons.Lightbulb, requiresOnline = true),
         SubToolItem("explore_dice", "Decision Kit", "Coin flip, dice roll & choice picker", ToolCategoryId.EXPLORE, 2, AppIcons.Casino),
 
-        // Text & Unicode (5 Offline Tools)
-        SubToolItem("text_unicode_kb", "Unicode Keyboard", "In-app stylish fonts & emoji board", ToolCategoryId.CREATOR, 0, AppIcons.Keyboard),
+        // Text & Fonts (5 Offline Tools)
+        SubToolItem("text_stylish_fonts", "Stylish Fonts", "11 live Unicode font converters", ToolCategoryId.CREATOR, 0, AppIcons.TextFields),
         SubToolItem("text_bio_maker", "Stylish Bio Maker", "Aesthetic framed bios & names", ToolCategoryId.CREATOR, 1, AppIcons.AutoAwesome),
         SubToolItem("text_case_stats", "Case & Word Stats", "Live counts & case transforms", ToolCategoryId.CREATOR, 2, AppIcons.TextFields),
         SubToolItem("text_list_diff", "List & Diff Cleaner", "Dedupe, sort & compare lists", ToolCategoryId.CREATOR, 3, AppIcons.Checklist),

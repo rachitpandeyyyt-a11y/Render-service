@@ -26,7 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Tab
@@ -74,7 +74,6 @@ fun FinanceToolsScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .navigationBarsPadding()
-            .imePadding()
     ) {
         ToolSuiteTopBar(
             title = ToolCategoryId.FINANCE.title,
@@ -85,7 +84,7 @@ fun FinanceToolsScreen(
             onToggleFavorite = onToggleFavorite
         )
 
-        ScrollableTabRow(
+        SecondaryScrollableTabRow(
             selectedTabIndex = selectedTab,
             edgePadding = 16.dp,
             containerColor = Color.Transparent,

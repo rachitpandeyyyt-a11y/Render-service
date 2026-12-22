@@ -42,7 +42,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -93,27 +93,24 @@ fun TextStudioScreen(
     onToggleFavorite: () -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 4)) }
-    val tabs = listOf("Unicode KB", "Bio Maker", "Case & Stats", "List & Diff", "Morse & Code")
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
+    val tabs = listOf("Stylish Fonts", "Bio Maker", "Case & Stats", "List & Diff", "Morse & Code")
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .navigationBarsPadding()
-            .then(if (selectedTab != 0) Modifier.imePadding() else Modifier)
     ) {
         ToolSuiteTopBar(
             title = ToolCategoryId.CREATOR.title,
-            subtitle = "5 Offline Tools • Custom Keyboard",
+            subtitle = "5 Offline Tools • Instant Styles",
             accentColor = CatPurpleFg,
             isFavorite = isFavorite,
             onBack = onBack,
             onToggleFavorite = onToggleFavorite
         )
 
-        ScrollableTabRow(
+        SecondaryScrollableTabRow(
             selectedTabIndex = selectedTab,
             edgePadding = 16.dp,
             containerColor = Color.Transparent,
@@ -122,14 +119,7 @@ fun TextStudioScreen(
             tabs.forEachIndexed { idx, label ->
                 Tab(
                     selected = selectedTab == idx,
-                    onClick = {
-                        selectedTab = idx
-                        // Always dismiss system IME when switching to the in-app Unicode keyboard
-                        if (idx == 0) {
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
-                        }
-                    },
+                    onClick = { selectedTab = idx },
                     text = {
                         Text(
                             text = label,
@@ -144,7 +134,7 @@ fun TextStudioScreen(
         Spacer(Modifier.height(6.dp))
 
         when (selectedTab) {
-            0 -> UnicodeKeyboardTab()
+            0 -> StylishFontsTab()
             1 -> StylishBioTab()
             2 -> CaseAndStatsTab()
             3 -> ListAndDiffTab()
@@ -154,206 +144,134 @@ fun TextStudioScreen(
 }
 
 /**
- * Uses a custom non-IME composer box so tapping it NEVER opens the Android system keyboard.
- * Everywhere else in the app keeps the normal system keyboard like WhatsApp.
+ * Instant 11-style Unicode text converter using the global app-wide RojKit in-app keyboard.
  */
 @Composable
-private fun UnicodeKeyboardTab() {
+private fun StylishFontsTab() {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
 
-    var text by remember { mutableStateOf("𝐇𝐞𝐥𝐥𝐨 𝐑𝐨𝐣𝐊𝐢𝐭 ✨") }
-    var selectedStyle by remember { mutableStateOf(UnicodeFontStyle.BOLD) }
-    var copied by remember { mutableStateOf(false) }
+    var inputText by remember { mutableStateOf("Hello RojKit") }
+    var copiedStyle by remember { mutableStateOf<UnicodeFontStyle?>(null) }
 
-    val blinkTransition = rememberInfiniteTransition(label = "caret")
-    val caretAlpha by blinkTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(tween(520), RepeatMode.Reverse),
-        label = "caret_alpha"
-    )
+    val previewText = inputText.ifBlank { "Type anything above" }
 
-    Column(
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .testTag("stylish_fonts_list"),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Custom composer (no system IME ever attaches to this!)
-        RojCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            cornerRadius = 22.dp
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable {
-                        focusManager.clearFocus()
-                        keyboardController?.hide()
-                    }
-                    .padding(14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+        item(key = "fonts_input") {
+            RojCard(cornerRadius = 20.dp) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = softTint(RojPurple, RojPurpleSoft)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "IN-APP KEYBOARD ONLY • ${selectedStyle.label.uppercase()}",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = RojPurple,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                        )
-                    }
-                    Text(
-                        text = "${text.codePointCount(0, text.length)} chars",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .border(1.dp, RojPurple.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-                        .verticalScroll(rememberScrollState())
-                        .padding(12.dp)
-                        .testTag("unicode_composer_box")
-                ) {
-                    if (text.isEmpty()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .width(2.dp)
-                                    .height(22.dp)
-                                    .alpha(caretAlpha)
-                                    .background(RojPurple)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "Tap keys below to type stylish Unicode & emojis...",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                            )
-                        }
-                    } else {
-                        Text(
-                            text = text + if (caretAlpha > 0.45f) "▏" else " ",
-                            style = MaterialTheme.typography.titleLarge.copy(lineHeight = 28.sp),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            text = ""
-                            copied = false
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(50)
-                    ) {
-                        Text("Clear")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            val pasted = clipboard.getText()?.text.orEmpty()
-                            if (pasted.isNotEmpty()) {
-                                text += UnicodeTextTransformer.transformString(pasted, selectedStyle)
-                                copied = false
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(50)
-                    ) {
-                        Text("Paste")
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = RojPurple,
-                        onClick = {
-                            if (text.isNotEmpty()) {
-                                clipboard.setText(AnnotatedString(text))
-                                copied = true
-                            }
-                        },
-                        modifier = Modifier
-                            .weight(1.2f)
-                            .height(48.dp)
-                            .testTag("unicode_copy_button")
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = softTint(RojPurple, RojPurpleSoft)
                         ) {
-                            Icon(
-                                imageVector = if (copied) Icons.Rounded.Check else AppIcons.ContentCopy,
-                                contentDescription = "Copy Unicode text",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
                             Text(
-                                text = if (copied) "Copied" else "Copy",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.White
+                                text = "11 LIVE UNICODE STYLES",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = RojPurple,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
+                        if (inputText.isNotEmpty()) {
+                            Text(
+                                text = "Clear",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = RojPurple,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        inputText = ""
+                                        copiedStyle = null
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
                     }
-                    IconButton(
-                        onClick = {
-                            if (text.isNotEmpty()) FileShareHelper.shareText(context, text, "Share Unicode text")
-                        }
-                    ) {
-                        Icon(Icons.Rounded.Share, contentDescription = "Share text", tint = RojPurple)
-                    }
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = {
+                            if (it.length <= 160) {
+                                inputText = it
+                                copiedStyle = null
+                            }
+                        },
+                        label = { Text("Enter text to convert") },
+                        placeholder = { Text("Opens RojKit Keyboard") },
+                        maxLines = 3,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("stylish_fonts_input")
+                    )
                 }
             }
         }
 
-        InAppUnicodeKeyboard(
-            selectedStyle = selectedStyle,
-            onSelectStyle = { style ->
-                selectedStyle = style
-                copied = false
-            },
-            onInsert = { token ->
-                text += token
-                copied = false
-            },
-            onBackspace = {
-                text = dropLastUnicodeCluster(text)
-                copied = false
-            },
-            onNewLine = {
-                text += "\n"
-                copied = false
-            },
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
+        items(UnicodeFontStyle.entries.filter { it != UnicodeFontStyle.NORMAL }, key = { it.name }) { style ->
+            val styled = remember(previewText, style) {
+                UnicodeTextTransformer.transformString(previewText, style)
+            }
+            val isCopied = copiedStyle == style
+            RojCard(cornerRadius = 16.dp) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = style.label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = CatPurpleFg
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = styled,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    IconButton(onClick = {
+                        clipboard.setText(AnnotatedString(styled))
+                        copiedStyle = style
+                    }) {
+                        Icon(
+                            imageVector = if (isCopied) Icons.Rounded.Check else AppIcons.ContentCopy,
+                            contentDescription = "Copy ${style.label}",
+                            tint = if (isCopied) RojPurple else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    IconButton(onClick = {
+                        FileShareHelper.shareText(context, styled, "Share ${style.label} text")
+                    }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Share ${style.label}",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

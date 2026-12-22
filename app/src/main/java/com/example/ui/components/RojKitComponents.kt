@@ -182,13 +182,21 @@ fun RojCard(
     cornerRadius: Dp = 20.dp,
     onClick: (() -> Unit)? = null,
     containerColor: Color = MaterialTheme.colorScheme.surface,
-    border: BorderStroke? = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    border: BorderStroke? = null,
     bevelDp: Dp = 2.5.dp,
     content: @Composable () -> Unit
 ) {
     val isDark = LocalIsDarkTheme.current
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val lipColor = if (isDark) DefaultDarkLip else DefaultLightLip
+    val outlineColor = MaterialTheme.colorScheme.outlineVariant
+    val hasBorder = border != null
+    val strokeColor = if (border?.brush is androidx.compose.ui.graphics.SolidColor) {
+        (border.brush as androidx.compose.ui.graphics.SolidColor).value
+    } else {
+        outlineColor
+    }
+    val strokeWidthDp = border?.width ?: 1.dp
 
     Box(
         modifier = modifier
@@ -198,15 +206,31 @@ fun RojCard(
                 val lipPx = bevelDp.toPx()
                 val faceHeight = (this.size.height - lipPx).coerceAtLeast(0f)
                 val faceSize = Size(this.size.width, faceHeight)
+                val strokePx = strokeWidthDp.toPx()
+                val halfStroke = strokePx * 0.5f
+                val insetSize = Size(
+                    (this.size.width - strokePx).coerceAtLeast(0f),
+                    (faceHeight - strokePx).coerceAtLeast(0f)
+                )
+                val strokeStyle = Stroke(width = strokePx)
+                val strokeOffset = Offset(halfStroke, halfStroke)
+                val strokeColorFinal = if (hasBorder) strokeColor else outlineColor
                 onDrawBehind {
                     drawRoundRect(color = lipColor, cornerRadius = cr)
                     drawRoundRect(color = containerColor, size = faceSize, cornerRadius = cr)
+                    drawRoundRect(
+                        color = strokeColorFinal,
+                        topLeft = strokeOffset,
+                        size = insetSize,
+                        cornerRadius = cr,
+                        style = strokeStyle
+                    )
                 }
             }
             .padding(bottom = bevelDp)
-            .clip(shape)
-            .then(if (border != null) Modifier.border(border, shape) else Modifier)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+            .then(
+                if (onClick != null) Modifier.clip(shape).clickable(onClick = onClick) else Modifier
+            ),
         propagateMinConstraints = true
     ) {
         content()

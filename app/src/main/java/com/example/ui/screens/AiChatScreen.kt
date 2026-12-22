@@ -206,7 +206,6 @@ fun AiChatScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .navigationBarsPadding()
-            .imePadding()
     ) {
         // Clean Top Header (no internal provider/proxy details)
         Row(
@@ -354,13 +353,14 @@ fun AiChatScreen(
                             if (!shouldAnimate) return@LaunchedEffect
                             val total = msg.text.length
                             val step = when {
-                                total > 700 -> 14
-                                total > 300 -> 8
-                                else -> 4
+                                total > 900 -> 36
+                                total > 450 -> 20
+                                total > 180 -> 12
+                                else -> 6
                             }
                             while (visibleLength < total && completedTypingIds[msg.id] != true) {
                                 visibleLength = (visibleLength + step).coerceAtMost(total)
-                                delay(16L)
+                                delay(34L)
                             }
                             visibleLength = total
                             completedTypingIds[msg.id] = true

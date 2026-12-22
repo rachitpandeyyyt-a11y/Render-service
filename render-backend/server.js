@@ -361,6 +361,7 @@ function createDefaultStore() {
       announcementEnabled: false,
       announcementText: "",
       enforceOneAccountPerDevice: true,
+      autoSmartRouting: true,
       systemPrompt: DEFAULT_SYSTEM_PROMPT,
       busyMessage: DEFAULT_BUSY_MESSAGE,
       dailyLimitMessage: DEFAULT_LIMIT_MESSAGE,
@@ -425,6 +426,11 @@ function normalizeLoadedStore(parsed) {
   const defaults = createDefaultStore();
   const safeParsed = parsed && typeof parsed === "object" ? parsed : {};
   const mergedSettings = { ...defaults.settings, ...(safeParsed.settings || {}) };
+  if (mergedSettings.autoSmartRouting === undefined) {
+    mergedSettings.autoSmartRouting = true;
+  } else {
+    mergedSettings.autoSmartRouting = Boolean(mergedSettings.autoSmartRouting);
+  }
   if (
     typeof mergedSettings.systemPrompt === "string" &&
     mergedSettings.systemPrompt.startsWith(OLD_DEFAULT_PROMPT_PREFIX)
@@ -754,7 +760,192 @@ function keyCooldownId(providerId, key) {
   return `${providerId}:${digest}`;
 }
 
-function sanitizeProviderForAdmin(p) {
+const SMART_LATENCY_EWMA_ALPHA = 0.35;
+const SMART_UNTESTED_BASELINE_MS = 3800;
+const SMART_RECENT_WINDOW_MS = 10 * 60 * 1000;
+const MAX_CHAT_WALL_MS = 55_000;
+const SMART_PROBE_TIMEOUT_MS = 10_000;
+const SMART_PROBE_CONCURRENCY = 4;
+
+let smartProbeState = {
+  running: false,
+  total: 0,
+  done: 0,
+  succeeded: 0,
+  failed: 0,
+  startedAt: null,
+  finishedAt: null,
+};
+
+function recordProviderSuccess(provider, latencyMs) {
+  const safeLatency = Math.max(50, Math.min(60_000, Math.round(Number(latencyMs) || 1500)));
+  const prevAvg = Number(provider.avgLatencyMs);
+  provider.avgLatencyMs =
+    Number.isFinite(prevAvg) && prevAvg > 0
+      ? Math.round(prevAvg * (1 - SMART_LATENCY_EWMA_ALPHA) + safeLatency * SMART_LATENCY_EWMA_ALPHA)
+      : safeLatency;
+  provider.consecutiveFailures = 0;
+  provider.lastStatus = "ok";
+  provider.lastLatencyMs = safeLatency;
+  provider.lastError = "";
+  const nowIso = new Date().toISOString();
+  provider.lastCheckedAt = nowIso;
+  provider.lastSuccessAt = nowIso;
+  provider.successCount = (Number(provider.successCount) || 0) + 1;
+}
+
+function recordProviderFailure(provider, statusCode, latencyMs, errorText) {
+  provider.consecutiveFailures = (Number(provider.consecutiveFailures) || 0) + 1;
+  provider.lastStatus = statusCode ? `http_${statusCode}` : "error";
+  provider.lastLatencyMs = latencyMs ?? null;
+  provider.lastError = String(errorText || "Error").slice(0, 180);
+  provider.lastCheckedAt = new Date().toISOString();
+  provider.failureCount = (Number(provider.failureCount) || 0) + 1;
+}
+
+function computeSmartProviderRank(p, now = Date.now()) {
+  const manualPriority = Number(p.priority) || 0;
+  const successes = Number(p.successCount) || 0;
+  const failures = Number(p.failureCount) || 0;
+  const totalAttempts = successes + failures;
+  const consecutiveFailures = Number(p.consecutiveFailures) || 0;
+  const cooldownUntil = cooldownUntilMs.get(p.id) || 0;
+  const inCooldown = cooldownUntil > now;
+  const avgLatencyMs =
+    Number.isFinite(Number(p.avgLatencyMs)) && Number(p.avgLatencyMs) > 0
+      ? Math.round(Number(p.avgLatencyMs))
+      : Number.isFinite(Number(p.lastLatencyMs)) && Number(p.lastLatencyMs) > 0 && successes > 0
+        ? Math.round(Number(p.lastLatencyMs))
+        : null;
+  const successRate = totalAttempts > 0 ? Math.round((successes / totalAttempts) * 100) : null;
+  const hasKeys = effectiveProviderKeys(p).length > 0;
+  const lastSuccessMs = p.lastSuccessAt ? Date.parse(p.lastSuccessAt) : 0;
+  const recentlyOk = Number.isFinite(lastSuccessMs) && lastSuccessMs > 0 && now - lastSuccessMs <= SMART_RECENT_WINDOW_MS;
+
+  if (!p.enabled) {
+    return {
+      tier: 9,
+      score: Number.MAX_SAFE_INTEGER,
+      label: "Disabled",
+      avgLatencyMs,
+      successRate,
+      consecutiveFailures,
+      inCooldown: false,
+      cooldownUntil: null,
+    };
+  }
+
+  if (inCooldown) {
+    return {
+      tier: 3,
+      score: cooldownUntil,
+      label: "Cooldown",
+      avgLatencyMs,
+      successRate,
+      consecutiveFailures,
+      inCooldown: true,
+      cooldownUntil,
+    };
+  }
+
+  // Smoothed failure rate avoids punishing a provider with 100% penalty after a single blip
+  const smoothedFailRate = totalAttempts > 0 ? failures / (totalAttempts + 2) : 0;
+  const keyedBonus = hasKeys ? -250 : 0;
+  const recentBonus = recentlyOk ? -200 : 0;
+  const tieBreaker = manualPriority * 0.01;
+
+  if (successes > 0 && consecutiveFailures === 0) {
+    const baseLatency = avgLatencyMs || 2500;
+    const score = baseLatency + smoothedFailRate * 3500 + keyedBonus + recentBonus + tieBreaker;
+    const tier = baseLatency > 4800 ? 1 : 0;
+    const label = baseLatency <= 1800 ? "Fast" : baseLatency <= 4800 ? "Healthy" : "Slow";
+    return {
+      tier,
+      score: Math.round(score * 100) / 100,
+      label,
+      avgLatencyMs,
+      successRate,
+      consecutiveFailures,
+      inCooldown: false,
+      cooldownUntil: null,
+    };
+  }
+
+  if (successes === 0 && consecutiveFailures === 0) {
+    // Untested providers sit right behind fast proven ones so the server discovers good new ones automatically
+    const score = SMART_UNTESTED_BASELINE_MS + keyedBonus + tieBreaker;
+    return {
+      tier: 1,
+      score: Math.round(score * 100) / 100,
+      label: "Untested",
+      avgLatencyMs: null,
+      successRate: null,
+      consecutiveFailures: 0,
+      inCooldown: false,
+      cooldownUntil: null,
+    };
+  }
+
+  // Flaky / recovering (not currently in cooldown, but has consecutive recent failures)
+  const score =
+    consecutiveFailures * 6000 +
+    smoothedFailRate * 6000 +
+    (avgLatencyMs || 4000) +
+    keyedBonus +
+    tieBreaker;
+  return {
+    tier: 2,
+    score: Math.round(score * 100) / 100,
+    label: "Retrying",
+    avgLatencyMs,
+    successRate,
+    consecutiveFailures,
+    inCooldown: false,
+    cooldownUntil: null,
+  };
+}
+
+function isAutoSmartRoutingEnabled() {
+  return store.settings?.autoSmartRouting !== false;
+}
+
+function orderProvidersForExecution(list, now = Date.now()) {
+  const enabled = [...list].filter((p) => p && p.enabled);
+  if (isAutoSmartRoutingEnabled()) {
+    return enabled
+      .map((p) => ({ p, r: computeSmartProviderRank(p, now) }))
+      .sort((a, b) => a.r.tier - b.r.tier || a.r.score - b.r.score)
+      .map((entry) => entry.p);
+  }
+  const sorted = enabled.sort((a, b) => (Number(a.priority) || 0) - (Number(b.priority) || 0));
+  const active = sorted.filter((p) => (cooldownUntilMs.get(p.id) || 0) <= now);
+  const cooling = sorted.filter((p) => (cooldownUntilMs.get(p.id) || 0) > now);
+  return [...active, ...cooling];
+}
+
+function orderProvidersForAdmin(list, now = Date.now()) {
+  const smartOn = isAutoSmartRoutingEnabled();
+  const decorated = [...list].map((p) => ({
+    p,
+    r: computeSmartProviderRank(p, now),
+  }));
+  if (smartOn) {
+    decorated.sort((a, b) => a.r.tier - b.r.tier || a.r.score - b.r.score);
+  } else {
+    decorated.sort((a, b) => {
+      if (Boolean(a.p.enabled) !== Boolean(b.p.enabled)) return a.p.enabled ? -1 : 1;
+      return (Number(a.p.priority) || 0) - (Number(b.p.priority) || 0);
+    });
+  }
+  let liveRank = 0;
+  return decorated.map(({ p, r }) => {
+    const out = sanitizeProviderForAdmin(p, r);
+    out.autoRank = p.enabled ? ++liveRank : null;
+    return out;
+  });
+}
+
+function sanitizeProviderForAdmin(p, precomputedRank = null) {
   const directKeys = parseApiKeys([
     ...(Array.isArray(p.apiKeys) ? p.apiKeys : []),
     p.apiKey || "",
@@ -767,6 +958,7 @@ function sanitizeProviderForAdmin(p) {
   const maskedList = activeKeys.map(maskApiKey);
   const now = Date.now();
   const coolingKeys = activeKeys.filter((k) => (keyCooldownUntilMs.get(keyCooldownId(p.id, k)) || 0) > now).length;
+  const smart = precomputedRank || computeSmartProviderRank(p, now);
   return {
     id: p.id,
     name: p.name,
@@ -792,11 +984,18 @@ function sanitizeProviderForAdmin(p) {
     envKeyName: p.envKeyName || "",
     lastStatus: p.lastStatus || "unknown",
     lastLatencyMs: p.lastLatencyMs ?? null,
+    avgLatencyMs: smart.avgLatencyMs,
+    successRate: smart.successRate,
+    consecutiveFailures: smart.consecutiveFailures,
+    smartTier: smart.tier,
+    smartLabel: smart.label,
+    smartScore: smart.tier < 3 ? smart.score : null,
+    lastSuccessAt: p.lastSuccessAt || null,
     lastError: p.lastError || "",
     lastCheckedAt: p.lastCheckedAt || null,
     successCount: Number(p.successCount) || 0,
     failureCount: Number(p.failureCount) || 0,
-    coolingDownUntil: cooldownUntilMs.get(p.id) > now ? cooldownUntilMs.get(p.id) : null,
+    coolingDownUntil: smart.inCooldown ? smart.cooldownUntil : null,
   };
 }
 
@@ -1239,9 +1438,10 @@ function buildMessages(systemPrompt, history, latestPrompt) {
   return messages;
 }
 
-async function callProviderWithKey(provider, apiKey, { prompt, messages, systemPrompt, userTag }) {
+async function callProviderWithKey(provider, apiKey, { prompt, messages, systemPrompt, userTag, timeoutOverrideMs, maxTokensOverride }) {
   const startedAt = Date.now();
-  const timeoutMs = Math.max(5000, Math.min(60000, Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS));
+  const baseTimeout = Number(timeoutOverrideMs) || Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS;
+  const timeoutMs = Math.max(4000, Math.min(60000, baseTimeout));
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -1308,7 +1508,7 @@ async function callProviderWithKey(provider, apiKey, { prompt, messages, systemP
               body.temperature = provider.temperature;
             }
           }
-          const maxTok = Number(provider.maxTokens);
+          const maxTok = Number(maxTokensOverride) || Number(provider.maxTokens);
           if (Number.isFinite(maxTok) && maxTok > 0) {
             body.max_tokens = maxTok;
           }
@@ -1316,7 +1516,7 @@ async function callProviderWithKey(provider, apiKey, { prompt, messages, systemP
             body.user = userTag;
           }
         } else {
-          const maxTok = Number(provider.maxTokens);
+          const maxTok = Number(maxTokensOverride) || Number(provider.maxTokens);
           if (Number.isFinite(maxTok) && maxTok > 0) {
             body.max_tokens = maxTok;
           }
@@ -1384,11 +1584,7 @@ async function callProvider(provider, context) {
     const res = await callProviderWithKey(provider, "", context);
     if (res.ok) {
       cooldownUntilMs.delete(provider.id);
-      provider.lastStatus = "ok";
-      provider.lastLatencyMs = res.latencyMs;
-      provider.lastError = "";
-      provider.lastCheckedAt = new Date().toISOString();
-      provider.successCount = (Number(provider.successCount) || 0) + 1;
+      recordProviderSuccess(provider, res.latencyMs);
       scheduleSave();
       return res;
     }
@@ -1401,11 +1597,7 @@ async function callProvider(provider, context) {
             ? 90_000
             : 45_000;
     cooldownUntilMs.set(provider.id, now + cd);
-    provider.lastStatus = res.status ? `http_${res.status}` : "error";
-    provider.lastLatencyMs = res.latencyMs;
-    provider.lastError = res.error;
-    provider.lastCheckedAt = new Date().toISOString();
-    provider.failureCount = (Number(provider.failureCount) || 0) + 1;
+    recordProviderFailure(provider, res.status, res.latencyMs, res.error);
     scheduleSave();
     return res;
   }
@@ -1425,11 +1617,7 @@ async function callProvider(provider, context) {
     if (res.ok) {
       keyCooldownUntilMs.delete(keyCooldownId(provider.id, key));
       cooldownUntilMs.delete(provider.id);
-      provider.lastStatus = "ok";
-      provider.lastLatencyMs = res.latencyMs;
-      provider.lastError = "";
-      provider.lastCheckedAt = new Date().toISOString();
-      provider.successCount = (Number(provider.successCount) || 0) + 1;
+      recordProviderSuccess(provider, res.latencyMs);
       scheduleSave();
       return res;
     }
@@ -1452,13 +1640,75 @@ async function callProvider(provider, context) {
   }
 
   cooldownUntilMs.set(provider.id, Date.now() + 45_000);
-  provider.lastStatus = lastResult.status ? `http_${lastResult.status}` : "error";
-  provider.lastLatencyMs = lastResult.latencyMs;
-  provider.lastError = keys.length > 1 ? `[${keys.length} keys tried] ${lastResult.error}` : lastResult.error;
-  provider.lastCheckedAt = new Date().toISOString();
-  provider.failureCount = (Number(provider.failureCount) || 0) + 1;
+  const errSummary = keys.length > 1 ? `[${keys.length} keys tried] ${lastResult.error}` : lastResult.error;
+  recordProviderFailure(provider, lastResult.status, lastResult.latencyMs, errSummary);
   scheduleSave();
   return { ...lastResult, error: provider.lastError };
+}
+
+function startBackgroundSmartProbe(targetList = null) {
+  if (smartProbeState.running) return false;
+  const targets = (Array.isArray(targetList) ? targetList : store.providers).filter((p) => p && p.enabled);
+  if (targets.length === 0) return false;
+
+  smartProbeState = {
+    running: true,
+    total: targets.length,
+    done: 0,
+    succeeded: 0,
+    failed: 0,
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+  };
+
+  // Run asynchronously so HTTP requests (like import/auto-rank) return immediately
+  (async () => {
+    let cursor = 0;
+    const probePrompt = "Reply with strictly OK.";
+    const systemPrompt = "Reply with strictly OK.";
+    const messages = buildMessages(systemPrompt, [], probePrompt);
+    const workerCount = Math.min(SMART_PROBE_CONCURRENCY, targets.length);
+
+    async function worker() {
+      while (cursor < targets.length) {
+        const idx = cursor++;
+        const provider = store.providers.find((p) => p.id === targets[idx]?.id);
+        if (!provider || !provider.enabled) {
+          smartProbeState.done += 1;
+          continue;
+        }
+        try {
+          const outcome = await callProvider(provider, {
+            prompt: probePrompt,
+            messages,
+            systemPrompt,
+            userTag: "auto-rank-probe",
+            timeoutOverrideMs: Math.min(Number(provider.timeoutMs) || SMART_PROBE_TIMEOUT_MS, SMART_PROBE_TIMEOUT_MS),
+            maxTokensOverride: 32,
+          });
+          if (outcome.ok) smartProbeState.succeeded += 1;
+          else smartProbeState.failed += 1;
+        } catch {
+          smartProbeState.failed += 1;
+        } finally {
+          smartProbeState.done += 1;
+        }
+      }
+    }
+
+    try {
+      await Promise.all(Array.from({ length: workerCount }, () => worker()));
+      saveStoreImmediate(store);
+    } finally {
+      smartProbeState.running = false;
+      smartProbeState.finishedAt = new Date().toISOString();
+    }
+  })().catch(() => {
+    smartProbeState.running = false;
+    smartProbeState.finishedAt = new Date().toISOString();
+  });
+
+  return true;
 }
 
 function getOrCreateUser(authUser) {
@@ -2459,14 +2709,7 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
     scheduleSave();
   };
 
-  const enabledProviders = [...store.providers]
-    .filter((p) => p.enabled)
-    .sort((a, b) => (Number(a.priority) || 0) - (Number(b.priority) || 0));
-
-  const now = Date.now();
-  const active = enabledProviders.filter((p) => (cooldownUntilMs.get(p.id) || 0) <= now);
-  const cooling = enabledProviders.filter((p) => (cooldownUntilMs.get(p.id) || 0) > now);
-  const candidates = [...active, ...cooling];
+  const candidates = orderProvidersForExecution(store.providers, Date.now());
 
   if (candidates.length === 0) {
     refundQuota();
@@ -2508,8 +2751,18 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
     });
   }
 
+  const deadlineMs = startedTotal + MAX_CHAT_WALL_MS;
   for (const provider of candidates) {
-    const attempt = await callProvider(provider, { prompt, messages, systemPrompt, userTag });
+    const remainingMs = deadlineMs - Date.now();
+    if (remainingMs < 3500) break;
+    const attemptTimeoutMs = Math.min(Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS, remainingMs);
+    const attempt = await callProvider(provider, {
+      prompt,
+      messages,
+      systemPrompt,
+      userTag,
+      timeoutOverrideMs: attemptTimeoutMs,
+    });
     if (attempt.ok && attempt.reply) {
       const cleanedReply = enforceRojKitIdentity(attempt.reply, prompt);
       store.stats.totalSucceeded = (Number(store.stats.totalSucceeded) || 0) + 1;
@@ -2700,6 +2953,9 @@ app.patch("/api/admin/settings", requireAdmin, (req, res) => {
   if (body.enforceOneAccountPerDevice !== undefined) {
     store.settings.enforceOneAccountPerDevice = Boolean(body.enforceOneAccountPerDevice);
   }
+  if (body.autoSmartRouting !== undefined) {
+    store.settings.autoSmartRouting = Boolean(body.autoSmartRouting);
+  }
   if (body.systemPrompt !== undefined) {
     const val = String(body.systemPrompt).trim();
     if (!val || val.length > 2000) {
@@ -2726,10 +2982,41 @@ app.patch("/api/admin/settings", requireAdmin, (req, res) => {
 });
 
 app.get("/api/admin/providers", requireAdmin, (_req, res) => {
-  const ordered = [...store.providers]
-    .sort((a, b) => (Number(a.priority) || 0) - (Number(b.priority) || 0))
-    .map(sanitizeProviderForAdmin);
-  res.json({ providers: ordered });
+  res.json({
+    autoSmartRouting: isAutoSmartRoutingEnabled(),
+    probeStatus: smartProbeState,
+    providers: orderProvidersForAdmin(store.providers, Date.now()),
+  });
+});
+
+app.post("/api/admin/providers/auto-rank", requireAdmin, (_req, res) => {
+  const started = startBackgroundSmartProbe(store.providers);
+  res.json({
+    ok: true,
+    started,
+    probeStatus: smartProbeState,
+  });
+});
+
+app.post("/api/admin/providers/reset-stats", requireAdmin, (_req, res) => {
+  cooldownUntilMs.clear();
+  keyCooldownUntilMs.clear();
+  for (const p of store.providers) {
+    p.avgLatencyMs = null;
+    p.lastLatencyMs = null;
+    p.lastStatus = "unknown";
+    p.lastError = "";
+    p.lastCheckedAt = null;
+    p.lastSuccessAt = null;
+    p.successCount = 0;
+    p.failureCount = 0;
+    p.consecutiveFailures = 0;
+  }
+  saveStoreImmediate(store);
+  res.json({
+    ok: true,
+    providers: orderProvidersForAdmin(store.providers, Date.now()),
+  });
 });
 
 app.post("/api/admin/providers", requireAdmin, (req, res) => {
@@ -3289,7 +3576,6 @@ app.get("/api/admin/export", requireAdmin, (req, res) => {
 app.post("/api/admin/import", requireAdmin, (req, res) => {
   try {
     const body = req.body || {};
-    const incomingProviders = Array.isArray(body.providers) ? body.providers : [];
     const mode = body.mode === "replace" ? "replace" : "merge";
 
     if (body.settings && typeof body.settings === "object") {
@@ -3311,6 +3597,9 @@ app.post("/api/admin/import", requireAdmin, (req, res) => {
       }
       if (s.enforceOneAccountPerDevice !== undefined) {
         store.settings.enforceOneAccountPerDevice = Boolean(s.enforceOneAccountPerDevice);
+      }
+      if (s.autoSmartRouting !== undefined) {
+        store.settings.autoSmartRouting = Boolean(s.autoSmartRouting);
       }
       if (typeof s.systemPrompt === "string" && s.systemPrompt.trim()) {
         store.settings.systemPrompt = s.systemPrompt.trim().slice(0, 2000);
@@ -3377,48 +3666,67 @@ app.post("/api/admin/import", requireAdmin, (req, res) => {
       }
     }
 
+    const rawIncoming = Array.isArray(body)
+      ? body
+      : Array.isArray(body.providers)
+        ? body.providers
+        : [];
     const sanitizedList = [];
-    for (const item of incomingProviders.slice(0, MAX_PROVIDERS)) {
-      if (!item || typeof item !== "object") continue;
-      const name = String(item.name || "").trim().slice(0, 80);
-      if (!name) continue;
-      const type = item.type === "pollinations_plain" ? "pollinations_plain" : "openai";
-      const baseUrl = normalizeProviderUrl(item.baseUrl, type);
-      const id =
-        String(item.id || "").trim().slice(0, 80) ||
-        `custom-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
-      const rawTemp = item.temperature;
-      const parsedTemp =
-        rawTemp === null || rawTemp === undefined || String(rawTemp).trim() === ""
-          ? null
-          : Number(rawTemp);
-      sanitizedList.push({
-        id,
-        name,
-        type,
-        baseUrl,
-        model: String(item.model || "").trim().slice(0, 120),
-        apiKey: "",
-        apiKeys: parseApiKeys([
-          ...(Array.isArray(item.apiKeys) ? item.apiKeys : [item.apiKeys || ""]),
-          item.apiKey || "",
-        ]),
-        envKeyName: String(item.envKeyName || "").trim().slice(0, 60),
-        priority: Number.isFinite(Number(item.priority)) ? Number(item.priority) : 50,
-        enabled: item.enabled !== false,
-        timeoutMs: Math.max(5000, Math.min(60000, Number(item.timeoutMs) || 22000)),
-        maxTokens: Math.max(64, Math.min(4096, Number(item.maxTokens) || 800)),
-        temperature:
-          parsedTemp !== null && Number.isFinite(parsedTemp)
-            ? Math.max(0, Math.min(2, parsedTemp))
-            : null,
-        lastStatus: "unknown",
-        lastLatencyMs: null,
-        lastError: "",
-        lastCheckedAt: null,
-        successCount: 0,
-        failureCount: 0,
-      });
+    let skippedCount = 0;
+    for (const item of rawIncoming.slice(0, MAX_PROVIDERS)) {
+      if (!item || typeof item !== "object") {
+        skippedCount += 1;
+        continue;
+      }
+      try {
+        const name = String(item.name || "").trim().slice(0, 80);
+        if (!name) {
+          skippedCount += 1;
+          continue;
+        }
+        const type = item.type === "pollinations_plain" ? "pollinations_plain" : "openai";
+        const baseUrl = normalizeProviderUrl(item.baseUrl, type);
+        const id =
+          String(item.id || "").trim().slice(0, 80) ||
+          `custom-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
+        const rawTemp = item.temperature;
+        const parsedTemp =
+          rawTemp === null || rawTemp === undefined || String(rawTemp).trim() === ""
+            ? null
+            : Number(rawTemp);
+        sanitizedList.push({
+          id,
+          name,
+          type,
+          baseUrl,
+          model: String(item.model || "").trim().slice(0, 120),
+          apiKey: "",
+          apiKeys: parseApiKeys([
+            ...(Array.isArray(item.apiKeys) ? item.apiKeys : [item.apiKeys || ""]),
+            item.apiKey || "",
+          ]),
+          envKeyName: String(item.envKeyName || "").trim().slice(0, 60),
+          priority: Number.isFinite(Number(item.priority)) ? Number(item.priority) : 50,
+          enabled: item.enabled !== false,
+          timeoutMs: Math.max(5000, Math.min(60000, Number(item.timeoutMs) || 22000)),
+          maxTokens: Math.max(64, Math.min(4096, Number(item.maxTokens) || 800)),
+          temperature:
+            parsedTemp !== null && Number.isFinite(parsedTemp)
+              ? Math.max(0, Math.min(2, parsedTemp))
+              : null,
+          lastStatus: "unknown",
+          lastLatencyMs: null,
+          avgLatencyMs: null,
+          lastError: "",
+          lastCheckedAt: null,
+          lastSuccessAt: null,
+          successCount: 0,
+          failureCount: 0,
+          consecutiveFailures: 0,
+        });
+      } catch {
+        skippedCount += 1;
+      }
     }
 
     let importedCount = 0;
@@ -3432,6 +3740,10 @@ app.post("/api/admin/import", requireAdmin, (req, res) => {
       for (const incoming of sanitizedList) {
         const existing = store.providers.find((p) => p.id === incoming.id);
         if (existing) {
+          const endpointChanged =
+            existing.baseUrl !== incoming.baseUrl ||
+            (existing.model || "") !== (incoming.model || "") ||
+            existing.type !== incoming.type;
           existing.name = incoming.name;
           existing.type = incoming.type;
           existing.baseUrl = incoming.baseUrl;
@@ -3441,23 +3753,54 @@ app.post("/api/admin/import", requireAdmin, (req, res) => {
           existing.timeoutMs = incoming.timeoutMs;
           existing.maxTokens = incoming.maxTokens;
           existing.temperature = incoming.temperature;
+          if (incoming.envKeyName && !existing.envKeyName) {
+            existing.envKeyName = incoming.envKeyName;
+          }
           if (incoming.apiKeys.length > 0) {
             existing.apiKey = "";
             existing.apiKeys = incoming.apiKeys;
+            // Clear cooldowns for refreshed keys so probe tests them immediately
+            cooldownUntilMs.delete(existing.id);
+            existing.consecutiveFailures = 0;
+          }
+          if (endpointChanged) {
+            existing.avgLatencyMs = null;
+            existing.lastLatencyMs = null;
+            existing.lastStatus = "unknown";
+            existing.lastError = "";
+            existing.lastCheckedAt = null;
+            existing.lastSuccessAt = null;
+            existing.successCount = 0;
+            existing.failureCount = 0;
+            existing.consecutiveFailures = 0;
+            cooldownUntilMs.delete(existing.id);
           }
           importedCount += 1;
         } else if (store.providers.length < MAX_PROVIDERS) {
           store.providers.push(incoming);
           importedCount += 1;
+        } else {
+          skippedCount += 1;
         }
       }
     }
 
     saveStoreImmediate(store);
+
+    // Automatically discover speed & working health of imported providers (ignores static priority)
+    let autoProbeStarted = false;
+    if (isAutoSmartRoutingEnabled() && importedCount > 0) {
+      autoProbeStarted = startBackgroundSmartProbe(sanitizedList);
+    }
+
     res.json({
       ok: true,
       importedProviders: importedCount,
+      skippedProviders: skippedCount,
       totalProviders: store.providers.length,
+      autoSmartRouting: isAutoSmartRoutingEnabled(),
+      autoProbeStarted,
+      probeStatus: smartProbeState,
     });
   } catch (err) {
     res.status(400).json({ error: err.message || "Invalid backup JSON." });

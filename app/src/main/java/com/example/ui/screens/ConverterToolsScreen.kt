@@ -49,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -141,7 +142,6 @@ fun ConverterToolsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .imePadding()
     ) {
         ToolSuiteTopBar(
             title = "Converters",
@@ -193,26 +193,65 @@ private fun CurrencyConverterTab(
     var fromCode by remember { mutableStateOf("USD") }
     var toCode by remember { mutableStateOf("INR") }
     var loading by remember { mutableStateOf(false) }
-    var ratesResult by remember { mutableStateOf<ExchangeRatesResult?>(null) }
+    val ratesCache = remember { mutableStateMapOf<String, ExchangeRatesResult>() }
+    var activeRequestSeq by remember { mutableIntStateOf(0) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var copied by remember { mutableStateOf(false) }
     var pickerMode by remember { mutableStateOf<String?>(null) } // "from" or "to"
     var pickerQuery by remember { mutableStateOf("") }
 
-    fun loadRates(base: String) {
+    // Always prefer exact base table, or fall back to any cached base to avoid flashing wrong numbers
+    val ratesResult = ratesCache[fromCode] ?: ratesCache["USD"] ?: ratesCache.values.firstOrNull()
+
+    fun resolveCrossRate(from: String, to: String): Pair<Double, ExchangeRatesResult>? {
+        if (from == to) {
+            val meta = ratesResult ?: return null
+            return 1.0 to meta
+        }
+        ratesCache[from]?.let { exact ->
+            val r = exact.rates[to]
+            if (r != null && r > 0.0 && r.isFinite()) return r to exact
+        }
+        // Compute mathematically exact cross rate via any cached base table
+        for (table in ratesCache.values) {
+            val rFrom = if (table.base == from) 1.0 else table.rates[from]
+            val rTo = if (table.base == to) 1.0 else table.rates[to]
+            if (rFrom != null && rTo != null && rFrom > 0.0 && rTo > 0.0 && rFrom.isFinite() && rTo.isFinite()) {
+                return (rTo / rFrom) to table
+            }
+        }
+        return null
+    }
+
+    fun loadRates(base: String, force: Boolean = false) {
+        if (!force && ratesCache.containsKey(base)) {
+            errorMsg = null
+            return
+        }
+        val reqSeq = ++activeRequestSeq
         scope.launch {
             loading = true
             errorMsg = null
             when (val res = onFetchRates(base)) {
-                is ApiResult.Success -> ratesResult = res.data
-                is ApiResult.Error -> errorMsg = res.message
+                is ApiResult.Success -> {
+                    ratesCache[base] = res.data
+                    if (reqSeq == activeRequestSeq) errorMsg = null
+                }
+                is ApiResult.Error -> {
+                    if (reqSeq == activeRequestSeq && resolveCrossRate(fromCode, toCode) == null) {
+                        errorMsg = res.message
+                    }
+                }
             }
-            loading = false
+            if (reqSeq == activeRequestSeq) loading = false
         }
     }
 
     LaunchedEffect(fromCode) {
-        if (ratesResult?.base != fromCode) {
+        if (!ratesCache.containsKey(fromCode) && resolveCrossRate(fromCode, toCode) == null) {
+            loadRates(fromCode)
+        } else if (!ratesCache.containsKey(fromCode)) {
+            // Silently refresh exact base table in background without flashing stale errors
             loadRates(fromCode)
         }
     }
@@ -280,7 +319,7 @@ private fun CurrencyConverterTab(
                     ) {
                         items(filteredCurrencies, key = { it.code }) { item ->
                             val isSelected = if (pickerMode == "from") item.code == fromCode else item.code == toCode
-                            val liveRate = ratesResult?.rates?.get(item.code)
+                            val liveRate = resolveCrossRate(fromCode, item.code)?.first
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (isSelected) softTint(CatTealFg, CatTealBg) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -345,8 +384,14 @@ private fun CurrencyConverterTab(
         )
     }
 
-    val parsedAmount = amountText.toDoubleOrNull() ?: 0.0
-    val unitRate = ratesResult?.rates?.get(toCode)
+    val parsedAmount = amountText.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+    val resolvedPair = if (fromCode == toCode) {
+        1.0 to (ratesResult ?: ExchangeRatesResult(fromCode, "Live", emptyMap(), "Live"))
+    } else {
+        resolveCrossRate(fromCode, toCode)
+    }
+    val unitRate = resolvedPair?.first
+    val rateMeta = resolvedPair?.second
     val converted = if (unitRate != null) parsedAmount * unitRate else null
     val toMeta = remember(toCode) { resolveCurrencyMeta(toCode) }
     val fromMeta = remember(fromCode) { resolveCurrencyMeta(fromCode) }
@@ -385,7 +430,7 @@ private fun CurrencyConverterTab(
                                 )
                             }
                             IconButton(
-                                onClick = { loadRates(fromCode) },
+                                onClick = { loadRates(fromCode, force = true) },
                                 modifier = Modifier.testTag("currency_refresh_btn")
                             ) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = "Refresh rates", tint = Color.White)
@@ -398,17 +443,20 @@ private fun CurrencyConverterTab(
                                 Spacer(Modifier.width(10.dp))
                                 Text("Fetching live rates...", color = Color.White, style = MaterialTheme.typography.bodyMedium)
                             }
-                        } else if (converted != null) {
+                        } else if (converted != null && unitRate != null) {
                             val prefix = if (toMeta.symbol == toCode) "" else "${toMeta.symbol} "
+                            val displayConverted = formatCurrencyAmount(converted)
                             Text(
-                                text = "$prefix${String.format(Locale.US, "%,.2f", converted)} $toCode",
+                                text = "$prefix$displayConverted $toCode",
                                 style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
                                 color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.testTag("currency_result_text")
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "1 $fromCode = ${String.format(Locale.US, "%.4f", unitRate)} $toCode • Updated ${ratesResult?.lastUpdated ?: "Live"}",
+                                text = "1 $fromCode = ${formatSmartNumber(unitRate)} $toCode • ${rateMeta?.lastUpdated ?: "Live"}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White.copy(alpha = 0.88f)
                             )
@@ -417,7 +465,7 @@ private fun CurrencyConverterTab(
                                 shape = RoundedCornerShape(50),
                                 color = Color.White.copy(alpha = 0.2f),
                                 onClick = {
-                                    val text = "${String.format(Locale.US, "%.2f", converted)} $toCode"
+                                    val text = "$displayConverted $toCode"
                                     clipboard.setText(AnnotatedString(text))
                                     copied = true
                                 },
@@ -471,8 +519,14 @@ private fun CurrencyConverterTab(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = amountText,
-                        onValueChange = { if (it.length <= 12) { amountText = it; copied = false } },
-                        label = { Text("Amount ($fromCode — ${fromMeta.name})") },
+                        onValueChange = { raw ->
+                            val clean = sanitizeDecimalInput(raw, maxLen = 14)
+                            if (clean != null) {
+                                amountText = clean
+                                copied = false
+                            }
+                        },
+                        label = { Text("Amount ($fromCode — ${fromMeta.name})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         shape = RoundedCornerShape(14.dp),
@@ -504,15 +558,17 @@ private fun CurrencyConverterTab(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(
                             onClick = { pickerMode = "from" },
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("currency_from_all_btn")
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("currency_from_all_btn")
                         ) {
-                            Text("From: $fromCode", fontWeight = FontWeight.Bold)
+                            Text("From: $fromCode", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         IconButton(
                             onClick = {
@@ -528,9 +584,11 @@ private fun CurrencyConverterTab(
                         OutlinedButton(
                             onClick = { pickerMode = "to" },
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("currency_to_all_btn")
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("currency_to_all_btn")
                         ) {
-                            Text("To: $toCode", fontWeight = FontWeight.Bold)
+                            Text("To: $toCode", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
 
@@ -663,7 +721,10 @@ private fun UnitConverterTab(navBottom: androidx.compose.ui.unit.Dp) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = inputStr,
-                        onValueChange = { if (it.length <= 14) inputStr = it },
+                        onValueChange = { raw ->
+                            val clean = sanitizeDecimalInput(raw, maxLen = 14, allowNegative = category == UnitCategory.TEMP)
+                            if (clean != null) inputStr = clean
+                        },
                         label = { Text("Value in ${units[safeFrom].first}") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -773,8 +834,15 @@ private fun AgeAndGstTab(navBottom: androidx.compose.ui.unit.Dp) {
             null
         } else {
             val today = Calendar.getInstance()
-            val dob = Calendar.getInstance().apply { set(y, m - 1, d, 0, 0, 0) }
-            if (dob.after(today)) null else {
+            val dob = Calendar.getInstance().apply {
+                isLenient = false
+                clear()
+                set(Calendar.YEAR, y)
+                set(Calendar.MONTH, m - 1)
+                set(Calendar.DAY_OF_MONTH, d)
+            }
+            val validDate = runCatching { dob.timeInMillis }.isSuccess
+            if (!validDate || dob.after(today)) null else {
                 var years = today.get(Calendar.YEAR) - dob.get(Calendar.YEAR)
                 var months = today.get(Calendar.MONTH) - dob.get(Calendar.MONTH)
                 var days = today.get(Calendar.DAY_OF_MONTH) - dob.get(Calendar.DAY_OF_MONTH)
@@ -933,8 +1001,36 @@ private fun SummaryLine(label: String, value: String, bold: Boolean = false) {
     }
 }
 
+private fun sanitizeDecimalInput(raw: String, maxLen: Int, allowNegative: Boolean = false): String? {
+    if (raw.length > maxLen) return null
+    val filtered = buildString {
+        var seenDot = false
+        raw.forEachIndexed { idx, ch ->
+            when {
+                ch.isDigit() -> append(ch)
+                ch == '.' && !seenDot -> {
+                    seenDot = true
+                    append(ch)
+                }
+                ch == '-' && allowNegative && idx == 0 -> append(ch)
+            }
+        }
+    }
+    return filtered
+}
+
+private fun formatCurrencyAmount(v: Double): String {
+    if (!v.isFinite() || v == 0.0) return "0.00"
+    val absVal = abs(v)
+    return when {
+        absVal >= 0.01 -> String.format(Locale.US, "%,.2f", v)
+        absVal >= 0.0001 -> String.format(Locale.US, "%.4f", v)
+        else -> String.format(Locale.US, "%.6f", v).trimEnd('0').trimEnd('.')
+    }
+}
+
 private fun formatSmartNumber(v: Double): String {
-    if (v == 0.0) return "0"
+    if (!v.isFinite() || v == 0.0) return "0"
     val absVal = abs(v)
     return when {
         absVal >= 1000.0 -> String.format(Locale.US, "%,.2f", v)

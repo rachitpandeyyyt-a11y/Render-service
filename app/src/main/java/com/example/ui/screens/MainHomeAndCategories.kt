@@ -118,7 +118,7 @@ private data class QuickToolPick(
 )
 
 private val QuickToolPicks = listOf(
-    QuickToolPick("qp_unicode", "Unicode KB", "OFFLINE", AppIcons.Keyboard, com.example.ui.theme.CatPurpleFg, com.example.ui.theme.CatPurpleBg, ToolCategoryId.CREATOR, 0),
+    QuickToolPick("qp_fonts", "Stylish Fonts", "OFFLINE", AppIcons.TextFields, com.example.ui.theme.CatPurpleFg, com.example.ui.theme.CatPurpleBg, ToolCategoryId.CREATOR, 0),
     QuickToolPick("qp_emi", "EMI Calc", "OFFLINE", AppIcons.AccountBalance, com.example.ui.theme.CatTealFg, com.example.ui.theme.CatTealBg, ToolCategoryId.FINANCE, 0),
     QuickToolPick("qp_level", "Bubble Level", "OFFLINE", AppIcons.Straighten, com.example.ui.theme.CatOrangeFg, com.example.ui.theme.CatOrangeBg, ToolCategoryId.POCKET, 0),
     QuickToolPick("qp_currency", "Currency", "LIVE", AppIcons.CurrencyDollar, com.example.ui.theme.CatTealFg, com.example.ui.theme.CatTealBg, ToolCategoryId.CONVERTER, 0),
@@ -142,29 +142,24 @@ fun HomeScreen(
     searchQuery: String,
     hasUnreadNotifications: Boolean,
     dailyChatLimit: Int = 25,
-    dailyImgLimit: Int = 5,
     announcementBanner: String = "",
     onSearchChange: (String) -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenPremium: () -> Unit,
     onOpenChat: () -> Unit,
-    onOpenImageGen: () -> Unit,
     onViewAllTools: () -> Unit,
     onOpenCategory: (ToolCategoryId, Int) -> Unit
 ) {
     val greeting = remember { greetingForCurrentHour() }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val aiSearchMatches = remember(searchQuery) {
+    val aiSearchMatches = remember(searchQuery, dailyChatLimit) {
         val q = searchQuery.trim().lowercase()
         if (q.isEmpty()) emptyList()
         else buildList {
-            if ("rojkit chat".contains(q) || "ai chat".contains(q) || "assistant".contains(q) || q == "ai") {
+            if ("rojkit chat".contains(q) || "ai chat".contains(q) || "assistant".contains(q) || "chatbot".contains(q) || q == "ai") {
                 add(Triple("ai_chat", "RojKit Chat", "Smart AI assistant • $dailyChatLimit / day"))
-            }
-            if ("ai image gen".contains(q) || "image generator".contains(q) || "text to hd artwork".contains(q) || "ai art".contains(q) || q == "ai") {
-                add(Triple("ai_img", "AI Image Gen", "Text to HD artwork • $dailyImgLimit / day"))
             }
         }
     }
@@ -219,7 +214,6 @@ fun HomeScreen(
                     keyboardController?.hide()
                     val firstAi = aiSearchMatches.firstOrNull()?.first
                     if (firstAi == "ai_chat") onOpenChat()
-                    else if (firstAi == "ai_img") onOpenImageGen()
                     else searchResults.firstOrNull()?.let { onOpenCategory(it.category, it.tabIndex) }
                 }
             )
@@ -239,13 +233,12 @@ fun HomeScreen(
                 key = { "search_ai_${it.first}" },
                 contentType = { "search_ai_result" }
             ) { (id, title, subtitle) ->
-                val isChat = id == "ai_chat"
                 RojCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("search_result_$id"),
                     cornerRadius = 18.dp,
-                    onClick = if (isChat) onOpenChat else onOpenImageGen
+                    onClick = onOpenChat
                 ) {
                     Row(
                         modifier = Modifier
@@ -254,9 +247,9 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconBadge3D(
-                            icon = if (isChat) AppIcons.AutoAwesome else AppIcons.AutoFixHigh,
-                            fgColor = if (isChat) RojPurple else Color(0xFFD81B60),
-                            bgColor = if (isChat) RojPurpleSoft else Color(0xFFFCE4EC),
+                            icon = AppIcons.AutoAwesome,
+                            fgColor = RojPurple,
+                            bgColor = RojPurpleSoft,
                             size = 46.dp,
                             cornerRadius = 14.dp,
                             iconSize = 22.dp,
@@ -337,11 +330,9 @@ fun HomeScreen(
         }
 
         item(key = "home_ai_studio_row", contentType = "ai_studio") {
-            HomeAiStudioRow(
+            HomeAiChatCard(
                 dailyChatLimit = dailyChatLimit,
-                dailyImgLimit = dailyImgLimit,
-                onOpenChat = onOpenChat,
-                onOpenImageGen = onOpenImageGen
+                onOpenChat = onOpenChat
             )
         }
 
@@ -803,42 +794,45 @@ private fun HomeSearchBar(
 }
 
 @Composable
-private fun HomeAiStudioRow(
+private fun HomeAiChatCard(
     dailyChatLimit: Int,
-    dailyImgLimit: Int,
-    onOpenChat: () -> Unit,
-    onOpenImageGen: () -> Unit
+    onOpenChat: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    RojCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_ai_chat_card"),
+        cornerRadius = 22.dp,
+        onClick = onOpenChat
     ) {
-        RojCard(
+        Row(
             modifier = Modifier
-                .weight(1f)
-                .testTag("home_ai_chat_card"),
-            cornerRadius = 20.dp,
-            onClick = onOpenChat
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp)
-            ) {
+            IconBadge3D(
+                icon = AppIcons.AutoAwesome,
+                fgColor = RojPurple,
+                bgColor = RojPurpleSoft,
+                size = 50.dp,
+                cornerRadius = 16.dp,
+                iconSize = 24.dp,
+                contentDescription = "RojKit Chat",
+                useSolidGradient = true
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    IconBadge3D(
-                        icon = AppIcons.AutoAwesome,
-                        fgColor = RojPurple,
-                        bgColor = RojPurpleSoft,
-                        size = 44.dp,
-                        cornerRadius = 15.dp,
-                        iconSize = 22.dp,
-                        contentDescription = "RojKit Chat",
-                        useSolidGradient = true
+                    Text(
+                        text = "RojKit Chat",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Surface(
                         shape = ShapePill,
@@ -851,88 +845,26 @@ private fun HomeAiStudioRow(
                                 fontWeight = FontWeight.Bold
                             ),
                             color = RojPurple,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                 }
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = "RojKit Chat",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "Smart AI assistant",
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    text = "Smart AI assistant with Markdown, code & emojis",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-        }
-
-        RojCard(
-            modifier = Modifier
-                .weight(1f)
-                .testTag("home_ai_image_gen_card"),
-            cornerRadius = 20.dp,
-            onClick = onOpenImageGen
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconBadge3D(
-                        icon = AppIcons.AutoFixHigh,
-                        fgColor = Color(0xFFD81B60),
-                        bgColor = Color(0xFFFCE4EC),
-                        size = 44.dp,
-                        cornerRadius = 15.dp,
-                        iconSize = 22.dp,
-                        contentDescription = "AI Image Generator",
-                        useSolidGradient = true
-                    )
-                    Surface(
-                        shape = ShapePill,
-                        color = softTint(Color(0xFFD81B60), Color(0xFFFCE4EC))
-                    ) {
-                        Text(
-                            text = "$dailyImgLimit / day",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = Color(0xFFD81B60),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = "AI Image Gen",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "Text to HD artwork",
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                contentDescription = "Open chat",
+                tint = RojPurple,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
@@ -1069,8 +1001,7 @@ fun CategoriesScreen(
     favoriteIds: List<String>,
     onToggleFavorite: (String) -> Unit,
     onOpenCategory: (ToolCategoryId, Int) -> Unit,
-    onOpenChat: () -> Unit = {},
-    onOpenImageGen: () -> Unit = {}
+    onOpenChat: () -> Unit = {}
 ) {
     var selectedCategory by remember { mutableStateOf<ToolCategoryId?>(null) }
 
@@ -1100,7 +1031,7 @@ fun CategoriesScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "${ToolCatalog.allSubTools.size + 2} utilities across AI Studio & ${ToolCategoryId.entries.size} suites",
+                    text = "${ToolCatalog.allSubTools.size + 1} utilities across AI Chat & ${ToolCategoryId.entries.size} suites",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1168,96 +1099,57 @@ fun CategoriesScreen(
                             modifier = Modifier.weight(1f)
                         )
                         Text(
-                            text = "2 tools",
+                            text = "1 tool",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    RojCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("cat_ai_chat_card"),
+                        cornerRadius = 18.dp,
+                        onClick = onOpenChat
                     ) {
-                        RojCard(
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .testTag("cat_ai_chat_card"),
-                            cornerRadius = 18.dp,
-                            onClick = onOpenChat
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                IconBadge3D(
-                                    icon = AppIcons.AutoAwesome,
-                                    fgColor = RojPurple,
-                                    bgColor = RojPurpleSoft,
-                                    size = 40.dp,
-                                    cornerRadius = 13.dp,
-                                    iconSize = 20.dp,
-                                    contentDescription = "RojKit Chat",
-                                    useSolidGradient = true
+                            IconBadge3D(
+                                icon = AppIcons.AutoAwesome,
+                                fgColor = RojPurple,
+                                bgColor = RojPurpleSoft,
+                                size = 44.dp,
+                                cornerRadius = 14.dp,
+                                iconSize = 21.dp,
+                                contentDescription = "RojKit Chat",
+                                useSolidGradient = true
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "RojKit Chat",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = "RojKit Chat",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "AI assistant",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                        RojCard(
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("cat_ai_image_gen_card"),
-                            cornerRadius = 18.dp,
-                            onClick = onOpenImageGen
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                IconBadge3D(
-                                    icon = AppIcons.AutoFixHigh,
-                                    fgColor = Color(0xFFD81B60),
-                                    bgColor = Color(0xFFFCE4EC),
-                                    size = 40.dp,
-                                    cornerRadius = 13.dp,
-                                    iconSize = 20.dp,
-                                    contentDescription = "AI Image Gen",
-                                    useSolidGradient = true
+                                Text(
+                                    text = "Smart AI assistant with Markdown & emojis",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = "AI Image Gen",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "HD artwork",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                }
                             }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = "Open",
+                                tint = RojPurple,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }

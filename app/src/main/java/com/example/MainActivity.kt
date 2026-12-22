@@ -17,28 +17,27 @@ import com.example.ui.theme.RojKitTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val systemNight = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+            statusBarStyle = if (systemNight) SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+            navigationBarStyle = if (systemNight) SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
         )
         setContent {
             val vm: RojKitViewModel = viewModel()
             val isDarkTheme by vm.isDarkTheme.collectAsStateWithLifecycle()
-            val lastAppliedDark = androidx.compose.runtime.remember { booleanArrayOf(false) }
+            val lastAppliedDark = androidx.compose.runtime.remember { booleanArrayOf(systemNight) }
             LaunchedEffect(isDarkTheme) {
                 if (isDarkTheme != lastAppliedDark[0]) {
                     lastAppliedDark[0] = isDarkTheme
-                    if (isDarkTheme) {
-                        enableEdgeToEdge(
-                            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
-                            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                        )
-                    } else {
-                        enableEdgeToEdge(
-                            statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
-                            navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-                        )
-                    }
+                    enableEdgeToEdge(
+                        statusBarStyle = if (isDarkTheme) SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                        else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+                        navigationBarStyle = if (isDarkTheme) SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                        else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    )
                 }
             }
             RojKitTheme(darkTheme = isDarkTheme) {

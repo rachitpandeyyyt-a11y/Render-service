@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+    <!-- Inset strictly inside Android 12+ circular safe zone (radius ~96 around 144,144) -->
+    <!-- Soft outer glow -->
+    <path
+        android:fillColor="#186C5CE7"
+        android:pathData="M144,68 A76,76 0 1,1 143.99,68 Z" />
+    <!-- 3D bottom lip -->
+    <path
+        android:fillColor="#FF3D2AB5"
+        android:pathData="M114,98 L174,98 A24,24 0 0 1 198,122 L198,176 A24,24 0 0 1 174,200 L114,200 A24,24 0 0 1 90,176 L90,122 A24,24 0 0 1 114,98 Z" />
+    <!-- Gradient squircle face -->
+    <path
+        android:pathData="M114,88 L174,88 A24,24 0 0 1 198,112 L198,166 A24,24 0 0 1 174,190 L114,190 A24,24 0 0 1 90,166 L90,112 A24,24 0 0 1 114,88 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="90"
+                android:startY="88"
+                android:endX="198"
+                android:endY="190"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FF8C7DFF" />
+                <item android:offset="0.5" android:color="#FF6C5CE7" />
+                <item android:offset="1.0" android:color="#FF4C3AD1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Glossy top highlight -->
+    <path
+        android:fillColor="#2EFFFFFF"
+        android:pathData="M114,90 L174,90 A22,22 0 0 1 196,112 L196,120 Q144,134 92,120 L92,112 A22,22 0 0 1 114,90 Z" />
+    <!-- Crisp white bolt -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M150,104 L124,142 L142,142 L136,174 L165,134 L147,134 Z" />
+    <!-- Gold accent spark -->
+    <path
+        android:fillColor="#FFFFD166"
+        android:pathData="M174,104 L176.5,109.5 L182,112 L176.5,114.5 L174,120 L171.5,114.5 L166,112 L171.5,109.5 Z" />
+</vector>

@@ -7,16 +7,9 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AiChatRepository
-import com.example.data.AiImageGenService
 import com.example.data.AlarmEntity
 import com.example.data.ApiResult
 import com.example.data.BgRemoverService
-import com.example.data.GeneratedImageItem
-import com.example.data.ImgGenAspectRatio
-import com.example.data.ImgGenQuotaState
-import com.example.data.ImgGenResult
-import com.example.data.ImgGenServiceException
-import com.example.data.ImgGenStyle
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import com.example.data.CalcHistoryEntity
@@ -104,14 +97,10 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     val publicToolsApi by lazy(LazyThreadSafetyMode.NONE) { PublicToolsApiService() }
     val chatRepo: AiChatRepository by lazy(LazyThreadSafetyMode.NONE) { KeylessMultiProviderChatRepository() }
     val bgRemoverService by lazy(LazyThreadSafetyMode.NONE) { BgRemoverService() }
-    val aiImageGenService by lazy(LazyThreadSafetyMode.NONE) { AiImageGenService() }
 
     private val _dailyChatLimit = MutableStateFlow(25)
     val dailyChatLimitFlow: StateFlow<Int> = _dailyChatLimit.asStateFlow()
     val dailyChatLimit: Int get() = _dailyChatLimit.value
-
-    private val _dailyImgLimit = MutableStateFlow(5)
-    val dailyImgLimitFlow: StateFlow<Int> = _dailyImgLimit.asStateFlow()
 
     private val _maxChatChars = MutableStateFlow(4000)
     val maxChatCharsFlow: StateFlow<Int> = _maxChatChars.asStateFlow()
@@ -267,103 +256,6 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     private val _chatError = MutableStateFlow<String?>(null)
     val chatError: StateFlow<String?> = _chatError.asStateFlow()
 
-    private val _imgGenQuota = MutableStateFlow(ImgGenQuotaState())
-    val imgGenQuota: StateFlow<ImgGenQuotaState> = _imgGenQuota.asStateFlow()
-
-    private val _imgGenGenerating = MutableStateFlow(false)
-    val imgGenGenerating: StateFlow<Boolean> = _imgGenGenerating.asStateFlow()
-
-    private val _imgGenError = MutableStateFlow<String?>(null)
-    val imgGenError: StateFlow<String?> = _imgGenError.asStateFlow()
-
-    private val _imgGenHistory = MutableStateFlow<List<GeneratedImageItem>>(emptyList())
-    val imgGenHistory: StateFlow<List<GeneratedImageItem>> = _imgGenHistory.asStateFlow()
-
-    fun clearImgGenError() {
-        _imgGenError.value = null
-    }
-
-    fun refreshImgGenStatus() {
-        val user = currentUser.value
-        if (user == null) {
-            _imgGenQuota.value = ImgGenQuotaState()
-            _imgGenError.value = null
-            return
-        }
-        viewModelScope.launch {
-            val deviceId = resolveDeviceId()
-            aiImageGenService.fetchStatus(deviceId)
-                .onSuccess { serverQuota ->
-                    _imgGenQuota.value = serverQuota
-                    _dailyImgLimit.value = serverQuota.limit
-                }
-                .onFailure { err ->
-                    if (err is ImgGenServiceException && err.code == "DEVICE_LOCKED") {
-                        forceRejectSignIn(err.message)
-                        return@launch
-                    }
-                    if (err is ImgGenServiceException && err.code == "BANNED") {
-                        _imgGenError.value = err.message
-                    }
-                }
-        }
-    }
-
-    fun generateAiImage(
-        prompt: String,
-        style: ImgGenStyle,
-        aspect: ImgGenAspectRatio,
-        onSuccess: (GeneratedImageItem) -> Unit
-    ) {
-        if (_imgGenGenerating.value) return
-        val user = currentUser.value
-        if (user == null) {
-            _imgGenError.value = "Please sign in with Google to generate images."
-            return
-        }
-        val clean = prompt.trim()
-        if (clean.length < 3) {
-            _imgGenError.value = "Please describe what you want to create (min 3 characters)."
-            return
-        }
-        _imgGenError.value = null
-        _imgGenGenerating.value = true
-        viewModelScope.launch {
-            try {
-                val deviceId = resolveDeviceId()
-                when (val result = aiImageGenService.generateImage(clean, style, aspect, deviceId)) {
-                    is ImgGenResult.Success -> {
-                        _imgGenQuota.value = result.quota
-                        _dailyImgLimit.value = result.quota.limit
-                        _imgGenHistory.value = (listOf(result.item) + _imgGenHistory.value).take(6)
-                        onSuccess(result.item)
-                    }
-                    is ImgGenResult.LimitReached -> {
-                        _imgGenQuota.value = result.quota
-                        _dailyImgLimit.value = result.quota.limit
-                        _imgGenError.value = result.message
-                    }
-                    is ImgGenResult.DeviceLocked -> {
-                        forceRejectSignIn(result.message)
-                    }
-                    is ImgGenResult.Banned -> {
-                        _imgGenError.value = result.message
-                    }
-                    is ImgGenResult.Error -> {
-                        result.quota?.let { _imgGenQuota.value = it }
-                        _imgGenError.value = result.message
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _imgGenError.value = "Could not generate image: ${e.message ?: "Please retry."}"
-            } finally {
-                _imgGenGenerating.value = false
-            }
-        }
-    }
-
     private suspend fun resolveDeviceId(): String {
         cachedDeviceId?.let { return it }
         val androidId = Settings.Secure.getString(
@@ -465,7 +357,6 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                 val currentLimit = remote?.dailyLimit ?: _dailyChatLimit.value
                 if (remote != null) {
                     _dailyChatLimit.value = remote.dailyLimit
-                    _dailyImgLimit.value = remote.imgGenLimitPerAccount
                     _maxChatChars.value = remote.maxPromptChars
                     _maintenanceMode.value = remote.maintenanceMode
                     _announcementBanner.value = remote.announcementText
@@ -596,9 +487,6 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     fun onUserSignedOut() {
         _proxyUsedToday.value = null
         _proxyDateKey.value = ""
-        _imgGenQuota.value = ImgGenQuotaState()
-        _imgGenError.value = null
-        _imgGenHistory.value = emptyList()
         viewModelScope.launch { prefsRepo.clearProxyChatUsage() }
         clearChat()
     }

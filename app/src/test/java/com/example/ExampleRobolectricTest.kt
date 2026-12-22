@@ -34,7 +34,7 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `home screen renders ai studio and new tools`() {
+  fun `home screen renders ai chat and all 15 suites without image gen`() {
     composeRule.setContent {
       RojKitTheme(darkTheme = false) {
         HomeScreen(
@@ -45,15 +45,13 @@ class ExampleRobolectricTest {
           onOpenSettings = {},
           onOpenPremium = {},
           onOpenChat = {},
-          onOpenImageGen = {},
           onViewAllTools = {},
           onOpenCategory = { _, _ -> }
         )
       }
     }
     composeRule.onNodeWithTag("home_ai_chat_card").assertIsDisplayed()
-    composeRule.onNodeWithTag("home_ai_image_gen_card").assertIsDisplayed()
-    composeRule.onNodeWithText("AI Image Gen").assertIsDisplayed()
+    composeRule.onNodeWithText("RojKit Chat").assertIsDisplayed()
     composeRule.onNodeWithTag("home_lazy_column").performScrollToNode(
       hasTestTag("grid_tool_pocket")
     )
@@ -63,28 +61,27 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `home search and categories screen expose ai image gen`() {
+  fun `home search exposes ai chat`() {
     composeRule.setContent {
       RojKitTheme(darkTheme = false) {
         HomeScreen(
-          searchQuery = "AI Image",
+          searchQuery = "AI Chat",
           hasUnreadNotifications = false,
           onSearchChange = {},
           onOpenNotifications = {},
           onOpenSettings = {},
           onOpenPremium = {},
           onOpenChat = {},
-          onOpenImageGen = {},
           onViewAllTools = {},
           onOpenCategory = { _, _ -> }
         )
       }
     }
-    composeRule.onNodeWithTag("search_result_ai_img").assertIsDisplayed()
+    composeRule.onNodeWithTag("search_result_ai_chat").assertIsDisplayed()
   }
 
   @Test
-  fun `categories screen renders ai studio cards`() {
+  fun `categories screen renders ai chat card`() {
     composeRule.setContent {
       RojKitTheme(darkTheme = false) {
         CategoriesScreen(
@@ -95,11 +92,10 @@ class ExampleRobolectricTest {
       }
     }
     composeRule.onNodeWithTag("cat_ai_chat_card").assertIsDisplayed()
-    composeRule.onNodeWithTag("cat_ai_image_gen_card").assertIsDisplayed()
   }
 
   @Test
-  fun `text studio renders custom in-app unicode keyboard`() {
+  fun `text studio renders stylish fonts converter`() {
     composeRule.setContent {
       RojKitTheme(darkTheme = false) {
         TextStudioScreen(
@@ -110,6 +106,6 @@ class ExampleRobolectricTest {
         )
       }
     }
-    composeRule.onNodeWithTag("in_app_unicode_keyboard").assertIsDisplayed()
+    composeRule.onNodeWithTag("stylish_fonts_input").assertIsDisplayed()
   }
 }

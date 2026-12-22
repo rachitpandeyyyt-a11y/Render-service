@@ -1,28 +1,11 @@
 package com.example.ui
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,14 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -53,13 +28,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.example.R
 import com.example.model.ToolCategoryId
 import com.example.ui.components.ChatAuthGateScreen
 import com.example.ui.components.MainTab
 import com.example.ui.components.RojKitBottomBar
+import com.example.ui.components.RojKitGlobalKeyboardHost
 import com.example.ui.screens.AiChatScreen
-import com.example.ui.screens.AiImageGenScreen
 import com.example.ui.screens.CalculatorScreen
 import com.example.ui.screens.CategoriesScreen
 import com.example.ui.screens.ConverterToolsScreen
@@ -83,13 +57,10 @@ import com.example.ui.screens.TimeToolsScreen
 import com.example.ui.screens.WeatherToolsScreen
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.CatRedFg
-import com.example.ui.theme.RojPurple
-import com.example.ui.theme.RojPurpleSoft
 import kotlinx.coroutines.delay
 
 private const val ROUTE_PREMIUM = "screen_premium"
 private const val ROUTE_AI_CHAT = "screen_ai_chat"
-private const val ROUTE_AI_IMAGE_GEN = "screen_ai_image_gen"
 
 @Composable
 fun RojKitApp(vm: RojKitViewModel) {
@@ -102,12 +73,9 @@ fun RojKitApp(vm: RojKitViewModel) {
     val deviceLockError by vm.deviceLockError.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // Restore session & background live config off the initial frame critical path
-    var showSplashOverlay by remember { mutableStateOf(true) }
+    // Background live config off the initial frame critical path
     LaunchedEffect(Unit) {
-        delay(520L)
-        showSplashOverlay = false
-        delay(380L)
+        delay(900L)
         vm.refreshLiveUpdates(force = false)
     }
 
@@ -184,52 +152,49 @@ fun RojKitApp(vm: RojKitViewModel) {
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        NavHost(
-            navController = navController,
-            startDestination = MainTab.HOME.route,
-            modifier = Modifier.fillMaxSize(),
-            enterTransition = { EnterTransition.None },
-            exitTransition = { ExitTransition.None },
-            popEnterTransition = { EnterTransition.None },
-            popExitTransition = { ExitTransition.None }
-        ) {
-            composable(MainTab.HOME.route) {
-                val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
-                val hasUnread by vm.hasUnreadNotifications.collectAsStateWithLifecycle()
-                val dailyChatLimit by vm.dailyChatLimitFlow.collectAsStateWithLifecycle()
-                val dailyImgLimit by vm.dailyImgLimitFlow.collectAsStateWithLifecycle()
-                val announcementBanner by vm.announcementBanner.collectAsStateWithLifecycle()
-                HomeScreen(
-                    searchQuery = searchQuery,
-                    hasUnreadNotifications = hasUnread,
-                    dailyChatLimit = dailyChatLimit,
-                    dailyImgLimit = dailyImgLimit,
-                    announcementBanner = announcementBanner,
-                    onSearchChange = vm::updateSearchQuery,
-                    onOpenNotifications = {
-                        showNotifications = true
-                        vm.refreshLiveUpdates(force = true)
-                    },
-                    onOpenSettings = { navigateTab(MainTab.PROFILE) },
-                    onOpenPremium = { navController.navigate(ROUTE_PREMIUM) { launchSingleTop = true } },
-                    onOpenChat = { navController.navigate(ROUTE_AI_CHAT) { launchSingleTop = true } },
-                    onOpenImageGen = { navController.navigate(ROUTE_AI_IMAGE_GEN) { launchSingleTop = true } },
-                    onViewAllTools = { navigateTab(MainTab.CATEGORIES) },
-                    onOpenCategory = openCategory
-                )
-            }
+    RojKitGlobalKeyboardHost {
+        Box(modifier = Modifier.fillMaxSize()) {
+            NavHost(
+                navController = navController,
+                startDestination = MainTab.HOME.route,
+                modifier = Modifier.fillMaxSize(),
+                enterTransition = { EnterTransition.None },
+                exitTransition = { ExitTransition.None },
+                popEnterTransition = { EnterTransition.None },
+                popExitTransition = { ExitTransition.None }
+            ) {
+                composable(MainTab.HOME.route) {
+                    val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
+                    val hasUnread by vm.hasUnreadNotifications.collectAsStateWithLifecycle()
+                    val dailyChatLimit by vm.dailyChatLimitFlow.collectAsStateWithLifecycle()
+                    val announcementBanner by vm.announcementBanner.collectAsStateWithLifecycle()
+                    HomeScreen(
+                        searchQuery = searchQuery,
+                        hasUnreadNotifications = hasUnread,
+                        dailyChatLimit = dailyChatLimit,
+                        announcementBanner = announcementBanner,
+                        onSearchChange = vm::updateSearchQuery,
+                        onOpenNotifications = {
+                            showNotifications = true
+                            vm.refreshLiveUpdates(force = true)
+                        },
+                        onOpenSettings = { navigateTab(MainTab.PROFILE) },
+                        onOpenPremium = { navController.navigate(ROUTE_PREMIUM) { launchSingleTop = true } },
+                        onOpenChat = { navController.navigate(ROUTE_AI_CHAT) { launchSingleTop = true } },
+                        onViewAllTools = { navigateTab(MainTab.CATEGORIES) },
+                        onOpenCategory = openCategory
+                    )
+                }
 
-            composable(MainTab.CATEGORIES.route) {
-                val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
-                CategoriesScreen(
-                    favoriteIds = favoriteIds,
-                    onToggleFavorite = vm::toggleFavorite,
-                    onOpenCategory = openCategory,
-                    onOpenChat = { navController.navigate(ROUTE_AI_CHAT) { launchSingleTop = true } },
-                    onOpenImageGen = { navController.navigate(ROUTE_AI_IMAGE_GEN) { launchSingleTop = true } }
-                )
-            }
+                composable(MainTab.CATEGORIES.route) {
+                    val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
+                    CategoriesScreen(
+                        favoriteIds = favoriteIds,
+                        onToggleFavorite = vm::toggleFavorite,
+                        onOpenCategory = openCategory,
+                        onOpenChat = { navController.navigate(ROUTE_AI_CHAT) { launchSingleTop = true } }
+                    )
+                }
 
             composable(MainTab.FAVORITES.route) {
                 val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
@@ -326,32 +291,6 @@ fun RojKitApp(vm: RojKitViewModel) {
                         )
                     }
                 }
-            }
-
-            composable(ROUTE_AI_IMAGE_GEN) {
-                val currentUser by vm.currentUser.collectAsStateWithLifecycle()
-                val prefs by vm.preferences.collectAsStateWithLifecycle()
-                val imgQuota by vm.imgGenQuota.collectAsStateWithLifecycle()
-                val imgGenerating by vm.imgGenGenerating.collectAsStateWithLifecycle()
-                val imgError by vm.imgGenError.collectAsStateWithLifecycle()
-                val imgHistory by vm.imgGenHistory.collectAsStateWithLifecycle()
-                LaunchedEffect(currentUser?.uid) {
-                    vm.refreshImgGenStatus()
-                }
-                AiImageGenScreen(
-                    currentUser = currentUser,
-                    quota = imgQuota,
-                    isGenerating = imgGenerating,
-                    errorMessage = imgError,
-                    history = imgHistory,
-                    boundEmailMasked = prefs.boundEmailMasked,
-                    onSignedIn = vm::onUserSignedIn,
-                    onRefreshQuota = vm::refreshImgGenStatus,
-                    onDismissError = vm::clearImgGenError,
-                    onGenerate = vm::generateAiImage,
-                    onSaveToGallery = vm.bgRemoverService::saveBitmapToGallery,
-                    onBack = safePopBack
-                )
             }
 
             composable(
@@ -625,94 +564,6 @@ fun RojKitApp(vm: RojKitViewModel) {
                 )
             }
         }
-
-        AnimatedVisibility(
-            visible = showSplashOverlay,
-            exit = fadeOut(animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing))
-        ) {
-            RojKitBrandSplashOverlay()
-        }
     }
-}
-
-@Composable
-private fun RojKitBrandSplashOverlay() {
-    val logoScale = remember { Animatable(0.88f) }
-    val textAlpha = remember { Animatable(0f) }
-
-    LaunchedEffect(Unit) {
-        logoScale.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
-        )
-    }
-    LaunchedEffect(Unit) {
-        textAlpha.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 320, delayMillis = 90)
-        )
-    }
-
-    val bgColor = MaterialTheme.colorScheme.background
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        bgColor,
-                        RojPurpleSoft.copy(alpha = 0.22f),
-                        bgColor
-                    )
-                )
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Image(
-                painter = painterResource(id = R.drawable.ic_launch_mark),
-                contentDescription = "RojKit logo",
-                modifier = Modifier
-                    .size(124.dp)
-                    .scale(logoScale.value)
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = "RojKit",
-                fontSize = 30.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = (-0.5).sp,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.alpha(textAlpha.value)
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = RojPurple.copy(alpha = 0.12f),
-                modifier = Modifier.alpha(textAlpha.value)
-            ) {
-                Text(
-                    text = "AI Studio • 15 Tool Suites",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = RojPurple,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
-                )
-            }
-        }
-        Text(
-            text = "Built for speed • Online & Offline",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 28.dp)
-                .alpha(textAlpha.value)
-        )
     }
 }
