@@ -168,11 +168,13 @@
       const meta = makeEl("div", "provider-meta");
 
       const titleRow = makeEl("div", "provider-title");
-      if (autoSmartRoutingEnabled && p.autoRank) {
+      if (p.pinned && p.enabled && !p.coolingDownUntil) {
+        titleRow.appendChild(makeEl("span", "badge badge-ok", "★ #1 Pinned"));
+      } else if (autoSmartRoutingEnabled && p.autoRank) {
         titleRow.appendChild(makeEl("span", "badge badge-ok", `#${p.autoRank} Auto`));
       }
       titleRow.appendChild(makeEl("span", "", p.name));
-      titleRow.appendChild(makeEl("span", "badge", `P${p.priority}${autoSmartRoutingEnabled ? " (ignored)" : ""}`));
+      titleRow.appendChild(makeEl("span", "badge", `P${p.priority}${autoSmartRoutingEnabled && !p.pinned ? " (ignored)" : ""}`));
       if (p.model) titleRow.appendChild(makeEl("span", "badge", p.model));
       if (p.hasApiKey) {
         const coolNote = p.coolingKeyCount > 0 ? ` • ${p.coolingKeyCount} cooling` : "";
@@ -184,6 +186,8 @@
         titleRow.appendChild(makeEl("span", "badge badge-warn", "Disabled"));
       } else if (p.coolingDownUntil) {
         titleRow.appendChild(makeEl("span", "badge badge-err", "Cooldown"));
+      } else if (p.pinned && p.avgLatencyMs) {
+        titleRow.appendChild(makeEl("span", "badge badge-ok", `Primary ${p.avgLatencyMs}ms`));
       } else if (p.smartLabel === "Fast" || p.smartLabel === "Healthy") {
         const lat = p.avgLatencyMs ?? p.lastLatencyMs ?? "?";
         titleRow.appendChild(makeEl("span", "badge badge-ok", `${p.smartLabel} ${lat}ms`));
@@ -210,6 +214,24 @@
       meta.append(titleRow, urlLine, statsLine);
 
       const actions = makeEl("div", "provider-actions");
+
+      const pinBtn = makeEl("button", p.pinned ? "btn btn-success btn-sm" : "btn btn-outline btn-sm", p.pinned ? "Unpin" : "Pin #1");
+      pinBtn.type = "button";
+      pinBtn.addEventListener("click", async () => {
+        try {
+          await apiFetch(`/api/admin/providers/${encodeURIComponent(p.id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ pinned: !p.pinned }),
+          });
+          showToast(
+            !p.pinned ? `${p.name} pinned as #1 Primary (checked first!).` : `${p.name} unpinned (back to auto-ranking).`,
+            "ok"
+          );
+          await loadProviders();
+        } catch (err) {
+          showToast(err.message, "err");
+        }
+      });
 
       const toggleBtn = makeEl("button", p.enabled ? "btn btn-outline btn-sm" : "btn btn-success btn-sm", p.enabled ? "Disable" : "Enable");
       toggleBtn.type = "button";
@@ -268,7 +290,7 @@
         }
       });
 
-      actions.append(toggleBtn, testBtn, editBtn, deleteBtn);
+      actions.append(pinBtn, toggleBtn, testBtn, editBtn, deleteBtn);
       item.append(meta, actions);
       list.appendChild(item);
     }
@@ -333,7 +355,7 @@
     const hint = $("providerOrderHint");
     if (hint) {
       hint.textContent = autoSmartRoutingEnabled
-        ? "Auto Smart-Routing is ON — ranked automatically by live speed & reliability (backup priorities are kept safely, no manual sorting needed)."
+        ? "Auto Smart-Routing is ON — Pinned (#1) providers are ALWAYS tried first, then remaining providers are auto-ranked by live speed & reliability."
         : "Auto Smart-Routing is OFF — providers run in manual Priority order (lower number first).";
     }
     updateProbeBanner(data.probeStatus || null);
@@ -360,6 +382,7 @@
       }
       const clearEl = $("editClearKey");
       if (clearEl) clearEl.checked = false;
+      if ($("editProvPinned")) $("editProvPinned").checked = Boolean(p.pinned);
       $("editProvEnabled").checked = Boolean(p.enabled);
       $("editProvKeyHint").textContent = p.hasApiKey
         ? `Saved (${p.keyCount || 1}): ${Array.isArray(p.apiKeysMasked) ? p.apiKeysMasked.join(", ") : p.apiKeyMasked} (source: ${p.apiKeySource})`
@@ -985,6 +1008,7 @@
         model: $("editProvModel").value.trim(),
         temperature: tempRaw === "" ? null : Number(tempRaw),
         clearApiKey: clearKey,
+        pinned: $("editProvPinned") ? $("editProvPinned").checked : undefined,
         enabled: $("editProvEnabled").checked,
       };
       if (prioRaw !== "" && Number.isFinite(Number(prioRaw))) {

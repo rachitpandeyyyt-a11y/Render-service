@@ -803,8 +803,22 @@ function recordProviderFailure(provider, statusCode, latencyMs, errorText) {
   provider.failureCount = (Number(provider.failureCount) || 0) + 1;
 }
 
+function isDefaultPinnedAiHub(p) {
+  if (!p || typeof p !== "object") return false;
+  const nameLower = String(p.name || "").trim().toLowerCase();
+  const urlLower = String(p.baseUrl || "").trim().toLowerCase();
+  return nameLower === "ai hub" || urlLower.includes("busboy-entourage-stiffness.ngrok-free.dev");
+}
+
+function isProviderPinned(p) {
+  if (!p || typeof p !== "object") return false;
+  if (typeof p.pinned === "boolean") return p.pinned;
+  return isDefaultPinnedAiHub(p);
+}
+
 function computeSmartProviderRank(p, now = Date.now()) {
   const manualPriority = Number(p.priority) || 0;
+  const pinned = isProviderPinned(p);
   const successes = Number(p.successCount) || 0;
   const failures = Number(p.failureCount) || 0;
   const totalAttempts = successes + failures;
@@ -827,6 +841,7 @@ function computeSmartProviderRank(p, now = Date.now()) {
       tier: 9,
       score: Number.MAX_SAFE_INTEGER,
       label: "Disabled",
+      pinned,
       avgLatencyMs,
       successRate,
       consecutiveFailures,
@@ -840,11 +855,27 @@ function computeSmartProviderRank(p, now = Date.now()) {
       tier: 3,
       score: cooldownUntil,
       label: "Cooldown",
+      pinned,
       avgLatencyMs,
       successRate,
       consecutiveFailures,
       inCooldown: true,
       cooldownUntil,
+    };
+  }
+
+  // Pinned primary provider(s) are always tried first ahead of auto-ranked fallbacks
+  if (pinned) {
+    return {
+      tier: -1,
+      score: Math.round((manualPriority * 1000 + (avgLatencyMs || 0) * 0.01) * 100) / 100,
+      label: "Pinned",
+      pinned: true,
+      avgLatencyMs,
+      successRate,
+      consecutiveFailures,
+      inCooldown: false,
+      cooldownUntil: null,
     };
   }
 
@@ -966,6 +997,7 @@ function sanitizeProviderForAdmin(p, precomputedRank = null) {
     baseUrl: p.baseUrl,
     model: p.model || "",
     priority: Number(p.priority) || 0,
+    pinned: Boolean(smart.pinned),
     enabled: Boolean(p.enabled),
     timeoutMs: Number(p.timeoutMs) || PROVIDER_TIMEOUT_MS,
     maxTokens: Number(p.maxTokens) || 800,
@@ -1490,6 +1522,9 @@ async function callProviderWithKey(provider, apiKey, { prompt, messages, systemP
         Accept: "application/json",
         "Content-Type": "application/json",
       };
+      if (hostLower.endsWith(".ngrok-free.dev") || hostLower.endsWith(".ngrok-free.app")) {
+        headers["ngrok-skip-browser-warning"] = "true";
+      }
       if (apiKey) {
         headers.Authorization = `Bearer ${apiKey}`;
       }
@@ -3068,6 +3103,7 @@ app.post("/api/admin/providers", requireAdmin, (req, res) => {
       apiKeys,
       envKeyName: "",
       priority,
+      pinned: body.pinned === true || isDefaultPinnedAiHub({ name, baseUrl }),
       enabled: body.enabled !== false,
       timeoutMs,
       maxTokens,
@@ -3109,6 +3145,9 @@ app.patch("/api/admin/providers/:id", requireAdmin, (req, res) => {
     }
     if (body.priority !== undefined && String(body.priority).trim() !== "" && Number.isFinite(Number(body.priority))) {
       provider.priority = Number(body.priority);
+    }
+    if (body.pinned !== undefined) {
+      provider.pinned = Boolean(body.pinned);
     }
     if (body.enabled !== undefined) {
       provider.enabled = Boolean(body.enabled);
@@ -3556,6 +3595,7 @@ app.get("/api/admin/export", requireAdmin, (req, res) => {
         baseUrl: p.baseUrl,
         model: p.model || "",
         priority: p.priority,
+        pinned: isProviderPinned(p),
         enabled: p.enabled,
         timeoutMs: p.timeoutMs,
         maxTokens: p.maxTokens,
@@ -3707,6 +3747,7 @@ app.post("/api/admin/import", requireAdmin, (req, res) => {
           ]),
           envKeyName: String(item.envKeyName || "").trim().slice(0, 60),
           priority: Number.isFinite(Number(item.priority)) ? Number(item.priority) : 50,
+          pinned: typeof item.pinned === "boolean" ? item.pinned : undefined,
           enabled: item.enabled !== false,
           timeoutMs: Math.max(5000, Math.min(60000, Number(item.timeoutMs) || 22000)),
           maxTokens: Math.max(64, Math.min(4096, Number(item.maxTokens) || 800)),
@@ -3749,6 +3790,9 @@ app.post("/api/admin/import", requireAdmin, (req, res) => {
           existing.baseUrl = incoming.baseUrl;
           existing.model = incoming.model;
           existing.priority = incoming.priority;
+          if (typeof incoming.pinned === "boolean") {
+            existing.pinned = incoming.pinned;
+          }
           existing.enabled = incoming.enabled;
           existing.timeoutMs = incoming.timeoutMs;
           existing.maxTokens = incoming.maxTokens;
