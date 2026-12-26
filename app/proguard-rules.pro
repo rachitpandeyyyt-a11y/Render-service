@@ -31,3 +31,11 @@
 
 # ZXing barcode library
 -dontwarn com.google.zxing.**
+
+# OpenVPN3 native JNI bridge & VPNProtocols runtime
+-keep class net.openvpn.ovpn3.** { *; }
+-keep class com.tim.openvpn.** { *; }
+-keep class com.tim.basevpn.** { *; }
+-dontwarn io.insert.koin.**
+-dontwarn com.tencent.mmkv.**
+

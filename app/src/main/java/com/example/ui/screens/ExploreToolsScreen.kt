@@ -83,6 +83,7 @@ import com.example.ui.components.FileShareHelper
 import com.example.ui.components.GradientPillButton
 import com.example.ui.components.IconBadge3D
 import com.example.ui.components.RojCard
+import com.example.ui.components.RojOutlinedPillButton
 import com.example.ui.components.ToolSuiteTopBar
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.CatAmberBg
@@ -324,26 +325,29 @@ private fun WikiSearchTab(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(Modifier.height(4.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedButton(
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            RojOutlinedPillButton(
+                                text = if (copied) "Copied" else "Copy",
+                                leadingIcon = if (copied) Icons.Rounded.Check else AppIcons.ContentCopy,
+                                accentColor = CatAmberFg,
+                                modifier = Modifier.weight(1f),
                                 onClick = {
                                     clipboard.setText(AnnotatedString("${item.title}\n\n${item.extract}\n\n${item.articleUrl}"))
                                     copied = true
                                 }
-                            ) {
-                                Icon(if (copied) Icons.Rounded.Check else AppIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (copied) "Copied" else "Copy")
-                            }
-                            OutlinedButton(
+                            )
+                            RojOutlinedPillButton(
+                                text = "Share",
+                                leadingIcon = Icons.Rounded.Share,
+                                accentColor = CatAmberFg,
+                                modifier = Modifier.weight(1f),
                                 onClick = {
                                     FileShareHelper.shareText(context, "${item.title}\n\n${item.extract}\n\nRead more: ${item.articleUrl}")
                                 }
-                            ) {
-                                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Share")
-                            }
+                            )
                         }
                     }
                 }

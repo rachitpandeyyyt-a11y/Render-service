@@ -50,7 +50,8 @@ const DEFAULT_SYSTEM_PROMPT =
   'For greetings like hi, hello, or hey, greet briefly and warmly as RojKit AI (for example: "Hi! 👋 I am RojKit AI ✨ How can I help you today?"). ' +
   'If asked who you are, your name, who made you, or what model you use, ALWAYS reply: "I am RojKit AI 🤖". ' +
   'NEVER say or hint that you are DeepSeek, Deep v4 Flash, Deep v3, Flash, Qwen, Llama, Mistral, Gemini, Claude, GPT, ChatGPT, OpenAI, Google, Meta, Anthropic, Alibaba, Nvidia, Upstage, Liquid, or any model name, version number, or provider. ' +
-  'Format structured answers cleanly with Markdown (headings, bold, bullet points, numbered steps, tables, and fenced code blocks with language tags when sharing code) and sprinkle expressive modern Unicode emojis naturally (like ✨, 🚀, 💡, 📌, ✅, 🔥) without overdoing it. Always reply clearly and concisely in English.';
+  'Format structured answers cleanly with Markdown (headings, bold, bullet points, numbered steps, tables, and fenced code blocks with language tags when sharing code) and sprinkle expressive modern Unicode emojis naturally (like ✨, 🚀, 💡, 📌, ✅, 🔥) without overdoing it. ' +
+  'When the user asks for code or multi-step solutions, deliver COMPLETE, runnable, non-truncated code from start to finish without skipping sections or using ellipsis placeholders.';
 
 const DEFAULT_BUSY_MESSAGE =
   "AI model is busy right now. Please try again later, or turn Airplane mode on and off to refresh your connection.";
@@ -67,7 +68,7 @@ const MAX_REPORTS = 300;
 const MAX_NOTIFICATIONS = 100;
 const MAX_USERS = 10000;
 const MAX_DEVICE_BINDINGS = 20000;
-const PROVIDER_TIMEOUT_MS = 22_000;
+const PROVIDER_TIMEOUT_MS = 45_000;
 const IMG_GEN_TIMEOUT_MS = 55_000;
 
 const FIREBASE_CERTS_URL =
@@ -1385,23 +1386,42 @@ function stripThinkTags(text) {
     .trim();
 }
 
-function extractReplyText(rawBody) {
+const UPSTREAM_PANEL_ERROR_PATTERNS = [
+  /panel\s+se\s+answer\s+nahi\s+aaya/i,
+  /panel\s+refresh\s+karke\s+phir\s+try\s+karo/i,
+  /bearer\s+api\s+key\s+required/i,
+  /please\s+refresh\s+the\s+panel/i,
+  /no\s+(response|answer|reply)\s+from\s+(the\s+)?panel/i,
+  /panel\s+(is\s+)?(disconnected|offline|not\s+connected|not\s+ready)/i,
+  /unable\s+to\s+get\s+(a\s+)?(response|reply|answer)\s+from\s+(the\s+)?panel/i,
+];
+
+function isUpstreamErrorReply(text) {
+  const s = String(text || "").trim();
+  if (!s || s.length > 260) return false;
+  return UPSTREAM_PANEL_ERROR_PATTERNS.some((re) => re.test(s));
+}
+
+function extractReplyWithMeta(rawBody) {
   const trimmed = String(rawBody || "").trim();
-  if (!trimmed) return null;
+  if (!trimmed) return { reply: null, finishReason: null };
   if (!trimmed.startsWith("{")) {
-    if (trimmed.startsWith("<") && !trimmed.toLowerCase().startsWith("<think>")) return null;
+    if (trimmed.startsWith("<") && !trimmed.toLowerCase().startsWith("<think>")) {
+      return { reply: null, finishReason: null };
+    }
     const cleaned = stripThinkTags(trimmed);
-    return cleaned || null;
+    return { reply: cleaned || null, finishReason: null };
   }
   try {
     const json = JSON.parse(trimmed);
     const choices = Array.isArray(json.choices) ? json.choices : [];
     if (choices.length > 0) {
       const first = choices[0];
+      const finishReason = typeof first?.finish_reason === "string" ? first.finish_reason : null;
       const msgContent = first?.message?.content;
       if (typeof msgContent === "string") {
         const cleaned = stripThinkTags(msgContent);
-        if (cleaned) return cleaned;
+        if (cleaned) return { reply: cleaned, finishReason };
       }
       if (Array.isArray(msgContent)) {
         const joined = stripThinkTags(
@@ -1409,25 +1429,29 @@ function extractReplyText(rawBody) {
             .map((part) => (typeof part?.text === "string" ? part.text : ""))
             .join("")
         );
-        if (joined) return joined;
+        if (joined) return { reply: joined, finishReason };
       }
       if (typeof first?.text === "string") {
         const cleaned = stripThinkTags(first.text);
-        if (cleaned) return cleaned;
+        if (cleaned) return { reply: cleaned, finishReason };
       }
     }
     if (typeof json.response === "string") {
       const cleaned = stripThinkTags(json.response);
-      if (cleaned) return cleaned;
+      if (cleaned) return { reply: cleaned, finishReason: null };
     }
     if (typeof json.output === "string") {
       const cleaned = stripThinkTags(json.output);
-      if (cleaned) return cleaned;
+      if (cleaned) return { reply: cleaned, finishReason: null };
     }
-    return null;
+    return { reply: null, finishReason: null };
   } catch {
-    return null;
+    return { reply: null, finishReason: null };
   }
+}
+
+function extractReplyText(rawBody) {
+  return extractReplyWithMeta(rawBody).reply;
 }
 
 function extractErrorDetail(rawText, apiKey = "") {
@@ -1454,12 +1478,183 @@ function extractErrorDetail(rawText, apiKey = "") {
   return msg.replace(/\s+/g, " ").trim().slice(0, 120);
 }
 
+function stripHtmlEntities(raw) {
+  return String(raw || "")
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isNewsPrompt(prompt) {
+  return /\b(news|headline|headlines|breaking|khabar|taaza|taza|samachar|cricket|ipl|match|score|weather|mausam|sensex|nifty|stock|bitcoin|crypto|election|budget|launch|winner)\b/i.test(
+    String(prompt || "")
+  );
+}
+
+function isGenericNewsHeadlinePrompt(prompt) {
+  return /^(?:(?:today(?:'?s)?|latest|breaking|top|aaj(?:\s+ki)?|taaza|taza|current|world|india)\s+)*(?:news|headlines|khabar|khabrein|samachar|updates?)(?:\s+(?:batao|do|de|please|pls|bhai|bro|in\s+hindi|in\s+english|in\s+hinglish|today|kya\s+hai))*\s*[?!.]*$/i.test(
+    String(prompt || "").trim()
+  );
+}
+
+function buildBackendSearchQuery(prompt) {
+  const clean = String(prompt || "").trim();
+  if (isGenericNewsHeadlinePrompt(clean)) {
+    return "India world top breaking news headlines today";
+  }
+  const stripped = clean
+    .replace(/\[[^\]]+\]/g, " ")
+    .replace(/\b(batao|bataye|samjhao|kya\s+hai|kaun\s+hai|please|pls|bhai|bro|tell\s+me|give\s+me|show\s+me|search\s+for)\b/gi, " ")
+    .replace(/[?!.,;:"'()]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return (stripped.length >= 4 ? stripped : clean).slice(0, 140);
+}
+
+async function fetchBackendGoogleNewsRss(url, limit = 5) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4500);
+  try {
+    const resp = await fetch(url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36",
+        Accept: "application/rss+xml, application/xml, text/xml",
+      },
+      signal: ctrl.signal,
+    });
+    if (!resp.ok) return [];
+    const xml = await resp.text();
+    const items = [];
+    const itemMatches = xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi);
+    for (const m of itemMatches) {
+      if (items.length >= limit) break;
+      const block = m[1];
+      const rawTitle = (block.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || "";
+      const rawLink = (block.match(/<link\b[^>]*>([\s\S]*?)<\/link>/i) || [])[1] || "";
+      const pubDate = stripHtmlEntities((block.match(/<pubDate\b[^>]*>([\s\S]*?)<\/pubDate>/i) || [])[1] || "");
+      const desc = stripHtmlEntities((block.match(/<description\b[^>]*>([\s\S]*?)<\/description>/i) || [])[1] || "");
+      const sourceMatch = block.match(/<source\b[^>]*url="([^"]*)"[^>]*>([\s\S]*?)<\/source>/i);
+      const sourceName = stripHtmlEntities(sourceMatch ? sourceMatch[2] : "");
+      const sourceUrl = sourceMatch ? sourceMatch[1] : "";
+      let title = stripHtmlEntities(rawTitle);
+      if (sourceName && title.endsWith(` - ${sourceName}`)) {
+        title = title.slice(0, -(` - ${sourceName}`.length)).trim();
+      }
+      const targetUrl = stripHtmlEntities(rawLink) || sourceUrl;
+      if (!title || !/^https?:\/\//i.test(targetUrl)) continue;
+      let domain = sourceName;
+      if (!domain) {
+        try {
+          domain = new URL(sourceUrl || targetUrl).hostname.replace(/^www\./, "");
+        } catch {
+          domain = "news";
+        }
+      }
+      items.push({
+        title,
+        url: targetUrl,
+        domain,
+        snippet: desc.replace(title, "").trim().slice(0, 170),
+        publishedAt: pubDate.slice(0, 16),
+        isNews: true,
+      });
+    }
+    return items;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchBackendDdgHtml(query, limit = 5) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4500);
+  try {
+    const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
+    const resp = await fetch(url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+        Accept: "text/html",
+      },
+      signal: ctrl.signal,
+    });
+    if (!resp.ok) return [];
+    const html = await resp.text();
+    const links = [...html.matchAll(/<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)];
+    const snippets = [...html.matchAll(/<(?:a|div)[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div)>/gi)];
+    const out = [];
+    for (let i = 0; i < links.length && out.length < limit; i++) {
+      let href = String(links[i][1] || "").trim();
+      const uddg = href.match(/[?&]uddg=([^&]+)/);
+      if (uddg) {
+        try {
+          href = decodeURIComponent(uddg[1]);
+        } catch {
+          // keep original
+        }
+      } else if (href.startsWith("//")) {
+        href = `https:${href}`;
+      }
+      if (!/^https?:\/\//i.test(href) || href.includes("duckduckgo.com")) continue;
+      const title = stripHtmlEntities(links[i][2]);
+      if (!title) continue;
+      const snippet = stripHtmlEntities(snippets[i]?.[1] || "").slice(0, 180);
+      let domain = "web";
+      try {
+        domain = new URL(href).hostname.replace(/^www\./, "");
+      } catch {
+        domain = "web";
+      }
+      out.push({ title, url: href, domain, snippet, publishedAt: "", isNews: false });
+    }
+    return out;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function performBackendWebSearch(prompt) {
+  const query = buildBackendSearchQuery(prompt);
+  const isNews = isNewsPrompt(prompt) || isNewsPrompt(query);
+  const isHeadlines = isGenericNewsHeadlinePrompt(prompt);
+  const newsUrl = isHeadlines
+    ? "https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en"
+    : `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-IN&gl=IN&ceid=IN:en`;
+  const [newsList, webList] = await Promise.all([
+    fetchBackendGoogleNewsRss(newsUrl, isHeadlines ? 6 : 4),
+    isHeadlines ? Promise.resolve([]) : fetchBackendDdgHtml(query, 4),
+  ]);
+  const combined = isNews ? [...newsList, ...webList] : [...webList, ...newsList];
+  const seen = new Set();
+  const sources = [];
+  for (const item of combined) {
+    const key = String(item.url || "").split("?")[0].toLowerCase();
+    const titleKey = String(item.title || "").toLowerCase().slice(0, 48);
+    if (!key || seen.has(key) || seen.has(titleKey)) continue;
+    seen.add(key);
+    seen.add(titleKey);
+    sources.push({ index: sources.length + 1, ...item });
+    if (sources.length >= 7) break;
+  }
+  return { query, isNews, sources };
+}
+
 function buildMessages(systemPrompt, history, latestPrompt) {
   const messages = [{ role: "system", content: systemPrompt || DEFAULT_SYSTEM_PROMPT }];
-  const trimmedHistory = Array.isArray(history) ? history.slice(-6) : [];
+  const trimmedHistory = Array.isArray(history) ? history.slice(-12) : [];
   for (const item of trimmedHistory) {
     if (!item || typeof item.text !== "string") continue;
-    const text = item.text.trim().slice(0, 1200);
+    const text = item.text.trim().slice(0, 4000);
     if (!text) continue;
     messages.push({ role: item.isUser ? "user" : "assistant", content: text });
   }
@@ -1473,7 +1668,7 @@ function buildMessages(systemPrompt, history, latestPrompt) {
 async function callProviderWithKey(provider, apiKey, { prompt, messages, systemPrompt, userTag, timeoutOverrideMs, maxTokensOverride }) {
   const startedAt = Date.now();
   const baseTimeout = Number(timeoutOverrideMs) || Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS;
-  const timeoutMs = Math.max(4000, Math.min(60000, baseTimeout));
+  const timeoutMs = Math.max(4000, Math.min(90000, baseTimeout));
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -1595,12 +1790,22 @@ async function callProviderWithKey(provider, apiKey, { prompt, messages, systemP
       return { ok: false, status: response.status, latencyMs, error: errLabel };
     }
 
-    const reply = extractReplyText(rawText);
+    const extracted = extractReplyWithMeta(rawText);
+    const reply = extracted.reply;
     if (!reply) {
       return { ok: false, status: 200, latencyMs, error: "Empty or unrecognized response" };
     }
+    if (isUpstreamErrorReply(reply)) {
+      return {
+        ok: false,
+        status: 502,
+        panelError: true,
+        latencyMs,
+        error: `Upstream panel error: ${reply.slice(0, 90)}`,
+      };
+    }
 
-    return { ok: true, status: response.status, latencyMs, reply };
+    return { ok: true, status: response.status, latencyMs, reply, finishReason: extracted.finishReason };
   } catch (err) {
     const latencyMs = Date.now() - startedAt;
     const reason = err.name === "AbortError" ? "Timeout" : err.message || "Network error";
@@ -1668,14 +1873,19 @@ async function callProvider(provider, context) {
             : 45_000;
     keyCooldownUntilMs.set(keyCooldownId(provider.id, key), Date.now() + kCooldown);
 
-    // If URL itself is 404 or bad model/parameter 400 (not key-specific), don't burn remaining keys
-    if (res.status === 404 || (res.status === 400 && !/api[\s_-]?key|auth|quota|billing|credit/i.test(res.error))) {
+    // If URL itself is 404, bad model/parameter 400, or the upstream panel itself failed, don't burn remaining keys
+    if (
+      res.panelError ||
+      res.status === 404 ||
+      (res.status === 400 && !/api[\s_-]?key|auth|quota|billing|credit/i.test(res.error))
+    ) {
       break;
     }
   }
 
-  cooldownUntilMs.set(provider.id, Date.now() + 45_000);
-  const errSummary = keys.length > 1 ? `[${keys.length} keys tried] ${lastResult.error}` : lastResult.error;
+  cooldownUntilMs.set(provider.id, Date.now() + (lastResult.panelError ? 120_000 : 45_000));
+  const errSummary =
+    !lastResult.panelError && keys.length > 1 ? `[${keys.length} keys tried] ${lastResult.error}` : lastResult.error;
   recordProviderFailure(provider, lastResult.status, lastResult.latencyMs, errSummary);
   scheduleSave();
   return { ...lastResult, error: provider.lastError };
@@ -2760,8 +2970,38 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
     return res.status(503).json({ error: busyMessage, code: "BUSY" });
   }
 
-  const systemPrompt = store.settings.systemPrompt || DEFAULT_SYSTEM_PROMPT;
-  const messages = buildMessages(systemPrompt, req.body?.history, prompt);
+  const requestedMaxTokens = Math.min(4096, Math.max(Number(req.body?.maxTokens) || 0, 4096));
+  const modeHint = typeof req.body?.mode === "string" ? req.body.mode.trim().toLowerCase() : "general";
+  const webSearchRequested = Boolean(req.body?.webSearch) || modeHint === "web_search";
+  const webSearchHandledByClient = Boolean(req.body?.webSearchHandled);
+
+  let serverSources = [];
+  let serverSearchQuery = "";
+  let enrichedPrompt = prompt;
+  if (!webSearchHandledByClient && (webSearchRequested || isNewsPrompt(prompt))) {
+    const searchRes = await performBackendWebSearch(prompt);
+    serverSources = searchRes.sources;
+    serverSearchQuery = searchRes.query;
+    if (serverSources.length > 0) {
+      const ctxLines = serverSources.map(
+        (s) => `[${s.index}] ${s.title} (${s.domain}${s.publishedAt ? `, ${s.publishedAt}` : ""})${s.snippet ? `\n    ${s.snippet}` : ""}`
+      );
+      enrichedPrompt =
+        `User Question: ${prompt}\n\n[LIVE ${searchRes.isNews ? "NEWS & WEB" : "WEB"} SEARCH RESULTS | Date: ${new Date().toUTCString()} | Query: ${serverSearchQuery}]\n` +
+        `${ctxLines.join("\n")}\n[Cite sources inline like [1], [2]. Do NOT say you lack internet or news access.]`;
+    }
+  }
+
+  const baseSystemPrompt = store.settings.systemPrompt || DEFAULT_SYSTEM_PROMPT;
+  const systemPrompt =
+    modeHint === "coder"
+      ? `${baseSystemPrompt} PRO CODER MODE: Output COMPLETE, runnable, full-length code in fenced \`\`\`language blocks without skipping lines or stopping mid-file.`
+      : modeHint === "web_search" || serverSources.length > 0 || webSearchHandledByClient
+        ? `${baseSystemPrompt} LIVE WEB & NEWS SEARCH MODE: Synthesize the provided live search results clearly with headings, bulleted takeaways, exact dates, and inline [1], [2] source citations. Never claim lack of live internet or news access.`
+        : modeHint === "hinglish"
+          ? `${baseSystemPrompt} HINGLISH MODE: Reply naturally in easy-to-read Hinglish mixed with English technical terms.`
+          : baseSystemPrompt;
+  const messages = buildMessages(systemPrompt, req.body?.history, enrichedPrompt);
   const userTag = anonymizeUid(authUser.uid);
 
   const startedTotal = Date.now();
@@ -2786,20 +3026,22 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
     });
   }
 
-  const deadlineMs = startedTotal + MAX_CHAT_WALL_MS;
+  const deadlineMs = startedTotal + Math.max(MAX_CHAT_WALL_MS, 75_000);
   for (const provider of candidates) {
     const remainingMs = deadlineMs - Date.now();
     if (remainingMs < 3500) break;
-    const attemptTimeoutMs = Math.min(Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS, remainingMs);
+    const attemptTimeoutMs = Math.min(Math.max(Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS, 35_000), remainingMs);
     const attempt = await callProvider(provider, {
-      prompt,
+      prompt: enrichedPrompt,
       messages,
       systemPrompt,
       userTag,
       timeoutOverrideMs: attemptTimeoutMs,
+      maxTokensOverride: requestedMaxTokens,
     });
     if (attempt.ok && attempt.reply) {
       const cleanedReply = enforceRojKitIdentity(attempt.reply, prompt);
+      const truncated = attempt.finishReason === "length";
       store.stats.totalSucceeded = (Number(store.stats.totalSucceeded) || 0) + 1;
       appendLog({
         status: "ok",
@@ -2811,6 +3053,10 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
       });
       return res.json({
         reply: cleanedReply,
+        finishReason: attempt.finishReason || "",
+        truncated,
+        sources: serverSources,
+        searchQuery: serverSearchQuery,
         dailyLimit,
         usedToday: userRecord.chatCountToday,
         remainingToday: Math.max(0, dailyLimit - userRecord.chatCountToday),

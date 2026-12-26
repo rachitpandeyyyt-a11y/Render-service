@@ -107,6 +107,7 @@ fun HealthToolsScreen(
     }
 
     // Real Step Counter Sensor State
+    var stepBaseline by remember { mutableStateOf<Float?>(null) }
     var sensorSteps by remember { mutableIntStateOf(0) }
     var hasSensor by remember { mutableStateOf(true) }
     var hasActivityPerm by remember {
@@ -124,11 +125,10 @@ fun HealthToolsScreen(
         val stepSensor = sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
         hasSensor = stepSensor != null
         val listener = object : SensorEventListener {
-            var baseline: Float? = null
             override fun onSensorChanged(event: SensorEvent) {
                 val raw = event.values.firstOrNull() ?: return
-                if (baseline == null) baseline = raw
-                sensorSteps = (raw - (baseline ?: raw)).toInt().coerceAtLeast(0)
+                val base = stepBaseline ?: raw.also { stepBaseline = it }
+                sensorSteps = (raw - base).toInt().coerceAtLeast(0)
             }
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
         }

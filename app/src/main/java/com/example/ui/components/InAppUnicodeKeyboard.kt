@@ -2,7 +2,11 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,12 +34,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -163,8 +172,12 @@ private val QwertyRow1 = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"
 private val QwertyRow2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l")
 private val QwertyRow3 = listOf("z", "x", "c", "v", "b", "n", "m")
 private val NumRow1 = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
-private val NumRow2 = listOf("@", "#", "$", "_", "&", "-", "+", "(", ")", "/")
+private val NumRow2 = listOf("@", "#", "₹", "$", "_", "&", "-", "+", "(", ")")
 private val NumRow3 = listOf("*", "\"", "'", ":", ";", "!", "?", "~", "•")
+private val Sym2Row1 = listOf("€", "£", "¥", "÷", "×", "√", "π", "^", "°", "=")
+private val Sym2Row2 = listOf("{", "}", "[", "]", "<", ">", "\\", "|", "%", "✓")
+private val Sym2Row3 = listOf("©", "®", "™", "★", "☆", "♡", "♪", "—", "…")
+private val KeyShape10 = RoundedCornerShape(10.dp)
 
 /**
  * Custom self-contained in-app Unicode + Emoji Keyboard.
@@ -184,12 +197,14 @@ fun InAppUnicodeKeyboard(
     var showEmojiPanel by remember { mutableStateOf(false) }
     var isShifted by remember { mutableStateOf(false) }
     var showNumbers by remember { mutableStateOf(false) }
+    var showSymbolsPage2 by remember { mutableStateOf(false) }
     var emojiCatIndex by remember { mutableIntStateOf(0) }
 
-    val panelBg = if (isDark) Color(0xFF171429) else Color(0xFFECE9F7)
-    val keyBg = if (isDark) Color(0xFF282346) else Color.White
-    val specialKeyBg = if (isDark) Color(0xFF352F59) else Color(0xFFDDD8F0)
-    val keyFg = if (isDark) Color(0xFFF5F3FF) else Color(0xFF1B1633)
+    val panelBg = if (isDark) Color(0xFF100E1C) else Color(0xFFECEAF5)
+    val keyBg = if (isDark) Color(0xFF26223C) else Color.White
+    val keyBorder = if (isDark) Color(0xFF39325A) else Color(0xFFDAD5EB)
+    val specialKeyBg = if (isDark) Color(0xFF1E1A31) else Color(0xFFD7D1EA)
+    val keyFg = if (isDark) Color(0xFFF8F7FF) else Color(0xFF17132E)
 
     Surface(
         modifier = modifier
@@ -286,7 +301,7 @@ fun InAppUnicodeKeyboard(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    items(items) { glyph ->
+                    items(items, key = { it }, contentType = { "unicode_emoji" }) { glyph ->
                         Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -304,28 +319,49 @@ fun InAppUnicodeKeyboard(
                     }
                 }
             } else {
-                val row1 = if (showNumbers) NumRow1 else QwertyRow1
-                val row2 = if (showNumbers) NumRow2 else QwertyRow2
-                val row3 = if (showNumbers) NumRow3 else QwertyRow3
+                val (row1, row2, row3) = remember(showNumbers, showSymbolsPage2, isShifted, selectedStyle) {
+                    val r1 = when {
+                        showNumbers && showSymbolsPage2 -> Sym2Row1
+                        showNumbers -> NumRow1
+                        else -> QwertyRow1
+                    }
+                    val r2 = when {
+                        showNumbers && showSymbolsPage2 -> Sym2Row2
+                        showNumbers -> NumRow2
+                        else -> QwertyRow2
+                    }
+                    val r3 = when {
+                        showNumbers && showSymbolsPage2 -> Sym2Row3
+                        showNumbers -> NumRow3
+                        else -> QwertyRow3
+                    }
+                    fun mapRow(list: List<String>): List<String> = list.map { raw ->
+                        val ch = if (!showNumbers && isShifted) raw.uppercase() else raw
+                        if (showNumbers) ch else UnicodeTextTransformer.transformChar(ch[0], selectedStyle)
+                    }
+                    Triple(mapRow(r1), mapRow(r2), mapRow(r3))
+                }
+                val pressKey = remember(onInsert, haptics) {
+                    { ch: String ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onInsert(ch)
+                        if (isShifted && !showNumbers) isShifted = false
+                    }
+                }
 
                 // Row 1
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    row1.forEach { raw ->
-                        val ch = if (!showNumbers && isShifted) raw.uppercase() else raw
-                        val output = if (showNumbers) ch else UnicodeTextTransformer.transformChar(ch[0], selectedStyle)
+                    row1.forEach { output ->
                         KbKey(
                             label = output,
                             bg = keyBg,
+                            border = keyBorder,
                             fg = keyFg,
                             modifier = Modifier.weight(1f),
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onInsert(output)
-                                if (isShifted && !showNumbers) isShifted = false
-                            }
+                            onClick = { pressKey(output) }
                         )
                     }
                 }
@@ -337,78 +373,108 @@ fun InAppUnicodeKeyboard(
                         .padding(horizontal = if (showNumbers) 0.dp else 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    row2.forEach { raw ->
-                        val ch = if (!showNumbers && isShifted) raw.uppercase() else raw
-                        val output = if (showNumbers) ch else UnicodeTextTransformer.transformChar(ch[0], selectedStyle)
+                    row2.forEach { output ->
                         KbKey(
                             label = output,
                             bg = keyBg,
+                            border = keyBorder,
                             fg = keyFg,
                             modifier = Modifier.weight(1f),
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onInsert(output)
-                                if (isShifted && !showNumbers) isShifted = false
-                            }
+                            onClick = { pressKey(output) }
                         )
                     }
                 }
 
-                // Row 3: Shift + Keys + Backspace
+                // Row 3: Shift + Keys + Repeatable Backspace
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    KbActionKey(
-                        label = if (showNumbers) "1/2" else if (isShifted) "⬆" else "⇧",
-                        bg = if (!showNumbers && isShifted) softTint(RojPurple, RojPurpleSoft) else specialKeyBg,
-                        fg = if (!showNumbers && isShifted) RojPurple else keyFg,
-                        modifier = Modifier.weight(1.4f),
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            if (!showNumbers) isShifted = !isShifted
+                    if (showNumbers) {
+                        KbActionKey(
+                            label = if (showSymbolsPage2) "2/2" else "1/2",
+                            bg = specialKeyBg,
+                            border = keyBorder,
+                            fg = keyFg,
+                            modifier = Modifier.weight(1.4f),
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showSymbolsPage2 = !showSymbolsPage2
+                            }
+                        )
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isShifted) softTint(RojPurple, RojPurpleSoft) else specialKeyBg,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                isShifted = !isShifted
+                            },
+                            modifier = Modifier
+                                .weight(1.4f)
+                                .height(48.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = AppIcons.KeyboardCapslock,
+                                    contentDescription = "Shift",
+                                    tint = if (isShifted) RojPurple else keyFg,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
-                    )
-                    row3.forEach { raw ->
-                        val ch = if (!showNumbers && isShifted) raw.uppercase() else raw
-                        val output = if (showNumbers) ch else UnicodeTextTransformer.transformChar(ch[0], selectedStyle)
+                    }
+                    row3.forEach { output ->
                         KbKey(
                             label = output,
                             bg = keyBg,
+                            border = keyBorder,
                             fg = keyFg,
                             modifier = Modifier.weight(1f),
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onInsert(output)
-                                if (isShifted && !showNumbers) isShifted = false
-                            }
+                            onClick = { pressKey(output) }
                         )
                     }
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = specialKeyBg,
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onBackspace()
-                        },
+                    val backScope = rememberCoroutineScope()
+                    val backHandler by rememberUpdatedState(onBackspace)
+                    var backPressed by remember { mutableStateOf(false) }
+                    Box(
                         modifier = Modifier
                             .weight(1.4f)
                             .height(48.dp)
-                            .testTag("unicode_kb_backspace")
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (backPressed) RojPurple.copy(alpha = 0.25f) else specialKeyBg)
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    backPressed = true
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    backHandler()
+                                    val job = backScope.launch {
+                                        delay(360L)
+                                        while (backPressed) {
+                                            backHandler()
+                                            delay(55L)
+                                        }
+                                    }
+                                    waitForUpOrCancellation()
+                                    backPressed = false
+                                    job.cancel()
+                                }
+                            }
+                            .testTag("unicode_kb_backspace"),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = AppIcons.Backspace,
-                                contentDescription = "Backspace",
-                                tint = keyFg,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = AppIcons.Backspace,
+                            contentDescription = "Backspace",
+                            tint = keyFg,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }
 
-            // Bottom Row (always visible): ?123 | , | Space | . | Enter / Backspace
+            // Bottom Row (always visible): ?123 | ✦ | Space | . | Enter / Backspace
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -416,17 +482,20 @@ fun InAppUnicodeKeyboard(
                 KbActionKey(
                     label = if (showNumbers) "ABC" else "?123",
                     bg = specialKeyBg,
+                    border = keyBorder,
                     fg = keyFg,
                     modifier = Modifier.weight(1.4f),
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         showEmojiPanel = false
                         showNumbers = !showNumbers
+                        if (!showNumbers) showSymbolsPage2 = false
                     }
                 )
                 KbKey(
                     label = "✦",
                     bg = keyBg,
+                    border = keyBorder,
                     fg = RojPurple,
                     modifier = Modifier.weight(0.9f),
                     onClick = {
@@ -474,6 +543,7 @@ fun InAppUnicodeKeyboard(
                     KbKey(
                         label = ".",
                         bg = keyBg,
+                        border = keyBorder,
                         fg = keyFg,
                         modifier = Modifier.weight(0.9f),
                         onClick = {
@@ -494,11 +564,11 @@ fun InAppUnicodeKeyboard(
                         .height(48.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "↵",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
+                        Icon(
+                            imageVector = AppIcons.KeyboardReturn,
+                            contentDescription = "New Line",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -511,26 +581,27 @@ fun InAppUnicodeKeyboard(
 private fun KbKey(
     label: String,
     bg: Color,
+    border: Color,
     fg: Color,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = bg,
-        shadowElevation = 1.dp,
-        onClick = onClick,
-        modifier = modifier.height(48.dp)
+    Box(
+        modifier = modifier
+            .height(48.dp)
+            .clip(KeyShape10)
+            .background(bg)
+            .border(0.75.dp, border, KeyShape10)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = label,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Medium,
-                color = fg,
-                maxLines = 1
-            )
-        }
+        Text(
+            text = label,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Medium,
+            color = fg,
+            maxLines = 1
+        )
     }
 }
 
@@ -538,24 +609,26 @@ private fun KbKey(
 private fun KbActionKey(
     label: String,
     bg: Color,
+    border: Color,
     fg: Color,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = bg,
-        onClick = onClick,
-        modifier = modifier.height(48.dp)
+    Box(
+        modifier = modifier
+            .height(48.dp)
+            .clip(KeyShape10)
+            .background(bg)
+            .border(0.75.dp, border, KeyShape10)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                color = fg,
-                maxLines = 1
-            )
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            color = fg,
+            maxLines = 1
+        )
     }
 }
 

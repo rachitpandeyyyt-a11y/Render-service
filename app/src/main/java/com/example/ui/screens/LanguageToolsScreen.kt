@@ -76,6 +76,7 @@ import com.example.data.LanguageOption
 import com.example.data.TranslationResult
 import com.example.ui.components.GradientPillButton
 import com.example.ui.components.RojCard
+import com.example.ui.components.RojIconActionButton
 import com.example.ui.components.ToolSuiteTopBar
 import com.example.ui.theme.CatGreenFg
 import com.example.ui.theme.CatRedBg
@@ -703,14 +704,14 @@ fun LanguageToolsScreen(
                                     shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 )
-                                Text("Speed: %.1fx".format(speechRate), style = MaterialTheme.typography.labelLarge)
+                                Text("Speed: %.1fx".format(Locale.US, speechRate), style = MaterialTheme.typography.labelLarge)
                                 Slider(
                                     value = speechRate,
                                     onValueChange = { speechRate = it },
                                     valueRange = 0.5f..2.0f,
                                     colors = SliderDefaults.colors(thumbColor = CatSkyFg, activeTrackColor = CatSkyFg)
                                 )
-                                Text("Pitch: %.1f".format(speechPitch), style = MaterialTheme.typography.labelLarge)
+                                Text("Pitch: %.1f".format(Locale.US, speechPitch), style = MaterialTheme.typography.labelLarge)
                                 Slider(
                                     value = speechPitch,
                                     onValueChange = { speechPitch = it },
@@ -722,7 +723,11 @@ fun LanguageToolsScreen(
                                         Text(note, style = MaterialTheme.typography.bodySmall, color = CatRedFg)
                                     }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
                                     GradientPillButton(
                                         text = if (ttsReady) "Speak Aloud" else "Loading Voice...",
                                         leadingIcon = AppIcons.RecordVoiceOver,
@@ -730,13 +735,12 @@ fun LanguageToolsScreen(
                                         modifier = Modifier.weight(1f),
                                         onClick = { speakOut(ttsText, ttsLang.code) }
                                     )
-                                    OutlinedButton(
-                                        onClick = { try { tts?.stop() } catch (_: Exception) {} },
-                                        shape = RoundedCornerShape(50),
-                                        modifier = Modifier.height(50.dp)
-                                    ) {
-                                        Icon(AppIcons.Stop, contentDescription = "Stop")
-                                    }
+                                    RojIconActionButton(
+                                        icon = AppIcons.Stop,
+                                        contentDescription = "Stop",
+                                        accentColor = CatRedFg,
+                                        onClick = { try { tts?.stop() } catch (_: Exception) {} }
+                                    )
                                 }
                             }
                         }

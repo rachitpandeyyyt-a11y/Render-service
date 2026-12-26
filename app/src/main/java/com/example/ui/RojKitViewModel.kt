@@ -1,11 +1,13 @@
 package com.example.ui
 
 import android.app.Application
+import android.net.Uri
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AiChatMode
 import com.example.data.AiChatRepository
 import com.example.data.AlarmEntity
 import com.example.data.ApiResult
@@ -40,6 +42,7 @@ import com.example.data.UserCloudRepository
 import com.example.data.UserPreferences
 import com.example.data.VaultItemEntity
 import com.example.data.WaterLogEntity
+import com.example.data.WebSearchPreference
 import com.example.data.WikiSummaryResult
 import com.example.data.authStateFlow
 import com.example.data.maskEmailForDisplay
@@ -97,6 +100,13 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     val publicToolsApi by lazy(LazyThreadSafetyMode.NONE) { PublicToolsApiService() }
     val chatRepo: AiChatRepository by lazy(LazyThreadSafetyMode.NONE) { KeylessMultiProviderChatRepository() }
     val bgRemoverService by lazy(LazyThreadSafetyMode.NONE) { BgRemoverService() }
+    val vpnController by lazy(LazyThreadSafetyMode.NONE) { com.example.vpn.RojKitVpnController(application) }
+    val vpnState: StateFlow<com.example.vpn.VpnUiModel> by lazy(LazyThreadSafetyMode.NONE) { vpnController.uiState }
+
+    @Volatile
+    private var activeVaultKey: javax.crypto.SecretKey? = null
+    private val _vaultFiles = MutableStateFlow<List<com.example.util.VaultFileEntry>>(emptyList())
+    val vaultFiles: StateFlow<List<com.example.util.VaultFileEntry>> = _vaultFiles.asStateFlow()
 
     private val _dailyChatLimit = MutableStateFlow(25)
     val dailyChatLimitFlow: StateFlow<Int> = _dailyChatLimit.asStateFlow()
@@ -239,11 +249,17 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     private var lastLiveSyncElapsedMs: Long = 0L
     private var cachedDeviceId: String? = null
 
+    private val _aiChatMode = MutableStateFlow(AiChatMode.GENERAL)
+    val aiChatMode: StateFlow<AiChatMode> = _aiChatMode.asStateFlow()
+
+    private val _webSearchPreference = MutableStateFlow(WebSearchPreference.AUTO)
+    val webSearchPreference: StateFlow<WebSearchPreference> = _webSearchPreference.asStateFlow()
+
     private val _chatMessages = MutableStateFlow<List<ChatMessage>>(
         listOf(
             ChatMessage(
                 id = 1L,
-                text = "Hi! I am RojKit AI. Ask me anything — you have 25 messages every day.",
+                text = "Hi! I'm **RojKit AI** ✨ Ask anything — switch between **Smart**, **🌐 Web Search** (live news & web), **💻 Pro Coder**, **💡 Explain**, **✍️ Writer**, or **🇮🇳 Hinglish** anytime.",
                 isUser = false
             )
         )
@@ -252,6 +268,9 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _chatSending = MutableStateFlow(false)
     val chatSending: StateFlow<Boolean> = _chatSending.asStateFlow()
+
+    private val _chatStatusText = MutableStateFlow<String?>(null)
+    val chatStatusText: StateFlow<String?> = _chatStatusText.asStateFlow()
 
     private val _chatError = MutableStateFlow<String?>(null)
     val chatError: StateFlow<String?> = _chatError.asStateFlow()
@@ -273,7 +292,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         val digest = MessageDigest.getInstance("SHA-256").digest("rojkit:$raw".toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }.take(24).also { cachedDeviceId = it }
+        return digest.joinToString("") { "%02x".format(Locale.US, it) }.take(24).also { cachedDeviceId = it }
     }
 
     private fun formatNotificationTime(iso: String): String {
@@ -345,7 +364,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         lastLiveSyncElapsedMs = nowElapsed
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _notificationsRefreshing.value = true
             try {
                 // Fetch config and notifications concurrently (config call also wakes Render)
@@ -396,7 +415,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     fun refreshChatStatus() {
         if (!chatRepo.usesServerProxy) return
         val user = currentUser.value ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val deviceId = resolveDeviceId()
             val status = chatRepo.fetchChatStatus(deviceId) ?: return@launch
             if (currentUser.value?.uid != user.uid) return@launch
@@ -427,7 +446,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
         if (refreshUpdates) {
             refreshLiveUpdates(force = true)
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val prefs = prefsRepo.preferences.first()
             val boundUid = prefs.boundUid
             if (boundUid.isNotBlank() && boundUid != user.uid) {
@@ -548,9 +567,132 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
         _chatError.value = null
     }
 
+    fun setAiChatMode(mode: AiChatMode) {
+        _aiChatMode.value = mode
+        if (mode == AiChatMode.WEB_SEARCH) {
+            _webSearchPreference.value = WebSearchPreference.ALWAYS_ON
+        }
+    }
+
+    fun cycleWebSearchPreference() {
+        _webSearchPreference.value = when (_webSearchPreference.value) {
+            WebSearchPreference.AUTO -> WebSearchPreference.ALWAYS_ON
+            WebSearchPreference.ALWAYS_ON -> WebSearchPreference.OFF
+            WebSearchPreference.OFF -> WebSearchPreference.AUTO
+        }
+    }
+
     fun sendChatMessage(text: String) {
         val clean = text.trim().take(maxChatChars)
         if (clean.isEmpty() || _chatSending.value) return
+        val userMsg = ChatMessage(id = System.currentTimeMillis(), text = clean, isUser = true)
+        _chatMessages.value = _chatMessages.value + userMsg
+        executeChatTurn(prompt = clean, history = _chatMessages.value, appendReply = true)
+    }
+
+    fun verifyLastWithWebSearch() {
+        if (_chatSending.value) return
+        val lastUserPrompt = _chatMessages.value.lastOrNull { it.isUser }?.text?.trim().orEmpty()
+        if (lastUserPrompt.isEmpty()) return
+        val userMsg = ChatMessage(
+            id = System.currentTimeMillis(),
+            text = "Search web & verify: $lastUserPrompt",
+            isUser = true
+        )
+        _chatMessages.value = _chatMessages.value + userMsg
+        executeChatTurn(
+            prompt = lastUserPrompt,
+            history = _chatMessages.value,
+            appendReply = true,
+            forceWebSearch = true
+        )
+    }
+
+    fun regenerateLastResponse() {
+        if (_chatSending.value) return
+        val list = _chatMessages.value
+        val lastUserIdx = list.indexOfLast { it.isUser }
+        if (lastUserIdx < 0) return
+        val lastUserPrompt = list[lastUserIdx].text
+        val trimmed = list.subList(0, lastUserIdx + 1)
+        _chatMessages.value = trimmed
+        executeChatTurn(prompt = lastUserPrompt, history = trimmed, appendReply = true)
+    }
+
+    fun continueLastResponse(targetMessageId: Long? = null) {
+        if (_chatSending.value) return
+        val user = Firebase.auth.currentUser
+        if (user == null) {
+            _chatError.value = "Please sign in with Google to use RojKit Chat."
+            return
+        }
+        val list = _chatMessages.value
+        val targetIndex = if (targetMessageId != null) {
+            list.indexOfFirst { it.id == targetMessageId && !it.isUser && it.id != 1L }
+        } else {
+            list.indexOfLast { !it.isUser && it.id != 1L }
+        }
+        if (targetIndex < 0) return
+        val targetMsg = list[targetIndex]
+        val historySlice = list.subList(0, targetIndex + 1)
+        val currentPrefs = preferences.value
+        val dateKey = todayDateKey(currentPrefs)
+        val mode = _aiChatMode.value
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val userHash = MessageDigest.getInstance("SHA-256")
+                .digest("rojkit:${user.uid}".toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(Locale.US, it) }
+                .take(24)
+            _chatError.value = null
+            _chatSending.value = true
+            var reservedLocally = false
+            try {
+                if (!chatRepo.usesServerProxy) {
+                    val reserveResult = userCloudRepo.reserveChatMessage(user, dateKey, dailyChatLimit)
+                    val allowed = reserveResult.getOrElse {
+                        _chatError.value = "AI model is busy right now. Please try again later."
+                        return@launch
+                    }
+                    if (!allowed) {
+                        _chatError.value = "Daily limit of $dailyChatLimit messages reached. ${chatResetLabel(preferences.value)}."
+                        return@launch
+                    }
+                    reservedLocally = true
+                }
+                val deviceId = resolveDeviceId()
+                when (val result = chatRepo.continueMessage(historySlice, targetMsg.text, mode, userHash, deviceId)) {
+                    is ChatResult.Success -> {
+                        applySuccessQuota(result, dateKey)
+                        val updated = _chatMessages.value.map { msg ->
+                            if (msg.id == targetMsg.id) msg.copy(text = result.reply) else msg
+                        }
+                        _chatMessages.value = updated
+                    }
+                    is ChatResult.Error -> {
+                        applyChatError(result, user.uid, dateKey, reservedLocally)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("RojKitVM", "Unexpected continue error", e)
+                if (reservedLocally) {
+                    try { userCloudRepo.refundChatMessage(user.uid, dateKey) } catch (_: Exception) {}
+                }
+                _chatError.value = "Something went wrong. Please check your connection and try again."
+            } finally {
+                _chatSending.value = false
+            }
+        }
+    }
+
+    private fun executeChatTurn(
+        prompt: String,
+        history: List<ChatMessage>,
+        appendReply: Boolean,
+        forceWebSearch: Boolean = false
+    ) {
         val user = Firebase.auth.currentUser
         if (user == null) {
             _chatError.value = "Please sign in with Google to use RojKit Chat."
@@ -558,13 +700,16 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
         }
         val currentPrefs = preferences.value
         val dateKey = todayDateKey(currentPrefs)
-        val userHash = MessageDigest.getInstance("SHA-256")
-            .digest("rojkit:${user.uid}".toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-            .take(24)
+        val mode = if (forceWebSearch) AiChatMode.WEB_SEARCH else _aiChatMode.value
+        val searchPref = if (forceWebSearch) WebSearchPreference.ALWAYS_ON else _webSearchPreference.value
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
+            val userHash = MessageDigest.getInstance("SHA-256")
+                .digest("rojkit:${user.uid}".toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(Locale.US, it) }
+                .take(24)
             _chatError.value = null
+            _chatStatusText.value = "${mode.emoji} ${mode.label} mode thinking..."
             _chatSending.value = true
             var reservedLocally = false
             try {
@@ -581,45 +726,31 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                     reservedLocally = true
                 }
                 val deviceId = resolveDeviceId()
-                val userMsg = ChatMessage(id = System.currentTimeMillis(), text = clean, isUser = true)
-                _chatMessages.value = _chatMessages.value + userMsg
-                when (val result = chatRepo.sendMessage(clean, _chatMessages.value, userHash, deviceId)) {
+                when (
+                    val result = chatRepo.sendMessage(
+                        userPrompt = prompt,
+                        history = history,
+                        userId = userHash,
+                        deviceId = deviceId,
+                        mode = mode,
+                        webSearchPreference = searchPref,
+                        onStatusUpdate = { status -> _chatStatusText.value = status }
+                    )
+                ) {
                     is ChatResult.Success -> {
-                        result.serverEpochMs?.let { prefsRepo.syncServerTime(it) }
-                        result.dailyLimit?.let { _dailyChatLimit.value = it }
-                        val serverDateKey = result.serverEpochMs?.let { PreferencesRepository.utcDateKeyFor(it) } ?: dateKey
-                        if (result.usedToday != null) {
-                            _proxyDateKey.value = serverDateKey
-                            _proxyUsedToday.value = result.usedToday
-                            prefsRepo.syncProxyChatUsage(serverDateKey, result.usedToday)
+                        applySuccessQuota(result, dateKey)
+                        if (appendReply) {
+                            _chatMessages.value = _chatMessages.value + ChatMessage(
+                                id = System.currentTimeMillis() + 1L,
+                                text = result.reply,
+                                isUser = false,
+                                sources = result.sources,
+                                searchQuery = result.searchQuery
+                            )
                         }
-                        _chatMessages.value = _chatMessages.value + ChatMessage(
-                            id = System.currentTimeMillis() + 1L,
-                            text = result.reply,
-                            isUser = false
-                        )
                     }
                     is ChatResult.Error -> {
-                        result.serverEpochMs?.let { prefsRepo.syncServerTime(it) }
-                        result.dailyLimit?.let { _dailyChatLimit.value = it }
-                        val serverDateKey = result.serverEpochMs?.let { PreferencesRepository.utcDateKeyFor(it) } ?: dateKey
-                        if (result.usedToday != null) {
-                            _proxyDateKey.value = serverDateKey
-                            _proxyUsedToday.value = result.usedToday
-                            prefsRepo.syncProxyChatUsage(serverDateKey, result.usedToday)
-                        }
-                        if (reservedLocally && !result.handledByProxy) {
-                            userCloudRepo.refundChatMessage(user.uid, dateKey)
-                        }
-                        if (result.deviceLocked) {
-                            forceRejectSignIn(result.message)
-                        } else {
-                            _chatError.value = if (result.dailyLimitReached) {
-                                "Daily limit of $dailyChatLimit messages reached. ${chatResetLabel(preferences.value)}."
-                            } else {
-                                result.message
-                            }
-                        }
+                        applyChatError(result, user.uid, dateKey, reservedLocally)
                     }
                 }
             } catch (e: CancellationException) {
@@ -631,7 +762,47 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 _chatError.value = "Something went wrong. Please check your connection and try again."
             } finally {
+                _chatStatusText.value = null
                 _chatSending.value = false
+            }
+        }
+    }
+
+    private suspend fun applySuccessQuota(result: ChatResult.Success, dateKey: String) {
+        result.serverEpochMs?.let { prefsRepo.syncServerTime(it) }
+        result.dailyLimit?.let { _dailyChatLimit.value = it }
+        val serverDateKey = result.serverEpochMs?.let { PreferencesRepository.utcDateKeyFor(it) } ?: dateKey
+        if (result.usedToday != null) {
+            _proxyDateKey.value = serverDateKey
+            _proxyUsedToday.value = result.usedToday
+            prefsRepo.syncProxyChatUsage(serverDateKey, result.usedToday)
+        }
+    }
+
+    private suspend fun applyChatError(
+        result: ChatResult.Error,
+        uid: String,
+        dateKey: String,
+        reservedLocally: Boolean
+    ) {
+        result.serverEpochMs?.let { prefsRepo.syncServerTime(it) }
+        result.dailyLimit?.let { _dailyChatLimit.value = it }
+        val serverDateKey = result.serverEpochMs?.let { PreferencesRepository.utcDateKeyFor(it) } ?: dateKey
+        if (result.usedToday != null) {
+            _proxyDateKey.value = serverDateKey
+            _proxyUsedToday.value = result.usedToday
+            prefsRepo.syncProxyChatUsage(serverDateKey, result.usedToday)
+        }
+        if (reservedLocally && !result.handledByProxy) {
+            userCloudRepo.refundChatMessage(uid, dateKey)
+        }
+        if (result.deviceLocked) {
+            forceRejectSignIn(result.message)
+        } else {
+            _chatError.value = if (result.dailyLimitReached) {
+                "Daily limit of $dailyChatLimit messages reached. ${chatResetLabel(preferences.value)}."
+            } else {
+                result.message
             }
         }
     }
@@ -755,8 +926,14 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
 
     // Security Vault
     fun setVaultPin(pin: String) {
-        viewModelScope.launch {
-            prefsRepo.setVaultPin(pin)
+        viewModelScope.launch(Dispatchers.IO) {
+            val salt = prefsRepo.setVaultPin(pin)
+            val key = com.example.util.EncryptedVaultManager.deriveAesKey(pin, salt)
+            activeVaultKey = key
+            val dir = com.example.util.EncryptedVaultManager.getVaultDir(getApplication())
+            _vaultFiles.value = runCatching {
+                com.example.util.EncryptedVaultManager.loadEntriesSync(dir, key)
+            }.getOrDefault(emptyList())
             _vaultUnlocked.value = true
         }
     }
@@ -764,12 +941,86 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     fun tryUnlockVault(pin: String): Boolean {
         val p = preferences.value
         val ok = prefsRepo.verifyVaultPin(pin, p.vaultPinHash, p.vaultPinSalt)
-        if (ok) _vaultUnlocked.value = true
+        if (ok) {
+            val key = com.example.util.EncryptedVaultManager.deriveAesKey(pin, p.vaultPinSalt)
+            activeVaultKey = key
+            _vaultUnlocked.value = true
+            viewModelScope.launch(Dispatchers.IO) {
+                val dir = com.example.util.EncryptedVaultManager.getVaultDir(getApplication())
+                _vaultFiles.value = runCatching {
+                    com.example.util.EncryptedVaultManager.loadEntriesSync(dir, key)
+                }.getOrDefault(emptyList())
+            }
+        }
         return ok
     }
 
     fun lockVault() {
+        activeVaultKey = null
+        _vaultFiles.value = emptyList()
         _vaultUnlocked.value = false
+    }
+
+    fun importEncryptedVaultFile(uri: Uri, onResult: (String) -> Unit) {
+        val key = activeVaultKey
+        if (key == null) {
+            onResult("Unlock vault with PIN first.")
+            return
+        }
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val res = com.example.util.EncryptedVaultManager.importFromUri(app, key, uri)
+            res.onSuccess { entry ->
+                val dir = com.example.util.EncryptedVaultManager.getVaultDir(app)
+                _vaultFiles.value = withContext(Dispatchers.IO) {
+                    runCatching {
+                        com.example.util.EncryptedVaultManager.loadEntriesSync(dir, key)
+                    }.getOrDefault(listOf(entry) + _vaultFiles.value)
+                }
+                onResult("Encrypted & locked: ${entry.displayName}")
+            }.onFailure { err ->
+                onResult(err.message ?: "Encryption failed.")
+            }
+        }
+    }
+
+    fun decryptVaultPreviewBytes(entryId: String, onReady: (ByteArray?) -> Unit) {
+        val key = activeVaultKey ?: return onReady(null)
+        viewModelScope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = com.example.util.EncryptedVaultManager.getVaultDir(getApplication())
+                    com.example.util.EncryptedVaultManager.readPlainBytesSync(dir, key, entryId)
+                }.getOrNull()
+            }
+            onReady(bytes)
+        }
+    }
+
+    fun exportVaultFileToDownloads(entry: com.example.util.VaultFileEntry, onResult: (String) -> Unit) {
+        val key = activeVaultKey ?: return onResult("Vault is locked.")
+        viewModelScope.launch {
+            val res = com.example.util.EncryptedVaultManager.exportEntryToDownloads(getApplication(), key, entry)
+            onResult(res.fold(onSuccess = { "Restored -> $it" }, onFailure = { it.message ?: "Restore failed" }))
+        }
+    }
+
+    fun exportVaultFileForShare(entry: com.example.util.VaultFileEntry, onResult: (Result<java.io.File>) -> Unit) {
+        val key = activeVaultKey ?: return onResult(Result.failure(IllegalStateException("Vault is locked.")))
+        viewModelScope.launch {
+            val res = com.example.util.EncryptedVaultManager.exportEntryToTempShareFile(getApplication(), key, entry)
+            onResult(res)
+        }
+    }
+
+    fun deleteEncryptedVaultFile(entryId: String) {
+        val key = activeVaultKey ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val dir = com.example.util.EncryptedVaultManager.getVaultDir(getApplication())
+            _vaultFiles.value = runCatching {
+                com.example.util.EncryptedVaultManager.deleteEntrySync(dir, key, entryId)
+            }.getOrDefault(_vaultFiles.value.filterNot { it.id == entryId })
+        }
     }
 
     fun addVaultItem(title: String, category: String, secret: String) {
@@ -817,4 +1068,9 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
 
     suspend fun fetchRandomFact(): FactResult =
         publicToolsApi.fetchRandomFact()
+
+    override fun onCleared() {
+        super.onCleared()
+        vpnController.shutdown()
+    }
 }

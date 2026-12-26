@@ -7,13 +7,23 @@ import android.view.inputmethod.InputConnection
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,8 +41,11 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -41,34 +54,54 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.RojIndigo
 import com.example.ui.theme.RojPurple
 import com.example.ui.theme.RojPurpleSoft
 import com.example.ui.theme.softTint
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private enum class KbPanelMode { QWERTY, SYMBOLS_1, SYMBOLS_2, EMOJI, NUMERIC }
 
@@ -95,6 +128,7 @@ private val GlobalEmojiCategories: List<Pair<String, List<String>>> = listOf(
     )
 )
 
+private val KeyRowDigits = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
 private val KeyRowQ1 = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
 private val KeyRowQ2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l")
 private val KeyRowQ3 = listOf("z", "x", "c", "v", "b", "n", "m")
@@ -105,8 +139,10 @@ private val KeyRowS2_1 = listOf("~", "`", "|", "√", "π", "÷", "×", "¶", "�
 private val KeyRowS2_2 = listOf("£", "¢", "¥", "^", "°", "=", "{", "}", "\\", "%")
 private val KeyRowS2_3 = listOf("©", "®", "™", "✓", "[", "]", "<", ">", "—")
 
-private val KeyShape = RoundedCornerShape(9.dp)
+private val KeyShape = RoundedCornerShape(10.dp)
+private val DockTopShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
 private val PillKeyShape = RoundedCornerShape(50)
+private val ActionButtonBrush = Brush.linearGradient(listOf(RojPurple, RojIndigo))
 
 @Stable
 private class ActiveInputSession(
@@ -135,27 +171,67 @@ private class ActiveInputSession(
         get() = editorInfo.imeOptions and EditorInfo.IME_MASK_ACTION
 
     fun commitText(text: String) {
-        inputConnection.commitText(text, 1)
+        runCatching {
+            inputConnection.beginBatchEdit()
+            try {
+                inputConnection.commitText(text, 1)
+            } finally {
+                inputConnection.endBatchEdit()
+            }
+        }
     }
 
     fun backspace() {
-        val selected = inputConnection.getSelectedText(0)
-        if (!selected.isNullOrEmpty()) {
-            inputConnection.commitText("", 1)
-            return
+        runCatching {
+            inputConnection.beginBatchEdit()
+            try {
+                val selected = inputConnection.getSelectedText(0)
+                if (!selected.isNullOrEmpty()) {
+                    inputConnection.commitText("", 1)
+                    return
+                }
+                val before = inputConnection.getTextBeforeCursor(16, 0)?.toString().orEmpty()
+                if (before.isEmpty()) return
+                val afterDrop = dropLastUnicodeCluster(before)
+                val deleteCount = (before.length - afterDrop.length).coerceAtLeast(1)
+                inputConnection.deleteSurroundingText(deleteCount, 0)
+            } finally {
+                inputConnection.endBatchEdit()
+            }
         }
-        val before = inputConnection.getTextBeforeCursor(16, 0)?.toString().orEmpty()
-        if (before.isEmpty()) return
-        val afterDrop = dropLastUnicodeCluster(before)
-        val deleteCount = (before.length - afterDrop.length).coerceAtLeast(1)
-        inputConnection.deleteSurroundingText(deleteCount, 0)
+    }
+
+    fun moveCursor(delta: Int) {
+        runCatching {
+            val code = if (delta < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
+            inputConnection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+            inputConnection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        }
+    }
+
+    fun selectAll() {
+        runCatching {
+            inputConnection.performContextMenuAction(android.R.id.selectAll)
+        }
     }
 
     fun clearAll() {
-        val before = inputConnection.getTextBeforeCursor(2000, 0)?.length ?: 0
-        val after = inputConnection.getTextAfterCursor(2000, 0)?.length ?: 0
-        if (before > 0 || after > 0) {
-            inputConnection.deleteSurroundingText(before, after)
+        runCatching {
+            inputConnection.beginBatchEdit()
+            try {
+                inputConnection.finishComposingText()
+                val selected = inputConnection.getSelectedText(0)
+                if (!selected.isNullOrEmpty()) {
+                    inputConnection.commitText("", 1)
+                }
+                val before = inputConnection.getTextBeforeCursor(10_000, 0)?.length ?: 0
+                val after = inputConnection.getTextAfterCursor(10_000, 0)?.length ?: 0
+                if (before > 0 || after > 0) {
+                    inputConnection.deleteSurroundingText(before, after)
+                }
+            } finally {
+                inputConnection.endBatchEdit()
+            }
         }
     }
 
@@ -165,27 +241,27 @@ private class ActiveInputSession(
             commitText("\n")
             return
         }
-        when (action) {
-            EditorInfo.IME_ACTION_SEARCH,
-            EditorInfo.IME_ACTION_SEND,
-            EditorInfo.IME_ACTION_GO,
-            EditorInfo.IME_ACTION_DONE,
-            EditorInfo.IME_ACTION_NEXT -> {
-                inputConnection.performEditorAction(action)
-            }
-            else -> {
-                inputConnection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-                inputConnection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+        runCatching {
+            when (action) {
+                EditorInfo.IME_ACTION_SEARCH,
+                EditorInfo.IME_ACTION_SEND,
+                EditorInfo.IME_ACTION_GO,
+                EditorInfo.IME_ACTION_DONE,
+                EditorInfo.IME_ACTION_NEXT -> {
+                    inputConnection.performEditorAction(action)
+                }
+                else -> {
+                    inputConnection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                    inputConnection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                }
             }
         }
     }
 }
 
 /**
- * Wraps the entire app so EVERY TextField / OutlinedTextField / BasicTextField inside RojKit
- * uses RojKit's fast custom in-app keyboard (with Unicode font styles, emojis & numeric pad).
- * The Android system keyboard never pops up inside RojKit, while WhatsApp & all other apps
- * continue using the normal Android keyboard completely untouched.
+ * Wraps the entire app so TextFields inside RojKit use RojKit's responsive custom keyboard.
+ * Uses GPU-accelerated slide translation and keeps focus stable when toggling rows or typing.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -194,8 +270,31 @@ fun RojKitGlobalKeyboardHost(
     content: @Composable () -> Unit
 ) {
     val focusManager = LocalFocusManager.current
+    val density = LocalDensity.current
     var activeSession by remember { mutableStateOf<ActiveInputSession?>(null) }
+    var lastRenderedSession by remember { mutableStateOf<ActiveInputSession?>(null) }
     var selectedStyle by remember { mutableStateOf(UnicodeFontStyle.NORMAL) }
+    val defaultDockPx = remember(density) { with(density) { 290.dp.roundToPx() } }
+    var dockHeightPx by remember { mutableIntStateOf(defaultDockPx) }
+
+    if (activeSession != null) {
+        lastRenderedSession = activeSession
+    }
+
+    val isVisible = activeSession != null
+    val slideProgress by animateFloatAsState(
+        targetValue = if (isVisible) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (isVisible) 150 else 120,
+            easing = FastOutSlowInEasing
+        ),
+        finishedListener = { progress ->
+            if (progress == 0f && activeSession == null) {
+                lastRenderedSession = null
+            }
+        },
+        label = "kb_slide"
+    )
 
     val dismissKeyboard: () -> Unit = remember(focusManager) {
         {
@@ -204,12 +303,25 @@ fun RojKitGlobalKeyboardHost(
         }
     }
 
-    BackHandler(enabled = activeSession != null) {
+    BackHandler(enabled = isVisible) {
         dismissKeyboard()
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+    val targetBottomDp = remember(isVisible, dockHeightPx, density) {
+        if (isVisible) with(density) { dockHeightPx.toDp() } else 0.dp
+    }
+    val dockReservedBottom by animateDpAsState(
+        targetValue = targetBottomDp,
+        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+        label = "kb_bottom_inset"
+    )
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = dockReservedBottom)
+        ) {
             InterceptPlatformTextInput(
                 interceptor = { request, _ ->
                     val editorInfo = EditorInfo()
@@ -217,7 +329,6 @@ fun RojKitGlobalKeyboardHost(
                     val session = ActiveInputSession(connection, editorInfo)
                     activeSession = session
                     try {
-                        // Never delegate to nextHandler -> suppresses the Android system IME
                         awaitCancellation()
                     } finally {
                         if (activeSession === session) {
@@ -230,21 +341,25 @@ fun RojKitGlobalKeyboardHost(
             }
         }
 
-        val session = activeSession
-        AnimatedVisibility(
-            visible = session != null,
-            enter = slideInVertically(
-                animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-                initialOffsetY = { it }
-            ),
-            exit = slideOutVertically(
-                animationSpec = tween(durationMillis = 130, easing = FastOutSlowInEasing),
-                targetOffsetY = { it }
-            )
-        ) {
-            if (session != null) {
+        val dockSession = activeSession ?: lastRenderedSession
+        if (dockSession != null && (isVisible || slideProgress > 0.01f)) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged {
+                        if (it.height > 0 && kotlin.math.abs(it.height - dockHeightPx) > 6) {
+                            dockHeightPx = it.height
+                        }
+                    }
+                    .graphicsLayer {
+                        val h = if (dockHeightPx > 0) dockHeightPx.toFloat() else size.height
+                        translationY = (1f - slideProgress) * h
+                        alpha = (slideProgress * 1.45f).coerceIn(0f, 1f)
+                    }
+            ) {
                 GlobalKeyboardDock(
-                    session = session,
+                    session = dockSession,
                     selectedStyle = selectedStyle,
                     onSelectStyle = { selectedStyle = it },
                     onDismiss = dismissKeyboard
@@ -265,375 +380,589 @@ private fun GlobalKeyboardDock(
     val clipboard = LocalClipboardManager.current
     val isDark = LocalIsDarkTheme.current
 
-    var panelMode by remember(session) {
-        mutableStateOf(if (session.isNumericOnly) KbPanelMode.NUMERIC else KbPanelMode.QWERTY)
+    // Key panel mode by numeric-ness instead of session object identity so recompositions
+    // never abruptly reset the user's current keyboard mode mid-typing.
+    val isNumeric = session.isNumericOnly
+    var panelMode by remember(isNumeric) {
+        mutableStateOf(if (isNumeric) KbPanelMode.NUMERIC else KbPanelMode.QWERTY)
     }
     var shiftLevel by remember { mutableIntStateOf(0) } // 0 = lower, 1 = once, 2 = caps lock
     var emojiCatIndex by remember { mutableIntStateOf(0) }
     var showUnicodeBar by remember { mutableStateOf(false) }
+    var showNumberRow by remember { mutableStateOf(true) }
 
-    val activeStyle = if (session.isPassword || session.isNumericOnly) UnicodeFontStyle.NORMAL else selectedStyle
+    val activeStyle = if (session.isPassword || isNumeric) UnicodeFontStyle.NORMAL else selectedStyle
 
-    val panelBg = if (isDark) Color(0xFF141126) else Color(0xFFEBE8F5)
-    val keyBg = if (isDark) Color(0xFF241F3E) else Color.White
-    val keyLip = if (isDark) Color(0xFF0E0B1A) else Color(0xFFD0C9E6)
-    val specialBg = if (isDark) Color(0xFF312A54) else Color(0xFFDAD4EE)
-    val keyFg = if (isDark) Color(0xFFF5F3FF) else Color(0xFF1B1633)
+    val panelBg = if (isDark) Color(0xFF100E1C) else Color(0xFFECEAF5)
+    val toolbarBg = if (isDark) Color(0xFF161326) else Color(0xFFE3E0F0)
+    val keyBg = if (isDark) Color(0xFF26223C) else Color.White
+    val keyPressedBg = if (isDark) Color(0xFF423970) else Color(0xFFDBD5FA)
+    val keyBorder = if (isDark) Color(0xFF39325A) else Color(0xFFDAD5EB)
+    val keyLip = if (isDark) Color(0xFF07050F) else Color(0xFFC5BEDD)
+    val specialBg = if (isDark) Color(0xFF1E1A31) else Color(0xFFD7D1EA)
+    val keyFg = if (isDark) Color(0xFFF8F7FF) else Color(0xFF17132E)
+    val subtleFg = if (isDark) Color(0xFFA9A2C7) else Color(0xFF5A527A)
+    val borderColor = if (isDark) Color(0xFF2F294E) else Color(0xFFCEC7E4)
 
-    val actionIcon = when (session.imeAction) {
-        EditorInfo.IME_ACTION_SEARCH -> Icons.Rounded.Search
-        EditorInfo.IME_ACTION_SEND -> Icons.AutoMirrored.Rounded.Send
-        EditorInfo.IME_ACTION_DONE -> Icons.Rounded.Check
-        else -> null
+    val actionIcon = remember(session.imeAction) {
+        when (session.imeAction) {
+            EditorInfo.IME_ACTION_SEARCH -> Icons.Rounded.Search
+            EditorInfo.IME_ACTION_SEND -> Icons.AutoMirrored.Rounded.Send
+            EditorInfo.IME_ACTION_DONE -> Icons.Rounded.Check
+            else -> AppIcons.KeyboardReturn
+        }
     }
 
-    val emitChar: (String) -> Unit = { raw ->
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        session.commitText(raw)
-        if (shiftLevel == 1) shiftLevel = 0
+    val onKeyPress = remember(session, haptics) {
+        { text: String ->
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            session.commitText(text)
+            if (shiftLevel == 1) shiftLevel = 0
+        }
+    }
+
+    val onBackspacePress = remember(session, haptics) {
+        {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            session.backspace()
+        }
+    }
+
+    // Only force-dismiss on explicit IME_ACTION_DONE. Keeping the keyboard open on
+    // UNSPECIFIED/NEXT/SEARCH/SEND prevents unexpected interruption while editing.
+    val onPrimaryAction = remember(session, haptics, onDismiss) {
+        {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            val action = session.imeAction
+            session.performPrimaryAction()
+            if (!session.isMultiline && action == EditorInfo.IME_ACTION_DONE) {
+                onDismiss()
+            }
+        }
+    }
+
+    val isUpper = shiftLevel > 0
+    val isSymbols = panelMode == KbPanelMode.SYMBOLS_1 || panelMode == KbPanelMode.SYMBOLS_2
+    val transformedRows = remember(panelMode, isUpper, activeStyle) {
+        val r1 = when (panelMode) {
+            KbPanelMode.SYMBOLS_1 -> KeyRowS1
+            KbPanelMode.SYMBOLS_2 -> KeyRowS2_1
+            else -> KeyRowQ1
+        }
+        val r2 = when (panelMode) {
+            KbPanelMode.SYMBOLS_1 -> KeyRowS2
+            KbPanelMode.SYMBOLS_2 -> KeyRowS2_2
+            else -> KeyRowQ2
+        }
+        val r3 = when (panelMode) {
+            KbPanelMode.SYMBOLS_1 -> KeyRowS3
+            KbPanelMode.SYMBOLS_2 -> KeyRowS2_3
+            else -> KeyRowQ3
+        }
+        fun transform(list: List<String>): List<String> {
+            if (panelMode != KbPanelMode.QWERTY) return list
+            return list.map { raw ->
+                val ch = if (isUpper) raw.uppercase() else raw
+                if (activeStyle == UnicodeFontStyle.NORMAL) ch
+                else UnicodeTextTransformer.transformChar(ch[0], activeStyle)
+            }
+        }
+        Triple(transform(r1), transform(r2), transform(r3))
     }
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .shadow(16.dp, DockTopShape, ambientColor = Color.Black.copy(alpha = 0.25f))
             .testTag("global_in_app_keyboard"),
+        shape = DockTopShape,
         color = panelBg,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 5.dp, vertical = 6.dp),
+                .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            // Compact Top Toolbar (Mode toggles + Paste + Hide)
-            Row(
+            // Refined top handle + scrollable ergonomic toolbar
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    .background(toolbarBg)
+                    .padding(top = 5.dp, bottom = 5.dp, start = 6.dp, end = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                if (!session.isPassword && !session.isNumericOnly) {
-                    ToolbarChip(
-                        label = if (panelMode == KbPanelMode.EMOJI) "ABC" else "😀",
-                        active = panelMode == KbPanelMode.EMOJI,
-                        bg = specialBg,
-                        fg = keyFg,
-                        onClick = {
-                            panelMode = if (panelMode == KbPanelMode.EMOJI) KbPanelMode.QWERTY else KbPanelMode.EMOJI
-                        }
-                    )
-                    ToolbarChip(
-                        label = if (activeStyle == UnicodeFontStyle.NORMAL) "𝐀 Fonts" else activeStyle.preview,
-                        active = showUnicodeBar || activeStyle != UnicodeFontStyle.NORMAL,
-                        bg = specialBg,
-                        fg = keyFg,
-                        onClick = {
-                            showUnicodeBar = !showUnicodeBar
-                            if (panelMode == KbPanelMode.EMOJI) panelMode = KbPanelMode.QWERTY
-                        }
-                    )
-                } else {
-                    Text(
-                        text = if (session.isNumericOnly) "Numeric Pad" else "Secure Input",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 6.dp)
-                    )
-                }
-
-                Spacer(Modifier.weight(1f))
-
-                if (!session.isPassword) {
-                    ToolbarChip(
-                        label = "Paste",
-                        active = false,
-                        bg = keyBg,
-                        fg = keyFg,
-                        onClick = {
-                            val clip = clipboard.getText()?.text.orEmpty()
-                            if (clip.isNotEmpty()) {
-                                val out = if (activeStyle == UnicodeFontStyle.NORMAL) clip
-                                else UnicodeTextTransformer.transformString(clip, activeStyle)
-                                emitChar(out)
-                            }
-                        }
-                    )
-                }
-
-                Surface(
-                    shape = PillKeyShape,
-                    color = keyBg,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onDismiss()
-                    },
+                Box(
                     modifier = Modifier
-                        .size(width = 38.dp, height = 32.dp)
-                        .testTag("global_kb_hide_btn")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Hide keyboard",
-                            tint = keyFg,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
+                        .align(Alignment.CenterHorizontally)
+                        .size(width = 34.dp, height = 3.5.dp)
+                        .clip(CircleShape)
+                        .background(subtleFg.copy(alpha = 0.4f))
+                )
 
-            // Optional collapsible Unicode Styles strip
-            if (showUnicodeBar && !session.isPassword && !session.isNumericOnly && panelMode != KbPanelMode.EMOJI) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    UnicodeFontStyle.entries.forEach { style ->
-                        val isActive = style == activeStyle
-                        Surface(
-                            shape = PillKeyShape,
-                            color = if (isActive) RojPurple else keyBg,
-                            border = if (isActive) null else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectStyle(style)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (!session.isPassword && !isNumeric) {
+                            ToolbarChip(
+                                label = if (panelMode == KbPanelMode.EMOJI) "ABC" else "😀",
+                                active = panelMode == KbPanelMode.EMOJI,
+                                bg = keyBg,
+                                borderColor = borderColor,
+                                fg = keyFg,
+                                onClick = {
+                                    panelMode = if (panelMode == KbPanelMode.EMOJI) KbPanelMode.QWERTY else KbPanelMode.EMOJI
+                                }
+                            )
+                            ToolbarChip(
+                                label = if (activeStyle == UnicodeFontStyle.NORMAL) "𝐀 Fonts" else activeStyle.preview,
+                                active = showUnicodeBar || activeStyle != UnicodeFontStyle.NORMAL,
+                                bg = keyBg,
+                                borderColor = borderColor,
+                                fg = keyFg,
+                                onClick = {
+                                    showUnicodeBar = !showUnicodeBar
+                                    if (panelMode == KbPanelMode.EMOJI) panelMode = KbPanelMode.QWERTY
+                                }
+                            )
+                            if (panelMode == KbPanelMode.QWERTY) {
+                                ToolbarChip(
+                                    label = "123",
+                                    active = showNumberRow,
+                                    bg = keyBg,
+                                    borderColor = borderColor,
+                                    fg = keyFg,
+                                    onClick = { showNumberRow = !showNumberRow }
+                                )
                             }
-                        ) {
+                        } else {
                             Text(
-                                text = style.preview,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium
-                                ),
-                                color = if (isActive) Color.White else keyFg,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                text = if (isNumeric) "Number Pad" else "Secure Input",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = subtleFg,
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            )
+                        }
+
+                        if (!session.isPassword) {
+                            ToolbarIconChip(
+                                icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                contentDescription = "Move cursor left",
+                                bg = keyBg,
+                                borderColor = borderColor,
+                                fg = keyFg,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    session.moveCursor(-1)
+                                }
+                            )
+                            ToolbarIconChip(
+                                icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "Move cursor right",
+                                bg = keyBg,
+                                borderColor = borderColor,
+                                fg = keyFg,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    session.moveCursor(1)
+                                }
+                            )
+                            ToolbarChip(
+                                label = "Paste",
+                                active = false,
+                                bg = keyBg,
+                                borderColor = borderColor,
+                                fg = keyFg,
+                                leadingIcon = AppIcons.ContentPaste,
+                                onClick = {
+                                    val clip = clipboard.getText()?.text.orEmpty()
+                                    if (clip.isNotEmpty()) {
+                                        val out = if (activeStyle == UnicodeFontStyle.NORMAL) clip
+                                        else UnicodeTextTransformer.transformString(clip, activeStyle)
+                                        onKeyPress(out)
+                                    }
+                                }
+                            )
+                            ToolbarChip(
+                                label = "All",
+                                active = false,
+                                bg = keyBg,
+                                borderColor = borderColor,
+                                fg = keyFg,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    session.selectAll()
+                                }
+                            )
+                            ToolbarChip(
+                                label = "Clear",
+                                active = false,
+                                bg = keyBg,
+                                borderColor = borderColor,
+                                fg = keyFg,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    session.clearAll()
+                                }
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = keyBg,
+                        border = BorderStroke(0.75.dp, borderColor),
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onDismiss()
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(36.dp)
+                            .testTag("global_kb_hide_btn")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Hide keyboard",
+                                tint = keyFg,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
                 }
             }
 
-            when (panelMode) {
-                KbPanelMode.NUMERIC -> {
-                    NumericKeypadLayout(
-                        keyBg = keyBg,
-                        keyLip = keyLip,
-                        specialBg = specialBg,
-                        keyFg = keyFg,
-                        actionIcon = actionIcon,
-                        onDigit = emitChar,
-                        onBackspace = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            session.backspace()
-                        },
-                        onAction = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            session.performPrimaryAction()
-                            if (!session.isMultiline) onDismiss()
-                        }
-                    )
-                }
-
-                KbPanelMode.EMOJI -> {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 6.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Smoothly collapsible Unicode Styles strip
+                AnimatedVisibility(
+                    visible = showUnicodeBar && !session.isPassword && !isNumeric && panelMode != KbPanelMode.EMOJI,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        GlobalEmojiCategories.forEachIndexed { idx, (label, _) ->
-                            val isActive = idx == emojiCatIndex
+                        UnicodeFontStyle.entries.forEach { style ->
+                            val isActive = style == activeStyle
+                            val onStyleClick = remember(style, onSelectStyle, haptics) {
+                                {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectStyle(style)
+                                }
+                            }
                             Surface(
                                 shape = PillKeyShape,
                                 color = if (isActive) RojPurple else keyBg,
-                                onClick = { emojiCatIndex = idx }
+                                border = if (isActive) null else BorderStroke(0.75.dp, borderColor),
+                                onClick = onStyleClick,
+                                modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    text = style.preview,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium
+                                    ),
                                     color = if (isActive) Color.White else keyFg,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                 )
                             }
                         }
                     }
-                    val emojis = GlobalEmojiCategories.getOrElse(emojiCatIndex) { GlobalEmojiCategories.first() }.second
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(8),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(148.dp),
-                        contentPadding = PaddingValues(2.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        items(emojis) { emoji ->
-                            Box(
-                                modifier = Modifier
-                                    .height(42.dp)
-                                    .clip(KeyShape)
-                                    .background(keyBg)
-                                    .clickable { emitChar(emoji) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(text = emoji, fontSize = 20.sp, textAlign = TextAlign.Center)
-                            }
-                        }
-                    }
-                    BottomKbRow(
-                        leftLabel = "ABC",
-                        spaceLabel = "Space",
-                        rightLabel = ".",
-                        isEmojiMode = true,
-                        specialBg = specialBg,
-                        keyBg = keyBg,
-                        keyLip = keyLip,
-                        keyFg = keyFg,
-                        actionIcon = actionIcon,
-                        onToggleSymbols = { panelMode = KbPanelMode.QWERTY },
-                        onSpace = { emitChar(" ") },
-                        onDotOrBackspace = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            session.backspace()
-                        },
-                        onSymbolQuick = { emitChar("✦") },
-                        onPrimaryAction = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            session.performPrimaryAction()
-                            if (!session.isMultiline && session.imeAction != EditorInfo.IME_ACTION_NONE) onDismiss()
-                        }
-                    )
                 }
 
-                KbPanelMode.QWERTY, KbPanelMode.SYMBOLS_1, KbPanelMode.SYMBOLS_2 -> {
-                    val isSymbols = panelMode != KbPanelMode.QWERTY
-                    val row1 = when (panelMode) {
-                        KbPanelMode.SYMBOLS_1 -> KeyRowS1
-                        KbPanelMode.SYMBOLS_2 -> KeyRowS2_1
-                        else -> KeyRowQ1
-                    }
-                    val row2 = when (panelMode) {
-                        KbPanelMode.SYMBOLS_1 -> KeyRowS2
-                        KbPanelMode.SYMBOLS_2 -> KeyRowS2_2
-                        else -> KeyRowQ2
-                    }
-                    val row3 = when (panelMode) {
-                        KbPanelMode.SYMBOLS_1 -> KeyRowS3
-                        KbPanelMode.SYMBOLS_2 -> KeyRowS2_3
-                        else -> KeyRowQ3
+                when (panelMode) {
+                    KbPanelMode.NUMERIC -> {
+                        NumericKeypadLayout(
+                            keyBg = keyBg,
+                            keyPressedBg = keyPressedBg,
+                            keyLip = keyLip,
+                            keyBorder = keyBorder,
+                            specialBg = specialBg,
+                            keyFg = keyFg,
+                            actionIcon = actionIcon,
+                            onDigit = onKeyPress,
+                            onBackspace = onBackspacePress,
+                            onAction = onPrimaryAction
+                        )
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(3.5.dp)
-                    ) {
-                        row1.forEach { raw ->
-                            val ch = if (!isSymbols && shiftLevel > 0) raw.uppercase() else raw
-                            val out = if (isSymbols || activeStyle == UnicodeFontStyle.NORMAL) ch
-                            else UnicodeTextTransformer.transformChar(ch[0], activeStyle)
-                            FastKey(out, keyBg, keyLip, keyFg, Modifier.weight(1f)) { emitChar(out) }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = if (isSymbols) 0.dp else 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.5.dp)
-                    ) {
-                        row2.forEach { raw ->
-                            val ch = if (!isSymbols && shiftLevel > 0) raw.uppercase() else raw
-                            val out = if (isSymbols || activeStyle == UnicodeFontStyle.NORMAL) ch
-                            else UnicodeTextTransformer.transformChar(ch[0], activeStyle)
-                            FastKey(out, keyBg, keyLip, keyFg, Modifier.weight(1f)) { emitChar(out) }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(3.5.dp)
-                    ) {
-                        val shiftLabel = when (panelMode) {
-                            KbPanelMode.SYMBOLS_1 -> "=\\<"
-                            KbPanelMode.SYMBOLS_2 -> "123"
-                            else -> when (shiftLevel) {
-                                2 -> "⇪"
-                                1 -> "⬆"
-                                else -> "⇧"
-                            }
-                        }
-                        FastActionKey(
-                            label = shiftLabel,
-                            bg = if (!isSymbols && shiftLevel > 0) softTint(RojPurple, RojPurpleSoft) else specialBg,
-                            fg = if (!isSymbols && shiftLevel > 0) RojPurple else keyFg,
-                            modifier = Modifier.weight(1.45f)
-                        ) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            panelMode = when (panelMode) {
-                                KbPanelMode.SYMBOLS_1 -> KbPanelMode.SYMBOLS_2
-                                KbPanelMode.SYMBOLS_2 -> KbPanelMode.SYMBOLS_1
-                                else -> {
-                                    shiftLevel = (shiftLevel + 1) % 3
-                                    KbPanelMode.QWERTY
-                                }
-                            }
-                        }
-
-                        row3.forEach { raw ->
-                            val ch = if (!isSymbols && shiftLevel > 0) raw.uppercase() else raw
-                            val out = if (isSymbols || activeStyle == UnicodeFontStyle.NORMAL) ch
-                            else UnicodeTextTransformer.transformChar(ch[0], activeStyle)
-                            FastKey(out, keyBg, keyLip, keyFg, Modifier.weight(1f)) { emitChar(out) }
-                        }
-
-                        Box(
+                    KbPanelMode.EMOJI -> {
+                        Row(
                             modifier = Modifier
-                                .weight(1.45f)
-                                .height(42.dp)
-                                .clip(KeyShape)
-                                .background(specialBg)
-                                .clickable {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    session.backspace()
-                                }
-                                .testTag("global_kb_backspace"),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = AppIcons.Backspace,
-                                contentDescription = "Backspace",
-                                tint = keyFg,
-                                modifier = Modifier.size(19.dp)
+                            GlobalEmojiCategories.forEachIndexed { idx, (label, _) ->
+                                val isActive = idx == emojiCatIndex
+                                Surface(
+                                    shape = PillKeyShape,
+                                    color = if (isActive) RojPurple else keyBg,
+                                    border = if (isActive) null else BorderStroke(0.75.dp, borderColor),
+                                    onClick = { emojiCatIndex = idx },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (isActive) Color.White else keyFg,
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                        }
+                        val emojis = GlobalEmojiCategories.getOrElse(emojiCatIndex) { GlobalEmojiCategories.first() }.second
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(8),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(164.dp),
+                            contentPadding = PaddingValues(2.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            items(
+                                items = emojis,
+                                key = { it },
+                                contentType = { "emoji_cell" }
+                            ) { emoji ->
+                                val onEmojiClick = remember(emoji, onKeyPress) { { onKeyPress(emoji) } }
+                                Box(
+                                    modifier = Modifier
+                                        .height(44.dp)
+                                        .clip(KeyShape)
+                                        .background(keyBg)
+                                        .clickable(onClick = onEmojiClick),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(text = emoji, fontSize = 21.sp, textAlign = TextAlign.Center)
+                                }
+                            }
+                        }
+                        BottomKbRow(
+                            leftLabel = "ABC",
+                            spaceLabel = "Space",
+                            rightLabel = ".",
+                            isEmojiMode = true,
+                            specialBg = specialBg,
+                            keyBg = keyBg,
+                            keyBorder = keyBorder,
+                            keyLip = keyLip,
+                            keyFg = keyFg,
+                            subtleFg = subtleFg,
+                            actionIcon = actionIcon,
+                            onToggleSymbols = { panelMode = KbPanelMode.QWERTY },
+                            onSpace = { onKeyPress(" ") },
+                            onDot = { onKeyPress(".") },
+                            onBackspace = onBackspacePress,
+                            onSymbolQuick = { onKeyPress("✦") },
+                            onPrimaryAction = onPrimaryAction
+                        )
+                    }
+
+                    KbPanelMode.QWERTY, KbPanelMode.SYMBOLS_1, KbPanelMode.SYMBOLS_2 -> {
+                        val (row1, row2, row3) = transformedRows
+
+                        AnimatedVisibility(
+                            visible = showNumberRow && panelMode == KbPanelMode.QWERTY,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut()
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                KeyRowDigits.forEach { d ->
+                                    TactileKey(
+                                        label = d,
+                                        bg = keyBg,
+                                        pressedBg = keyPressedBg,
+                                        lip = keyLip,
+                                        border = keyBorder,
+                                        fg = keyFg,
+                                        heightDp = 38,
+                                        fontSizeSp = 15.5f,
+                                        showPreviewPopup = true,
+                                        modifier = Modifier.weight(1f),
+                                        onPress = onKeyPress
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            row1.forEach { out ->
+                                TactileKey(
+                                    label = out,
+                                    bg = keyBg,
+                                    pressedBg = keyPressedBg,
+                                    lip = keyLip,
+                                    border = keyBorder,
+                                    fg = keyFg,
+                                    heightDp = 46,
+                                    showPreviewPopup = true,
+                                    modifier = Modifier.weight(1f),
+                                    onPress = onKeyPress
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = if (isSymbols) 0.dp else 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            row2.forEach { out ->
+                                TactileKey(
+                                    label = out,
+                                    bg = keyBg,
+                                    pressedBg = keyPressedBg,
+                                    lip = keyLip,
+                                    border = keyBorder,
+                                    fg = keyFg,
+                                    heightDp = 46,
+                                    showPreviewPopup = true,
+                                    modifier = Modifier.weight(1f),
+                                    onPress = onKeyPress
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (isSymbols) {
+                                FastActionKey(
+                                    label = if (panelMode == KbPanelMode.SYMBOLS_1) "=\\<" else "123",
+                                    bg = specialBg,
+                                    border = keyBorder,
+                                    fg = keyFg,
+                                    modifier = Modifier.weight(1.48f)
+                                ) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    panelMode = if (panelMode == KbPanelMode.SYMBOLS_1) KbPanelMode.SYMBOLS_2 else KbPanelMode.SYMBOLS_1
+                                }
+                            } else {
+                                val shiftBg = when (shiftLevel) {
+                                    2 -> RojPurple
+                                    1 -> softTint(RojPurple, RojPurpleSoft)
+                                    else -> specialBg
+                                }
+                                val shiftFg = when (shiftLevel) {
+                                    2 -> Color.White
+                                    1 -> RojPurple
+                                    else -> keyFg
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1.48f)
+                                        .height(46.dp)
+                                        .background(keyLip, KeyShape)
+                                        .padding(bottom = 2.dp)
+                                        .clip(KeyShape)
+                                        .background(shiftBg)
+                                        .border(0.75.dp, if (shiftLevel > 0) RojPurple else keyBorder, KeyShape)
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            shiftLevel = (shiftLevel + 1) % 3
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Icon(
+                                            imageVector = AppIcons.KeyboardCapslock,
+                                            contentDescription = if (shiftLevel == 2) "Caps Lock" else "Shift",
+                                            tint = shiftFg,
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                        if (shiftLevel == 2) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(4.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.White)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            row3.forEach { out ->
+                                TactileKey(
+                                    label = out,
+                                    bg = keyBg,
+                                    pressedBg = keyPressedBg,
+                                    lip = keyLip,
+                                    border = keyBorder,
+                                    fg = keyFg,
+                                    heightDp = 46,
+                                    showPreviewPopup = true,
+                                    modifier = Modifier.weight(1f),
+                                    onPress = onKeyPress
+                                )
+                            }
+
+                            RepeatableBackspaceKey(
+                                bg = specialBg,
+                                lip = keyLip,
+                                border = keyBorder,
+                                fg = keyFg,
+                                modifier = Modifier
+                                    .weight(1.48f)
+                                    .height(46.dp)
+                                    .testTag("global_kb_backspace"),
+                                onBackspace = onBackspacePress
                             )
                         }
-                    }
 
-                    BottomKbRow(
-                        leftLabel = if (isSymbols) "ABC" else "?123",
-                        spaceLabel = if (activeStyle == UnicodeFontStyle.NORMAL) "RojKit Keyboard" else "${activeStyle.label} • Space",
-                        rightLabel = ".",
-                        isEmojiMode = false,
-                        specialBg = specialBg,
-                        keyBg = keyBg,
-                        keyLip = keyLip,
-                        keyFg = keyFg,
-                        actionIcon = actionIcon,
-                        onToggleSymbols = {
-                            panelMode = if (isSymbols) KbPanelMode.QWERTY else KbPanelMode.SYMBOLS_1
-                        },
-                        onSpace = { emitChar(" ") },
-                        onDotOrBackspace = { emitChar(".") },
-                        onSymbolQuick = { emitChar(",") },
-                        onPrimaryAction = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            session.performPrimaryAction()
-                            if (!session.isMultiline && session.imeAction != EditorInfo.IME_ACTION_NONE) onDismiss()
-                        }
-                    )
+                        BottomKbRow(
+                            leftLabel = if (isSymbols) "ABC" else "?123",
+                            spaceLabel = if (activeStyle == UnicodeFontStyle.NORMAL) "English" else activeStyle.label,
+                            rightLabel = ".",
+                            isEmojiMode = false,
+                            specialBg = specialBg,
+                            keyBg = keyBg,
+                            keyBorder = keyBorder,
+                            keyLip = keyLip,
+                            keyFg = keyFg,
+                            subtleFg = subtleFg,
+                            actionIcon = actionIcon,
+                            onToggleSymbols = {
+                                panelMode = if (isSymbols) KbPanelMode.QWERTY else KbPanelMode.SYMBOLS_1
+                            },
+                            onSpace = { onKeyPress(" ") },
+                            onDot = { onKeyPress(".") },
+                            onBackspace = onBackspacePress,
+                            onSymbolQuick = { onKeyPress(",") },
+                            onPrimaryAction = onPrimaryAction
+                        )
+                    }
                 }
             }
         }
@@ -648,70 +977,115 @@ private fun BottomKbRow(
     isEmojiMode: Boolean,
     specialBg: Color,
     keyBg: Color,
+    keyBorder: Color,
     keyLip: Color,
     keyFg: Color,
-    actionIcon: androidx.compose.ui.graphics.vector.ImageVector?,
+    subtleFg: Color,
+    actionIcon: ImageVector,
     onToggleSymbols: () -> Unit,
     onSpace: () -> Unit,
-    onDotOrBackspace: () -> Unit,
+    onDot: () -> Unit,
+    onBackspace: () -> Unit,
     onSymbolQuick: () -> Unit,
     onPrimaryAction: () -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.5.dp)
     ) {
-        FastActionKey(leftLabel, specialBg, keyFg, Modifier.weight(1.4f), onToggleSymbols)
-        FastKey(if (isEmojiMode) "✦" else ",", keyBg, keyLip, if (isEmojiMode) RojPurple else keyFg, Modifier.weight(0.95f), onClick = onSymbolQuick)
+        FastActionKey(leftLabel, specialBg, keyBorder, keyFg, Modifier.weight(1.45f), onToggleSymbols)
+        Box(
+            modifier = Modifier
+                .weight(0.95f)
+                .height(46.dp)
+                .background(keyLip, KeyShape)
+                .padding(bottom = 2.dp)
+                .clip(KeyShape)
+                .background(keyBg)
+                .border(0.75.dp, keyBorder, KeyShape)
+                .clickable(onClick = onSymbolQuick),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = if (isEmojiMode) "✦" else ",",
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (isEmojiMode) RojPurple else keyFg,
+                maxLines = 1
+            )
+        }
         Box(
             modifier = Modifier
                 .weight(3.8f)
-                .height(42.dp)
+                .height(46.dp)
                 .background(keyLip, KeyShape)
-                .padding(bottom = 1.5.dp)
+                .padding(bottom = 2.dp)
                 .clip(KeyShape)
                 .background(keyBg)
+                .border(0.75.dp, keyBorder, KeyShape)
                 .clickable(onClick = onSpace)
                 .testTag("global_kb_space"),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = spaceLabel,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.4.sp
+                ),
+                color = subtleFg,
                 maxLines = 1
             )
         }
         if (isEmojiMode) {
-            Box(
+            RepeatableBackspaceKey(
+                bg = specialBg,
+                lip = keyLip,
+                border = keyBorder,
+                fg = keyFg,
                 modifier = Modifier
                     .weight(1.1f)
-                    .height(42.dp)
+                    .height(46.dp),
+                onBackspace = onBackspace
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .weight(0.95f)
+                    .height(46.dp)
+                    .background(keyLip, KeyShape)
+                    .padding(bottom = 2.dp)
                     .clip(KeyShape)
-                    .background(specialBg)
-                    .clickable(onClick = onDotOrBackspace),
+                    .background(keyBg)
+                    .border(0.75.dp, keyBorder, KeyShape)
+                    .clickable(onClick = onDot),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(AppIcons.Backspace, contentDescription = "Backspace", tint = keyFg, modifier = Modifier.size(18.dp))
+                Text(
+                    text = rightLabel,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = keyFg,
+                    maxLines = 1
+                )
             }
-        } else {
-            FastKey(rightLabel, keyBg, keyLip, keyFg, Modifier.weight(0.95f), onClick = onDotOrBackspace)
         }
         Box(
             modifier = Modifier
-                .weight(1.45f)
-                .height(42.dp)
+                .weight(1.5f)
+                .height(46.dp)
                 .clip(KeyShape)
-                .background(RojPurple)
+                .background(ActionButtonBrush)
                 .clickable(onClick = onPrimaryAction)
                 .testTag("global_kb_action"),
             contentAlignment = Alignment.Center
         ) {
-            if (actionIcon != null) {
-                Icon(actionIcon, contentDescription = "Action", tint = Color.White, modifier = Modifier.size(19.dp))
-            } else {
-                Text("↵", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            }
+            Icon(
+                imageVector = actionIcon,
+                contentDescription = "Action",
+                tint = Color.White,
+                modifier = Modifier.size(21.dp)
+            )
         }
     }
 }
@@ -719,61 +1093,71 @@ private fun BottomKbRow(
 @Composable
 private fun NumericKeypadLayout(
     keyBg: Color,
+    keyPressedBg: Color,
     keyLip: Color,
+    keyBorder: Color,
     specialBg: Color,
     keyFg: Color,
-    actionIcon: androidx.compose.ui.graphics.vector.ImageVector?,
+    actionIcon: ImageVector,
     onDigit: (String) -> Unit,
     onBackspace: () -> Unit,
     onAction: () -> Unit
 ) {
-    val rows = listOf(
-        listOf("1", "2", "3"),
-        listOf("4", "5", "6"),
-        listOf("7", "8", "9")
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    val rows = remember {
+        listOf(
+            listOf("1", "2", "3"),
+            listOf("4", "5", "6"),
+            listOf("7", "8", "9")
+        )
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         rows.forEach { row ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 row.forEach { d ->
-                    FastKey(d, keyBg, keyLip, keyFg, Modifier.weight(1f), heightDp = 46) { onDigit(d) }
+                    TactileKey(
+                        label = d,
+                        bg = keyBg,
+                        pressedBg = keyPressedBg,
+                        lip = keyLip,
+                        border = keyBorder,
+                        fg = keyFg,
+                        modifier = Modifier.weight(1f),
+                        heightDp = 48,
+                        fontSizeSp = 20f,
+                        onPress = onDigit
+                    )
                 }
             }
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            FastKey(".", keyBg, keyLip, keyFg, Modifier.weight(1f), heightDp = 46) { onDigit(".") }
-            FastKey("0", keyBg, keyLip, keyFg, Modifier.weight(1f), heightDp = 46) { onDigit("0") }
+            TactileKey(".", keyBg, keyPressedBg, keyLip, keyBorder, keyFg, Modifier.weight(1f), heightDp = 48, fontSizeSp = 20f, onPress = onDigit)
+            TactileKey("0", keyBg, keyPressedBg, keyLip, keyBorder, keyFg, Modifier.weight(1f), heightDp = 48, fontSizeSp = 20f, onPress = onDigit)
+            RepeatableBackspaceKey(
+                bg = specialBg,
+                lip = keyLip,
+                border = keyBorder,
+                fg = keyFg,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp),
+                onBackspace = onBackspace
+            )
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(46.dp)
+                    .height(48.dp)
                     .clip(KeyShape)
-                    .background(specialBg)
-                    .clickable(onClick = onBackspace),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(AppIcons.Backspace, contentDescription = "Backspace", tint = keyFg, modifier = Modifier.size(20.dp))
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(46.dp)
-                    .clip(KeyShape)
-                    .background(RojPurple)
+                    .background(ActionButtonBrush)
                     .clickable(onClick = onAction),
                 contentAlignment = Alignment.Center
             ) {
-                if (actionIcon != null) {
-                    Icon(actionIcon, contentDescription = "Done", tint = Color.White, modifier = Modifier.size(20.dp))
-                } else {
-                    Text("Done", color = Color.White, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
-                }
+                Icon(actionIcon, contentDescription = "Done", tint = Color.White, modifier = Modifier.size(21.dp))
             }
         }
     }
@@ -784,19 +1168,33 @@ private fun ToolbarChip(
     label: String,
     active: Boolean,
     bg: Color,
+    borderColor: Color,
     fg: Color,
+    leadingIcon: ImageVector? = null,
     onClick: () -> Unit
 ) {
     Surface(
         shape = PillKeyShape,
         color = if (active) RojPurple else bg,
+        border = if (active) null else BorderStroke(0.75.dp, borderColor),
         onClick = onClick,
-        modifier = Modifier.height(32.dp)
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .height(34.dp)
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier.padding(horizontal = 11.dp)
         ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = if (active) Color.White else fg,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
@@ -808,31 +1206,121 @@ private fun ToolbarChip(
 }
 
 @Composable
-private fun FastKey(
-    label: String,
+private fun ToolbarIconChip(
+    icon: ImageVector,
+    contentDescription: String,
     bg: Color,
-    lip: Color,
+    borderColor: Color,
     fg: Color,
-    modifier: Modifier = Modifier,
-    heightDp: Int = 42,
     onClick: () -> Unit
 ) {
+    Surface(
+        shape = PillKeyShape,
+        color = bg,
+        border = BorderStroke(0.75.dp, borderColor),
+        onClick = onClick,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(width = 36.dp, height = 34.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = fg,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TactileKey(
+    label: String,
+    bg: Color,
+    pressedBg: Color,
+    lip: Color,
+    border: Color,
+    fg: Color,
+    modifier: Modifier = Modifier,
+    heightDp: Int = 46,
+    fontSizeSp: Float = 18.5f,
+    showPreviewPopup: Boolean = false,
+    onPress: (String) -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressedState = interaction.collectIsPressedAsState()
+    val density = LocalDensity.current
+    val halfLipPx = remember(density) { with(density) { 1.dp.toPx() } }
+    val popupOffsetPx = remember(density, heightDp) { with(density) { (heightDp + 18).dp.roundToPx() } }
+
     Box(
         modifier = modifier
             .height(heightDp.dp)
-            .background(lip, KeyShape)
-            .padding(bottom = 1.5.dp)
-            .clip(KeyShape)
-            .background(bg)
-            .clickable(onClick = onClick),
+            .drawWithCache {
+                val r = 10.dp.toPx()
+                val cr = CornerRadius(r, r)
+                val lipPx = 2.dp.toPx()
+                val faceSize = Size(size.width, (size.height - lipPx).coerceAtLeast(0f))
+                onDrawBehind {
+                    val isDown = pressedState.value
+                    drawRoundRect(color = lip, cornerRadius = cr)
+                    drawRoundRect(
+                        color = if (isDown) pressedBg else bg,
+                        topLeft = Offset(0f, if (isDown) lipPx else 0f),
+                        size = faceSize,
+                        cornerRadius = cr
+                    )
+                    drawRoundRect(
+                        color = border,
+                        topLeft = Offset(0f, if (isDown) lipPx else 0f),
+                        size = faceSize,
+                        cornerRadius = cr,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx() * 0.65f)
+                    )
+                }
+            }
+            .clickable(interactionSource = interaction, indication = null) { onPress(label) },
         contentAlignment = Alignment.Center
     ) {
+        if (showPreviewPopup && pressedState.value) {
+            Popup(
+                alignment = Alignment.TopCenter,
+                offset = IntOffset(0, -popupOffsetPx),
+                properties = PopupProperties(focusable = false, clippingEnabled = false)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = RojPurple,
+                    shadowElevation = 10.dp
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(46.dp)
+                            .height(50.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
         Text(
             text = label,
-            fontSize = 17.sp,
+            fontSize = fontSizeSp.sp,
             fontWeight = FontWeight.Medium,
             color = fg,
-            maxLines = 1
+            maxLines = 1,
+            modifier = Modifier.graphicsLayer {
+                translationY = if (pressedState.value) halfLipPx else -halfLipPx
+            }
         )
     }
 }
@@ -841,23 +1329,98 @@ private fun FastKey(
 private fun FastActionKey(
     label: String,
     bg: Color,
+    border: Color,
     fg: Color,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Box(
         modifier = modifier
-            .height(42.dp)
+            .height(46.dp)
             .clip(KeyShape)
             .background(bg)
+            .border(0.75.dp, border, KeyShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
             color = fg,
             maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun RepeatableBackspaceKey(
+    bg: Color,
+    lip: Color,
+    border: Color,
+    fg: Color,
+    modifier: Modifier = Modifier,
+    onBackspace: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val currentBackspace by rememberUpdatedState(onBackspace)
+    val isPressedState = remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val halfLipPx = remember(density) { with(density) { 1.dp.toPx() } }
+    val pressedTint = remember { RojPurple.copy(alpha = 0.25f) }
+
+    Box(
+        modifier = modifier
+            .drawWithCache {
+                val r = 10.dp.toPx()
+                val cr = CornerRadius(r, r)
+                val lipPx = 2.dp.toPx()
+                val faceSize = Size(size.width, (size.height - lipPx).coerceAtLeast(0f))
+                onDrawBehind {
+                    val isDown = isPressedState.value
+                    drawRoundRect(color = lip, cornerRadius = cr)
+                    drawRoundRect(
+                        color = if (isDown) pressedTint else bg,
+                        topLeft = Offset(0f, if (isDown) lipPx else 0f),
+                        size = faceSize,
+                        cornerRadius = cr
+                    )
+                    drawRoundRect(
+                        color = border,
+                        topLeft = Offset(0f, if (isDown) lipPx else 0f),
+                        size = faceSize,
+                        cornerRadius = cr,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx() * 0.65f)
+                    )
+                }
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    isPressedState.value = true
+                    currentBackspace()
+                    val repeatJob = scope.launch {
+                        delay(360L)
+                        while (isPressedState.value) {
+                            currentBackspace()
+                            delay(55L)
+                        }
+                    }
+                    waitForUpOrCancellation()
+                    isPressedState.value = false
+                    repeatJob.cancel()
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = AppIcons.Backspace,
+            contentDescription = "Backspace",
+            tint = fg,
+            modifier = Modifier
+                .size(20.dp)
+                .graphicsLayer {
+                    translationY = if (isPressedState.value) halfLipPx else -halfLipPx
+                }
         )
     }
 }

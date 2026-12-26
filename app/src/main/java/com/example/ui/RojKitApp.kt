@@ -37,6 +37,7 @@ import com.example.ui.screens.AiChatScreen
 import com.example.ui.screens.CalculatorScreen
 import com.example.ui.screens.CategoriesScreen
 import com.example.ui.screens.ConverterToolsScreen
+import com.example.ui.screens.DevToolsScreen
 import com.example.ui.screens.ExploreToolsScreen
 import com.example.ui.screens.FavoritesScreen
 import com.example.ui.screens.FinanceToolsScreen
@@ -44,17 +45,22 @@ import com.example.ui.screens.HealthToolsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ImageToolsScreen
 import com.example.ui.screens.LanguageToolsScreen
+import com.example.ui.screens.MediaApkToolsScreen
 import com.example.ui.screens.NotificationsDialog
 import com.example.ui.screens.PdfToolsScreen
+import com.example.ui.screens.PhotoStudioScreen
 import com.example.ui.screens.PocketToolsScreen
 import com.example.ui.screens.PremiumScreen
 import com.example.ui.screens.ProductivityScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.QrToolsScreen
+import com.example.ui.screens.ScanSignStudioScreen
 import com.example.ui.screens.SecurityToolsScreen
 import com.example.ui.screens.TextStudioScreen
 import com.example.ui.screens.TimeToolsScreen
+import com.example.ui.screens.VpnToolScreen
 import com.example.ui.screens.WeatherToolsScreen
+import com.example.ui.screens.Web2ApkStudioScreen
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.CatRedFg
 import kotlinx.coroutines.delay
@@ -261,6 +267,9 @@ fun RojKitApp(vm: RojKitViewModel) {
                         val chatError by vm.chatError.collectAsStateWithLifecycle()
                         val maxChatChars by vm.maxChatCharsFlow.collectAsStateWithLifecycle()
                         val proxyUsedToday by vm.proxyUsedToday.collectAsStateWithLifecycle()
+                        val aiChatMode by vm.aiChatMode.collectAsStateWithLifecycle()
+                        val webSearchPref by vm.webSearchPreference.collectAsStateWithLifecycle()
+                        val chatStatusText by vm.chatStatusText.collectAsStateWithLifecycle()
                         LaunchedEffect(user.uid) {
                             vm.refreshLiveUpdates(force = false)
                             vm.refreshChatStatus()
@@ -268,6 +277,7 @@ fun RojKitApp(vm: RojKitViewModel) {
                         AiChatScreen(
                             messages = chatMessages,
                             isSending = chatSending,
+                            chatStatusText = chatStatusText,
                             errorMessage = chatError,
                             remainingToday = vm.remainingChatMessages(
                                 p = prefs,
@@ -283,8 +293,15 @@ fun RojKitApp(vm: RojKitViewModel) {
                             dailyLimit = dailyChatLimit,
                             maxChars = maxChatChars,
                             resetLabel = vm.chatResetLabel(prefs),
+                            selectedMode = aiChatMode,
+                            webSearchPreference = webSearchPref,
+                            onSelectMode = vm::setAiChatMode,
+                            onCycleWebSearch = vm::cycleWebSearchPreference,
                             onBack = safePopBack,
                             onSendMessage = vm::sendChatMessage,
+                            onVerifyLastWithWeb = vm::verifyLastWithWebSearch,
+                            onContinueMessage = vm::continueLastResponse,
+                            onRegenerateLast = vm::regenerateLastResponse,
                             onClearChat = vm::clearChat,
                             onDismissError = vm::dismissChatError,
                             onReportMessage = vm::reportAiMessage
@@ -390,6 +407,7 @@ fun RojKitApp(vm: RojKitViewModel) {
                 val vaultUnlocked by vm.vaultUnlocked.collectAsStateWithLifecycle()
                 val vaultItems by vm.vaultItems.collectAsStateWithLifecycle()
                 val secureNotes by vm.secureNotes.collectAsStateWithLifecycle()
+                val vaultFiles by vm.vaultFiles.collectAsStateWithLifecycle()
                 val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
                 SecurityToolsScreen(
                     initialTab = entry.arguments?.getInt("tab") ?: 0,
@@ -397,6 +415,7 @@ fun RojKitApp(vm: RojKitViewModel) {
                     vaultUnlocked = vaultUnlocked,
                     vaultItems = vaultItems,
                     secureNotes = secureNotes,
+                    vaultFiles = vaultFiles,
                     isFavorite = ToolCategoryId.SECURITY.route in favoriteIds,
                     onBack = safePopBack,
                     onToggleFavorite = { vm.toggleFavorite(ToolCategoryId.SECURITY.route) },
@@ -406,7 +425,12 @@ fun RojKitApp(vm: RojKitViewModel) {
                     onAddVaultItem = vm::addVaultItem,
                     onDeleteVaultItem = vm::deleteVaultItem,
                     onAddSecureNote = vm::addSecureNote,
-                    onDeleteSecureNote = vm::deleteSecureNote
+                    onDeleteSecureNote = vm::deleteSecureNote,
+                    onImportEncryptedFile = vm::importEncryptedVaultFile,
+                    onDecryptPreviewBytes = vm::decryptVaultPreviewBytes,
+                    onRestoreVaultFile = vm::exportVaultFileToDownloads,
+                    onShareVaultFile = vm::exportVaultFileForShare,
+                    onDeleteEncryptedFile = vm::deleteEncryptedVaultFile
                 )
             }
 
@@ -551,6 +575,91 @@ fun RojKitApp(vm: RojKitViewModel) {
                     isFavorite = ToolCategoryId.POCKET.route in favoriteIds,
                     onBack = safePopBack,
                     onToggleFavorite = { vm.toggleFavorite(ToolCategoryId.POCKET.route) }
+                )
+            }
+
+            composable(
+                route = "${ToolCategoryId.SCAN_SIGN.route}/{tab}",
+                arguments = listOf(navArgument("tab") { type = NavType.IntType })
+            ) { entry ->
+                val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
+                ScanSignStudioScreen(
+                    initialTab = entry.arguments?.getInt("tab") ?: 0,
+                    isFavorite = ToolCategoryId.SCAN_SIGN.route in favoriteIds,
+                    onSavePngToGallery = vm.bgRemoverService::saveBitmapToGallery,
+                    onBack = safePopBack,
+                    onToggleFavorite = { vm.toggleFavorite(ToolCategoryId.SCAN_SIGN.route) }
+                )
+            }
+
+            composable(
+                route = "${ToolCategoryId.VPN.route}/{tab}",
+                arguments = listOf(navArgument("tab") { type = NavType.IntType })
+            ) { entry ->
+                val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
+                val vpnState by vm.vpnState.collectAsStateWithLifecycle()
+                VpnToolScreen(
+                    initialTab = entry.arguments?.getInt("tab") ?: 0,
+                    vpnState = vpnState,
+                    controller = vm.vpnController,
+                    isFavorite = ToolCategoryId.VPN.route in favoriteIds,
+                    onBack = safePopBack,
+                    onToggleFavorite = { vm.toggleFavorite(ToolCategoryId.VPN.route) }
+                )
+            }
+
+            composable(
+                route = "${ToolCategoryId.WEB2APK.route}/{tab}",
+                arguments = listOf(navArgument("tab") { type = NavType.IntType })
+            ) { entry ->
+                val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
+                Web2ApkStudioScreen(
+                    initialTab = entry.arguments?.getInt("tab") ?: 0,
+                    isFavorite = ToolCategoryId.WEB2APK.route in favoriteIds,
+                    onBack = safePopBack,
+                    onToggleFavorite = { vm.toggleFavorite(ToolCategoryId.WEB2APK.route) }
+                )
+            }
+
+            composable(
+                route = "${ToolCategoryId.DEV_TOOLS.route}/{tab}",
+                arguments = listOf(navArgument("tab") { type = NavType.IntType })
+            ) { entry ->
+                val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
+                DevToolsScreen(
+                    initialTab = entry.arguments?.getInt("tab") ?: 0,
+                    isFavorite = ToolCategoryId.DEV_TOOLS.route in favoriteIds,
+                    onBack = safePopBack,
+                    onToggleFavorite = { vm.toggleFavorite(ToolCategoryId.DEV_TOOLS.route) }
+                )
+            }
+
+            composable(
+                route = "${ToolCategoryId.VIDEO_APK.route}/{tab}",
+                arguments = listOf(navArgument("tab") { type = NavType.IntType })
+            ) { entry ->
+                val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
+                MediaApkToolsScreen(
+                    initialTab = entry.arguments?.getInt("tab") ?: 0,
+                    isFavorite = ToolCategoryId.VIDEO_APK.route in favoriteIds,
+                    onBack = safePopBack,
+                    onToggleFavorite = { vm.toggleFavorite(ToolCategoryId.VIDEO_APK.route) }
+                )
+            }
+
+            composable(
+                route = "${ToolCategoryId.PHOTO_STUDIO.route}/{tab}",
+                arguments = listOf(navArgument("tab") { type = NavType.IntType })
+            ) { entry ->
+                val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
+                PhotoStudioScreen(
+                    initialTab = entry.arguments?.getInt("tab") ?: 0,
+                    isFavorite = ToolCategoryId.PHOTO_STUDIO.route in favoriteIds,
+                    onRemoveBackgroundOnDevice = vm.bgRemoverService::removeBackgroundOnDevice,
+                    onCompositeBackdrop = vm.bgRemoverService::compositeBackground,
+                    onSaveToGallery = vm.bgRemoverService::saveBitmapToGallery,
+                    onBack = safePopBack,
+                    onToggleFavorite = { vm.toggleFavorite(ToolCategoryId.PHOTO_STUDIO.route) }
                 )
             }
         }

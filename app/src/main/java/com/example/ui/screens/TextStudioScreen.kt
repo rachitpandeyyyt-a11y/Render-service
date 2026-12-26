@@ -85,6 +85,12 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import kotlin.math.ceil
 
+private val NonNormalFontStyles = UnicodeFontStyle.entries.filter { it != UnicodeFontStyle.NORMAL }
+private val WhitespaceRegex = Regex("\\s+")
+private val SentenceSplitRegex = Regex("[.!?]+")
+private val CamelSplitRegex = Regex("[\\s_-]+")
+private val CleanSpaceRegex = Regex("[ \t]+")
+
 @Composable
 fun TextStudioScreen(
     initialTab: Int,
@@ -223,7 +229,7 @@ private fun StylishFontsTab() {
             }
         }
 
-        items(UnicodeFontStyle.entries.filter { it != UnicodeFontStyle.NORMAL }, key = { it.name }) { style ->
+        items(NonNormalFontStyles, key = { it.name }) { style ->
             val styled = remember(previewText, style) {
                 UnicodeTextTransformer.transformString(previewText, style)
             }
@@ -361,12 +367,12 @@ private fun CaseAndStatsTab() {
     var copied by remember { mutableStateOf(false) }
 
     val words = remember(input) {
-        input.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.size
+        input.trim().split(WhitespaceRegex).count { it.isNotEmpty() }
     }
     val chars = input.length
     val charsNoSpace = input.count { !it.isWhitespace() }
     val sentences = remember(input) {
-        input.split(Regex("[.!?]+")).count { it.trim().isNotEmpty() }
+        input.split(SentenceSplitRegex).count { it.trim().isNotEmpty() }
     }
     val lines = if (input.isEmpty()) 0 else input.lines().size
     val readMin = if (words == 0) 0 else ceil(words / 200.0).toInt()
@@ -410,13 +416,13 @@ private fun CaseAndStatsTab() {
                         }
                     },
                     "camelCase" to {
-                        val parts = input.trim().split(Regex("[\\s_-]+")).filter { it.isNotEmpty() }
+                        val parts = input.trim().split(CamelSplitRegex).filter { it.isNotEmpty() }
                         input = parts.mapIndexed { i, p ->
                             if (i == 0) p.lowercase() else p.lowercase().replaceFirstChar { it.uppercase() }
                         }.joinToString("")
                     },
                     "Reverse" to { input = input.reversed() },
-                    "Clean Spaces" to { input = input.trim().replace(Regex("[ \t]+"), " ") }
+                    "Clean Spaces" to { input = input.trim().replace(CleanSpaceRegex, " ") }
                 )
                 Row(
                     modifier = Modifier
@@ -600,14 +606,14 @@ private fun MorseAndCodeTab() {
                 0 -> if (!decodeMode) {
                     input.uppercase().mapNotNull { MorseMap[it] }.joinToString(" ")
                 } else {
-                    input.trim().split(Regex("\\s+")).mapNotNull { ReverseMorseMap[it] }.joinToString("")
+                    input.trim().split(WhitespaceRegex).mapNotNull { ReverseMorseMap[it] }.joinToString("")
                 }
                 1 -> if (!decodeMode) {
                     input.toByteArray(Charsets.UTF_8).joinToString(" ") { b ->
                         (b.toInt() and 0xFF).toString(2).padStart(8, '0')
                     }
                 } else {
-                    val bytes = input.trim().split(Regex("\\s+")).map { it.toInt(2).toByte() }.toByteArray()
+                    val bytes = input.trim().split(WhitespaceRegex).map { it.toInt(2).toByte() }.toByteArray()
                     String(bytes, Charsets.UTF_8)
                 }
                 2 -> if (!decodeMode) {

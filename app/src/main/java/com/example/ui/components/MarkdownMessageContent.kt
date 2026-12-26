@@ -227,9 +227,12 @@ private fun MarkdownCodeCard(
     code: String
 ) {
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var copied by remember(code) { mutableStateOf(false) }
     val codeBg = Color(0xFF151324)
     val headerBg = Color(0xFF211E36)
+    val lineCount = remember(code) { if (code.isEmpty()) 0 else code.count { it == '\n' } + 1 }
+    val langLabel = language.ifBlank { "code" }.uppercase()
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -251,40 +254,65 @@ private fun MarkdownCodeCard(
                     color = Color(0xFF332B66)
                 ) {
                     Text(
-                        text = language.ifBlank { "code" }.uppercase(),
+                        text = "$langLabel • $lineCount ${if (lineCount == 1) "LINE" else "LINES"}",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.5.sp
                         ),
                         color = Color(0xFFD6CCFF),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (copied) Color(0xFF1E3A2F) else Color(0xFF2C2847),
-                    onClick = {
-                        clipboard.setText(AnnotatedString(code))
-                        copied = true
-                    }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xFF2C2847),
+                        onClick = {
+                            runCatching {
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, code)
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, "Share code"))
+                            }
+                        }
                     ) {
-                        Icon(
-                            imageVector = if (copied) Icons.Rounded.Check else AppIcons.ContentCopy,
-                            contentDescription = "Copy code",
-                            tint = if (copied) Color(0xFF4ADE80) else Color(0xFFE2E8F0),
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (copied) "Copied" else "Copy",
+                            text = "Share",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                            color = if (copied) Color(0xFF4ADE80) else Color(0xFFE2E8F0)
+                            color = Color(0xFFE2E8F0),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (copied) Color(0xFF1E3A2F) else Color(0xFF2C2847),
+                        onClick = {
+                            clipboard.setText(AnnotatedString(code))
+                            copied = true
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (copied) Icons.Rounded.Check else AppIcons.ContentCopy,
+                                contentDescription = "Copy code",
+                                tint = if (copied) Color(0xFF4ADE80) else Color(0xFFE2E8F0),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (copied) "Copied" else "Copy",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                color = if (copied) Color(0xFF4ADE80) else Color(0xFFE2E8F0)
+                            )
+                        }
                     }
                 }
             }

@@ -1,7 +1,12 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,9 +41,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -68,70 +77,109 @@ fun GoogleSignInButton(
     onAuthError: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     var isLoading by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (!isLoading && isPressed) 0.975f else 1f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 620f),
+        label = "google_btn_scale"
+    )
+    val lipHeight by animateDpAsState(
+        targetValue = if (!isLoading && isPressed) 0.5.dp else 3.dp,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = 620f),
+        label = "google_btn_lip"
+    )
 
-    Surface(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(54.dp)
-            .testTag("google_sign_in_button"),
-        shape = RoundedCornerShape(50),
-        color = Color.White,
-        border = BorderStroke(1.dp, Color(0xFFDADCE0)),
-        enabled = !isLoading,
-        onClick = {
-            isLoading = true
-            onGoogleSignInClicked(
-                context = context,
-                credentialManager = credentialManager,
-                scope = scope,
-                onAuthSuccess = { user ->
-                    isLoading = false
-                    onAuthSuccess(user)
-                },
-                onAuthError = { msg ->
-                    isLoading = false
-                    onAuthError(msg)
-                },
-                onAuthCancelled = {
-                    isLoading = false
-                }
-            )
-        }
+            .height(55.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+        contentAlignment = Alignment.BottomCenter
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(22.dp),
-                    color = RojPurple,
-                    strokeWidth = 2.5.dp
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .shadow(
+                    elevation = if (isPressed) 2.dp else 8.dp,
+                    shape = RoundedCornerShape(50),
+                    ambientColor = RojPurple.copy(alpha = 0.22f),
+                    spotColor = RojPurple.copy(alpha = 0.22f)
                 )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(GoogleBadgeBrush),
-                    contentAlignment = Alignment.Center
-                ) {
+                .background(Color(0xFFD5D2E4), RoundedCornerShape(50))
+        )
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = lipHeight)
+                .height(52.dp)
+                .testTag("google_sign_in_button"),
+            shape = RoundedCornerShape(50),
+            color = Color.White,
+            border = BorderStroke(1.dp, Color(0xFFE0DCEB)),
+            enabled = !isLoading,
+            interactionSource = interactionSource,
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                isLoading = true
+                onGoogleSignInClicked(
+                    context = context,
+                    credentialManager = credentialManager,
+                    scope = scope,
+                    onAuthSuccess = { user ->
+                        isLoading = false
+                        onAuthSuccess(user)
+                    },
+                    onAuthError = { msg ->
+                        isLoading = false
+                        onAuthError(msg)
+                    },
+                    onAuthCancelled = {
+                        isLoading = false
+                    }
+                )
+            }
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        color = RojPurple,
+                        strokeWidth = 2.5.dp
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(GoogleBadgeBrush),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "G",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Color.White
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
                     Text(
-                        text = "G",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = Color.White
+                        text = text,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color(0xFF1F1F1F)
                     )
                 }
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = Color(0xFF1F1F1F)
-                )
             }
         }
     }

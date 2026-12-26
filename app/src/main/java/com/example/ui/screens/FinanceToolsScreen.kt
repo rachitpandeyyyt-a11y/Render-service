@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import com.example.model.ToolCategoryId
 import com.example.ui.components.FileShareHelper
 import com.example.ui.components.RojCard
+import com.example.ui.components.RojOutlinedPillButton
 import com.example.ui.components.ToolSuiteTopBar
 import com.example.ui.theme.CatTealFg
 import com.example.ui.theme.RojGold
@@ -188,7 +189,7 @@ private fun EmiCalculatorTab() {
 
         OutlinedTextField(
             value = loanStr,
-            onValueChange = { if (it.length <= 12) loanStr = it.filter { c -> c.isDigit() || c == '.' } },
+            onValueChange = { loanStr = sanitizeFinanceDecimal(it, 12) },
             label = { Text("Loan Amount") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
@@ -196,7 +197,7 @@ private fun EmiCalculatorTab() {
         )
         OutlinedTextField(
             value = rateStr,
-            onValueChange = { if (it.length <= 6) rateStr = it.filter { c -> c.isDigit() || c == '.' } },
+            onValueChange = { rateStr = sanitizeFinanceDecimal(it, 6) },
             label = { Text("Interest Rate (% / year)") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
@@ -253,7 +254,7 @@ private fun SipCalculatorTab() {
         }
         OutlinedTextField(
             value = monthlyStr,
-            onValueChange = { if (it.length <= 10) monthlyStr = it.filter { c -> c.isDigit() || c == '.' } },
+            onValueChange = { monthlyStr = sanitizeFinanceDecimal(it, 10) },
             label = { Text("Monthly Investment (SIP)") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
@@ -261,7 +262,7 @@ private fun SipCalculatorTab() {
         )
         OutlinedTextField(
             value = returnStr,
-            onValueChange = { if (it.length <= 6) returnStr = it.filter { c -> c.isDigit() || c == '.' } },
+            onValueChange = { returnStr = sanitizeFinanceDecimal(it, 6) },
             label = { Text("Expected Annual Return (%)") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
@@ -309,7 +310,7 @@ private fun SplitBillTab() {
         }
         OutlinedTextField(
             value = billStr,
-            onValueChange = { if (it.length <= 10) billStr = it.filter { c -> c.isDigit() || c == '.' } },
+            onValueChange = { billStr = sanitizeFinanceDecimal(it, 10) },
             label = { Text("Total Bill Amount") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
@@ -326,23 +327,32 @@ private fun SplitBillTab() {
                 ) {
                     Text("People: $people", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { if (people > 1) people-- }) { Text("−") }
-                        OutlinedButton(onClick = { if (people < 50) people++ }) { Text("+") }
+                        RojOutlinedPillButton(
+                            text = "−",
+                            accentColor = CatTealFg,
+                            modifier = Modifier.width(64.dp),
+                            onClick = { if (people > 1) people-- }
+                        )
+                        RojOutlinedPillButton(
+                            text = "+",
+                            accentColor = CatTealFg,
+                            modifier = Modifier.width(64.dp),
+                            onClick = { if (people < 50) people++ }
+                        )
                     }
                 }
             }
         }
-        OutlinedButton(
+        RojOutlinedPillButton(
+            text = "Share Split Summary",
+            leadingIcon = Icons.Rounded.Share,
+            accentColor = CatTealFg,
+            modifier = Modifier.fillMaxWidth(),
             onClick = {
                 val summary = "Bill Split Summary\nBill: ${formatMoney(bill)}\nTip (${tipPct.toInt()}%): ${String.format(Locale.US, "%.2f", tip)}\nTotal: ${String.format(Locale.US, "%.2f", total)}\nSplit ($people people): ${String.format(Locale.US, "%.2f", perPerson)} each"
                 FileShareHelper.shareText(context, summary, "Share Bill Split")
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Share Split Summary")
-        }
+            }
+        )
     }
 }
 
@@ -377,8 +387,8 @@ private fun DiscountProfitTab() {
                     Text("You save ${String.format(Locale.US, "%.2f", savings)}", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF16A34A), fontWeight = FontWeight.SemiBold)
                 }
             }
-            OutlinedTextField(value = aStr, onValueChange = { aStr = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Original Price") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = bStr, onValueChange = { bStr = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Discount (%)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = aStr, onValueChange = { aStr = sanitizeFinanceDecimal(it, 10) }, label = { Text("Original Price") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = bStr, onValueChange = { bStr = sanitizeFinanceDecimal(it, 6) }, label = { Text("Discount (%)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
         } else {
             val profit = b - a
             val margin = if (b > 0) (profit / b) * 100.0 else 0.0
@@ -390,10 +400,26 @@ private fun DiscountProfitTab() {
                     Text("Margin: ${String.format(Locale.US, "%.1f", margin)}%  •  Markup: ${String.format(Locale.US, "%.1f", markup)}%", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            OutlinedTextField(value = aStr, onValueChange = { aStr = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Cost Price") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = bStr, onValueChange = { bStr = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Selling Price") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = aStr, onValueChange = { aStr = sanitizeFinanceDecimal(it, 10) }, label = { Text("Cost Price") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = bStr, onValueChange = { bStr = sanitizeFinanceDecimal(it, 10) }, label = { Text("Selling Price") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
         }
     }
+}
+
+private fun sanitizeFinanceDecimal(raw: String, maxLen: Int): String {
+    val sb = StringBuilder()
+    var hasDot = false
+    for (c in raw) {
+        if (c.isDigit()) {
+            sb.append(c)
+        } else if (c == '.' && !hasDot) {
+            if (sb.isEmpty()) sb.append('0')
+            sb.append('.')
+            hasDot = true
+        }
+        if (sb.length >= maxLen) break
+    }
+    return sb.toString()
 }
 
 private fun toRoman(num: Int): String {

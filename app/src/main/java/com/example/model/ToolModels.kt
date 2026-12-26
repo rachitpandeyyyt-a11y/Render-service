@@ -3,6 +3,7 @@ package com.example.model
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.ui.theme.CatAmberBg
@@ -13,6 +14,8 @@ import com.example.ui.theme.CatCyanBg
 import com.example.ui.theme.CatCyanFg
 import com.example.ui.theme.CatGreenBg
 import com.example.ui.theme.CatGreenFg
+import com.example.ui.theme.CatIndigoBg
+import com.example.ui.theme.CatIndigoFg
 import com.example.ui.theme.CatOrangeBg
 import com.example.ui.theme.CatOrangeFg
 import com.example.ui.theme.CatPinkBg
@@ -163,9 +166,59 @@ enum class ToolCategoryId(
         icon = AppIcons.Sensors,
         fgColor = CatOrangeFg,
         bgColor = CatOrangeBg
+    ),
+    SCAN_SIGN(
+        route = "tool_scan_sign",
+        title = "Scan & Sign",
+        subtitle = "OCR, Bill PDF & Sign",
+        icon = AppIcons.DocumentScanner,
+        fgColor = CatIndigoFg,
+        bgColor = CatIndigoBg
+    ),
+    VPN(
+        route = "tool_vpn",
+        title = "RojKit VPN",
+        subtitle = "Fast Private Shield",
+        icon = AppIcons.VpnLock,
+        fgColor = CatShieldFg,
+        bgColor = CatShieldBg,
+        isOnline = true
+    ),
+    WEB2APK(
+        route = "tool_web2apk",
+        title = "Web2APK",
+        subtitle = "Website to App",
+        icon = AppIcons.Public,
+        fgColor = CatIndigoFg,
+        bgColor = CatIndigoBg
+    ),
+    DEV_TOOLS(
+        route = "tool_dev",
+        title = "Dev & API",
+        subtitle = "API Test & JSON/XML",
+        icon = AppIcons.Code,
+        fgColor = CatIndigoFg,
+        bgColor = CatIndigoBg
+    ),
+    VIDEO_APK(
+        route = "tool_video_apk",
+        title = "Media & APK",
+        subtitle = "Compress & Extract",
+        icon = AppIcons.Movie,
+        fgColor = CatTealFg,
+        bgColor = CatTealBg
+    ),
+    PHOTO_STUDIO(
+        route = "tool_photo_studio",
+        title = "Passport & Grid",
+        subtitle = "ID Photo & Insta Grid",
+        icon = AppIcons.GridOn,
+        fgColor = CatPinkFg,
+        bgColor = CatPinkBg
     )
 }
 
+@Immutable
 data class SubToolItem(
     val id: String,
     val title: String,
@@ -182,7 +235,19 @@ object ToolCatalog {
         // Calculator
         SubToolItem("calc_basic", "Basic Calculator", "Add, subtract, multiply, divide", ToolCategoryId.CALCULATOR, 0, AppIcons.Calculate),
         SubToolItem("calc_sci", "Scientific Mode", "Trig, logs, powers & constants", ToolCategoryId.CALCULATOR, 1, AppIcons.AutoAwesome),
-        SubToolItem("calc_hist", "History Log", "View & reuse past calculations", ToolCategoryId.CALCULATOR, 2, AppIcons.History),
+        SubToolItem("calc_hist", "History Log", "View & reuse past calculations", ToolCategoryId.CALCULATOR, 3, AppIcons.History),
+        SubToolItem("calc_percent", "Percentage & Change", "Percent of, X is % of Y & delta", ToolCategoryId.CALCULATOR, 100, AppIcons.Calculate),
+        SubToolItem("calc_cgpa", "CGPA & GPA Calc", "Percentage conversion & weighted GPA", ToolCategoryId.CALCULATOR, 101, AppIcons.Calculate),
+        SubToolItem("calc_programmer", "Programmer Bitwise", "AND, OR, XOR, shifts, Bin/Oct/Hex", ToolCategoryId.CALCULATOR, 102, AppIcons.Calculate),
+        SubToolItem("calc_fuel", "Fuel & Trip Cost", "Mileage, fuel liters & per-km cost", ToolCategoryId.CALCULATOR, 103, AppIcons.Calculate),
+        SubToolItem("calc_gold", "Gold & Jewellery Price", "Weight, karat, making charge & GST", ToolCategoryId.CALCULATOR, 104, AppIcons.CurrencyDollar),
+        SubToolItem("calc_speed", "Speed Distance Time", "Solve speed, trip time & distance", ToolCategoryId.CALCULATOR, 105, AppIcons.Schedule),
+        SubToolItem("calc_date", "Date Diff & Workdays", "Exact days, weeks & business days", ToolCategoryId.CALCULATOR, 106, AppIcons.EventNote),
+        SubToolItem("calc_ratio", "Ratio & Proportion", "Simplify A:B and scale proportions", ToolCategoryId.CALCULATOR, 107, AppIcons.Calculate),
+        SubToolItem("calc_quadratic", "Quadratic Solver", "Roots, discriminant & vertex finder", ToolCategoryId.CALCULATOR, 108, AppIcons.AutoAwesome),
+        SubToolItem("calc_ohms", "Ohm's Law & Power", "Voltage, current, resistance & watts", ToolCategoryId.CALCULATOR, 109, AppIcons.Lightbulb),
+        SubToolItem("calc_breakeven", "Break-Even & Margin", "Units to profit, margin & markup", ToolCategoryId.CALCULATOR, 110, AppIcons.TrendUp),
+        SubToolItem("calc_numtheory", "GCD, LCM & Primes", "Divisors, factors & factorial math", ToolCategoryId.CALCULATOR, 111, AppIcons.Calculate),
 
         // PDF Tools
         SubToolItem("pdf_merge", "Merge PDFs", "Combine multiple PDFs into one", ToolCategoryId.PDF, 0, AppIcons.MergeType),
@@ -197,6 +262,8 @@ object ToolCatalog {
         SubToolItem("img_crop", "Crop & Rotate", "Rotate 90° and crop ratios", ToolCategoryId.IMAGE, 2, AppIcons.CropRotate),
         SubToolItem("img_bg", "Background Remover", "On-device AI cutout • Free", ToolCategoryId.IMAGE, 3, AppIcons.AutoFixHigh),
         SubToolItem("img_convert", "Format Converter", "Export JPG, PNG, or WEBP", ToolCategoryId.IMAGE, 4, AppIcons.Transform),
+        SubToolItem("img_color_picker", "Color Picker", "Sample HEX, RGB, HSL & palette", ToolCategoryId.IMAGE, 5, AppIcons.Colorize),
+        SubToolItem("img_watermark", "Watermark Tool", "Stamp text, tile & custom opacity", ToolCategoryId.IMAGE, 6, AppIcons.BrandingWatermark),
 
         // Time Tools
         SubToolItem("time_stopwatch", "Stopwatch", "Precision laps & split times", ToolCategoryId.TIME, 0, AppIcons.Timer),
@@ -215,6 +282,7 @@ object ToolCatalog {
         SubToolItem("sec_strength", "Strength Checker", "Entropy score & leak tips", ToolCategoryId.SECURITY, 1, AppIcons.Security),
         SubToolItem("sec_vault", "PIN Vault", "Lock private credentials & IDs", ToolCategoryId.SECURITY, 2, Icons.Rounded.Lock, isPremium = true),
         SubToolItem("sec_notes", "Secure Notes", "Hidden notes inside your vault", ToolCategoryId.SECURITY, 3, AppIcons.HealthAndSafety),
+        SubToolItem("sec_file_vault", "Encrypted File Vault", "AES-256-GCM hide photos & files", ToolCategoryId.SECURITY, 4, AppIcons.FolderLock, isPremium = true),
 
         // Productivity
         SubToolItem("prod_todo", "To-Do List", "Tasks with priority & reminders", ToolCategoryId.PRODUCTIVITY, 0, AppIcons.Checklist),
@@ -263,9 +331,37 @@ object ToolCatalog {
         SubToolItem("pkt_compass", "Compass", "Magnetic heading & cardinal dial", ToolCategoryId.POCKET, 1, AppIcons.Explore),
         SubToolItem("pkt_flashlight", "Flashlight & SOS", "Instant torch & SOS signal blink", ToolCategoryId.POCKET, 2, AppIcons.FlashlightOn),
         SubToolItem("pkt_breathe", "Focus Breathing", "Box 4-4-4-4 & calm 4-7-8 orb", ToolCategoryId.POCKET, 3, AppIcons.SelfImprovement),
-        SubToolItem("pkt_tally", "Habit Tally", "Tap counter with haptic goal ring", ToolCategoryId.POCKET, 4, AppIcons.TouchApp)
+        SubToolItem("pkt_tally", "Habit Tally", "Tap counter with haptic goal ring", ToolCategoryId.POCKET, 4, AppIcons.TouchApp),
+
+        // Scan & Sign Studio
+        SubToolItem("scan_ocr", "OCR Text Scanner", "Extract editable text from photo or camera", ToolCategoryId.SCAN_SIGN, 0, AppIcons.DocumentScanner),
+        SubToolItem("scan_bill_pdf", "Bill & ID PDF Maker", "Itemized receipt PDF & front/back ID PDF", ToolCategoryId.SCAN_SIGN, 1, AppIcons.Receipt),
+        SubToolItem("scan_signature", "Digital Signature Pad", "Draw sign, save PNG & stamp photo", ToolCategoryId.SCAN_SIGN, 2, AppIcons.Draw),
+
+        // VPN Tool
+        SubToolItem("vpn_tunnel", "RojKit Shield", "Private encrypted tunnel & IP protection", ToolCategoryId.VPN, 0, AppIcons.VpnLock, requiresOnline = true),
+        SubToolItem("vpn_servers", "VPN Server Finder", "Multi-country live ping & DNS shield", ToolCategoryId.VPN, 1, AppIcons.Public, requiresOnline = true),
+
+        // Web2APK Studio
+        SubToolItem("web2apk_builder", "Web2APK Builder", "Convert any website URL into a signed APK", ToolCategoryId.WEB2APK, 0, AppIcons.Public),
+        SubToolItem("web2apk_design", "Icon & Splash Designer", "Custom app icon, theme color & splash screen", ToolCategoryId.WEB2APK, 1, AppIcons.AutoAwesome),
+        SubToolItem("web2apk_behavior", "Web App Controls", "Toolbar, desktop mode, zoom & cache options", ToolCategoryId.WEB2APK, 2, AppIcons.Transform),
+
+        // Dev & API Tools
+        SubToolItem("dev_api_tester", "Mini API Tester", "HTTP GET/POST/PUT/DELETE & latency", ToolCategoryId.DEV_TOOLS, 0, AppIcons.Api, requiresOnline = true),
+        SubToolItem("dev_json_xml", "JSON & XML Formatter", "Beautify, minify & validate syntax", ToolCategoryId.DEV_TOOLS, 1, AppIcons.Code),
+
+        // Media & APK Tools
+        SubToolItem("media_video_compress", "Video Compressor", "Shrink MP4 resolution & bitrate", ToolCategoryId.VIDEO_APK, 0, AppIcons.Movie),
+        SubToolItem("media_apk_extractor", "APK Extractor", "Extract & share installed app APKs", ToolCategoryId.VIDEO_APK, 1, AppIcons.AndroidApk),
+
+        // Passport & Insta Grid Studio
+        SubToolItem("photo_passport", "Passport Photo Maker", "35×45mm, Visa & A4 print sheet PDF", ToolCategoryId.PHOTO_STUDIO, 0, AppIcons.Badge),
+        SubToolItem("photo_insta_grid", "Insta Grid Maker", "Split photo into 3×1, 3×2, 3×3 tiles", ToolCategoryId.PHOTO_STUDIO, 1, AppIcons.GridOn)
     )
 
+    private val groupedByCategory: Map<ToolCategoryId, List<SubToolItem>> = allSubTools.groupBy { it.category }
+
     fun byCategory(category: ToolCategoryId): List<SubToolItem> =
-        allSubTools.filter { it.category == category }
+        groupedByCategory[category] ?: emptyList()
 }

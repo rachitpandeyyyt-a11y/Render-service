@@ -12,14 +12,22 @@ android {
   namespace = "com.example"
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
+  val phoneApk = project.hasProperty("phoneApk")
   defaultConfig {
     applicationId = "gr.rojkit.app"
     minSdk = 24
     targetSdk = 37
-    versionCode = 6
-    versionName = "1.5"
+    versionCode = 7
+    versionName = "1.6"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    ndk {
+      abiFilters += if (phoneApk) {
+        listOf("arm64-v8a", "armeabi-v7a")
+      } else {
+        listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+      }
+    }
     // Public Render backend URL (no API keys stored in the APK)
     buildConfigField("String", "CHAT_PROXY_URL", "\"https://render-service-dzbh.onrender.com\"")
   }
@@ -53,6 +61,13 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      if (phoneApk) {
+        isDebuggable = false
+        isCrunchPngs = true
+        isMinifyEnabled = true
+        isShrinkResources = true
+        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      }
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
@@ -75,12 +90,16 @@ android {
     localeFilters += listOf("en")
   }
   packaging {
+    jniLibs {
+      useLegacyPackaging = true
+    }
     resources {
       excludes += setOf(
         "/META-INF/{AL2.0,LGPL2.1}",
         "/META-INF/*.kotlin_module",
         "DebugProbesKt.bin",
-        "kotlin-tooling-metadata.json"
+        "kotlin-tooling-metadata.json",
+        "google/**/*.proto"
       )
     }
   }
@@ -139,9 +158,14 @@ dependencies {
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   implementation(libs.mlkit.subject.segmentation)
+  implementation(libs.mlkit.text.recognition)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   implementation(libs.zxing.core)
+  implementation(libs.vpnprotocols.openvpn)
+  implementation(libs.androidx.media3.transformer)
+  implementation(libs.androidx.media3.effect)
+  implementation(libs.androidx.media3.common)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
@@ -154,7 +178,7 @@ dependencies {
   androidTestImplementation(libs.androidx.junit)
   androidTestImplementation(libs.androidx.runner)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
-  debugImplementation(libs.androidx.compose.ui.tooling)
+  // debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }

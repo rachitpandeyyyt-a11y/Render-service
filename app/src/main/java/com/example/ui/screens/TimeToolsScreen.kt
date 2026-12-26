@@ -363,7 +363,7 @@ fun TimeToolsScreen(
                                 val mins = timerLeftSec / 60
                                 val secs = timerLeftSec % 60
                                 Text(
-                                    "%02d:%02d".format(mins, secs),
+                                    "%02d:%02d".format(Locale.US, mins, secs),
                                     style = MaterialTheme.typography.displaySmall.copy(fontSize = 48.sp, fontWeight = FontWeight.Bold),
                                     color = CatOrangeFg
                                 )
@@ -519,7 +519,7 @@ fun TimeToolsScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        "%02d:%02d".format(alarm.hour, alarm.minute),
+                                        "%02d:%02d".format(Locale.US, alarm.hour, alarm.minute),
                                         style = MaterialTheme.typography.headlineMedium,
                                         color = if (alarm.enabled) CatOrangeFg else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -547,7 +547,7 @@ private fun formatStopwatch(ms: Long): String {
     val min = totalSec / 60
     val sec = totalSec % 60
     val cs = (ms % 1000) / 10
-    return "%02d:%02d.%02d".format(min, sec, cs)
+    return "%02d:%02d.%02d".format(Locale.US, min, sec, cs)
 }
 
 private fun vibrateBriefly(context: Context) {

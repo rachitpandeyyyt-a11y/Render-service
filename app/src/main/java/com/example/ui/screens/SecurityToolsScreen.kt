@@ -76,6 +76,12 @@ import java.security.SecureRandom
 import kotlin.math.log2
 import com.example.ui.theme.AppIcons
 
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
+import com.example.ui.components.FileShareHelper
+import com.example.util.VaultFileEntry
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SecurityToolsScreen(
@@ -84,6 +90,7 @@ fun SecurityToolsScreen(
     vaultUnlocked: Boolean,
     vaultItems: List<VaultItemEntity>,
     secureNotes: List<SecureNoteEntity>,
+    vaultFiles: List<VaultFileEntry> = emptyList(),
     isFavorite: Boolean,
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -93,10 +100,16 @@ fun SecurityToolsScreen(
     onAddVaultItem: (String, String, String) -> Unit,
     onDeleteVaultItem: (Int) -> Unit,
     onAddSecureNote: (String, String) -> Unit,
-    onDeleteSecureNote: (Int) -> Unit
+    onDeleteSecureNote: (Int) -> Unit,
+    onImportEncryptedFile: (Uri, (String) -> Unit) -> Unit = { _, _ -> },
+    onDecryptPreviewBytes: (String, (ByteArray?) -> Unit) -> Unit = { _, cb -> cb(null) },
+    onRestoreVaultFile: (VaultFileEntry, (String) -> Unit) -> Unit = { _, _ -> },
+    onShareVaultFile: (VaultFileEntry, (Result<java.io.File>) -> Unit) -> Unit = { _, _ -> },
+    onDeleteEncryptedFile: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    var selectedTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
+    var selectedTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 4)) }
 
     // Password Generator State
     var length by remember { mutableFloatStateOf(16f) }
@@ -114,6 +127,22 @@ fun SecurityToolsScreen(
     var pinError by remember { mutableStateOf<String?>(null) }
     var showAddVaultDialog by remember { mutableStateOf(false) }
     var showAddSecNoteDialog by remember { mutableStateOf(false) }
+    var fileVaultStatus by remember { mutableStateOf("") }
+    var fileVaultBusy by remember { mutableStateOf(false) }
+    var previewPhoto by remember { mutableStateOf<Pair<String, Bitmap>?>(null) }
+
+    val (pickVaultPhoto, pickVaultDoc) = rememberVaultPickers { uri ->
+        fileVaultBusy = true
+        fileVaultStatus = ""
+        onImportEncryptedFile(uri) { msg ->
+            fileVaultBusy = false
+            fileVaultStatus = msg
+        }
+    }
+
+    previewPhoto?.let { (title, bmp) ->
+        VaultPhotoPreviewDialog(title = title, bitmap = bmp, onDismiss = { previewPhoto = null })
+    }
 
     if (showAddVaultDialog) {
         var title by remember { mutableStateOf("") }
@@ -204,7 +233,7 @@ fun SecurityToolsScreen(
             containerColor = MaterialTheme.colorScheme.background,
             contentColor = CatShieldFg
         ) {
-            listOf("Generator", "Strength", "PIN Vault", "Secure Notes").forEachIndexed { idx, label ->
+            listOf("Generator", "Strength", "PIN Vault", "Secure Notes", "File Vault").forEachIndexed { idx, label ->
                 Tab(selected = selectedTab == idx, onClick = { selectedTab = idx }, text = { Text(label) })
             }
         }
@@ -328,7 +357,7 @@ fun SecurityToolsScreen(
                         }
                     }
                 }
-                2, 3 -> {
+                2, 3, 4 -> {
                     if (!vaultUnlocked) {
                         val hasPin = prefs.vaultPinHash.isNotBlank()
                         item {
@@ -428,7 +457,7 @@ fun SecurityToolsScreen(
                                 }
                             }
                         }
-                    } else {
+                    } else if (selectedTab == 3) {
                         item {
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                 GradientPillButton(
@@ -469,6 +498,38 @@ fun SecurityToolsScreen(
                                 }
                             }
                         }
+                    } else {
+                        encryptedFileVaultItems(
+                            files = vaultFiles,
+                            statusMessage = fileVaultStatus,
+                            isBusy = fileVaultBusy,
+                            onImportPhoto = pickVaultPhoto,
+                            onImportDocument = pickVaultDoc,
+                            onLockVault = onLockVault,
+                            onPreviewImage = { entry ->
+                                onDecryptPreviewBytes(entry.id) { bytes ->
+                                    val bmp = bytes?.let { decodeVaultPreviewBitmap(it) }
+                                    if (bmp != null) {
+                                        previewPhoto = entry.displayName to bmp
+                                    } else {
+                                        fileVaultStatus = "Could not decode image preview."
+                                    }
+                                }
+                            },
+                            onExportDownloads = { entry ->
+                                onRestoreVaultFile(entry) { msg -> fileVaultStatus = msg }
+                            },
+                            onShareEntry = { entry ->
+                                onShareVaultFile(entry) { res ->
+                                    res.onSuccess { f ->
+                                        FileShareHelper.shareFile(context, f, entry.mimeType, "Share ${entry.displayName}")
+                                    }.onFailure { err ->
+                                        fileVaultStatus = err.message ?: "Share failed"
+                                    }
+                                }
+                            },
+                            onDeleteEntry = onDeleteEncryptedFile
+                        )
                     }
                 }
             }

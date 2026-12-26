@@ -68,7 +68,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ApiResult
 import com.example.data.ExchangeRatesResult
+import com.example.ui.components.CircleIconButton
 import com.example.ui.components.RojCard
+import com.example.ui.components.RojOutlinedPillButton
 import com.example.ui.components.ToolSuiteTopBar
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.CatRedBg
@@ -561,35 +563,34 @@ private fun CurrencyConverterTab(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(
-                            onClick = { pickerMode = "from" },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("currency_from_all_btn")
-                        ) {
-                            Text("From: $fromCode", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        IconButton(
+                        RojOutlinedPillButton(
+                            text = "From: $fromCode",
+                            accentColor = CatTealFg,
+                            cornerRadius = 14.dp,
+                            testTag = "currency_from_all_btn",
+                            modifier = Modifier.weight(1f),
+                            onClick = { pickerMode = "from" }
+                        )
+                        CircleIconButton(
+                            icon = AppIcons.SwapHoriz,
+                            contentDescription = "Swap currencies",
+                            iconTint = CatTealFg,
+                            testTag = "currency_swap_btn",
                             onClick = {
                                 val oldFrom = fromCode
                                 fromCode = toCode
                                 toCode = oldFrom
                                 copied = false
-                            },
-                            modifier = Modifier.testTag("currency_swap_btn")
-                        ) {
-                            Icon(AppIcons.SwapHoriz, contentDescription = "Swap currencies", tint = CatTealFg)
-                        }
-                        OutlinedButton(
-                            onClick = { pickerMode = "to" },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("currency_to_all_btn")
-                        ) {
-                            Text("To: $toCode", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                            }
+                        )
+                        RojOutlinedPillButton(
+                            text = "To: $toCode",
+                            accentColor = CatTealFg,
+                            cornerRadius = 14.dp,
+                            testTag = "currency_to_all_btn",
+                            modifier = Modifier.weight(1f),
+                            onClick = { pickerMode = "to" }
+                        )
                     }
 
                     Row(
@@ -940,7 +941,10 @@ private fun AgeAndGstTab(navBottom: androidx.compose.ui.unit.Dp) {
                     )
                     OutlinedTextField(
                         value = priceStr,
-                        onValueChange = { if (it.length <= 10) priceStr = it },
+                        onValueChange = { raw ->
+                            val clean = sanitizeDecimalInput(raw, maxLen = 10)
+                            if (clean != null) priceStr = clean
+                        },
                         label = { Text("Original Amount") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,

@@ -14,4 +14,14 @@
     <string name="nav_categories">Categories</string>
     <string name="nav_favorites">Favorites</string>
     <string name="nav_profile">Profile</string>
+    <string name="vpn_title">RojKit VPN</string>
+    <string name="vpn_subtitle">Fast Private Shield</string>
+    <string name="vpn_status_disconnected">Disconnected</string>
+    <string name="vpn_status_connecting">Connecting to server...</string>
+    <string name="vpn_status_connected">Protected • Connected</string>
+    <string name="vpn_status_reconnecting">Reconnecting...</string>
+    <string name="vpn_status_disconnecting">Disconnecting...</string>
+    <string name="vpn_connect">Connect</string>
+    <string name="vpn_disconnect">Disconnect</string>
+    <string name="vpn_select_server">Select VPN Server</string>
 </resources>

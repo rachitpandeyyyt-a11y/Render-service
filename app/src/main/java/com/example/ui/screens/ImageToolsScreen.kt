@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
 import android.graphics.Matrix
 import android.net.Uri
@@ -94,6 +93,7 @@ import com.example.ui.theme.CatRedFg
 import com.example.ui.theme.RojIndigo
 import com.example.ui.theme.RojPurple
 import com.example.ui.theme.softTint
+import com.example.util.DocumentAndImageHelpers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -120,7 +120,7 @@ fun ImageToolsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var selectedTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 4)) }
+    var selectedTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 6)) }
     var originalBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var editedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var rawCutoutBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -195,7 +195,7 @@ fun ImageToolsScreen(
 
     fun exportBitmap(bmp: Bitmap, format: String, q: Int, name: String, shareNow: Boolean = false) {
         scope.launch {
-            val file = withContext(Dispatchers.IO) {
+            val file = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
                 try {
                     val ext = format.lowercase()
                     val out = File(FileShareHelper.getExportsDir(context), "$name.$ext")
@@ -251,7 +251,7 @@ fun ImageToolsScreen(
             containerColor = MaterialTheme.colorScheme.background,
             contentColor = CatGreenFg
         ) {
-            listOf("Resize", "Compress", "Crop/Rotate", "BG Remover", "Convert").forEachIndexed { idx, t ->
+            listOf("Resize", "Compress", "Crop/Rotate", "BG Remover", "Convert", "Color Picker", "Watermark").forEachIndexed { idx, t ->
                 Tab(
                     selected = selectedTab == idx,
                     onClick = { selectedTab = idx },
@@ -266,17 +266,18 @@ fun ImageToolsScreen(
             contentPadding = PaddingValues(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Image Preview Card
-            item {
-                RojCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        val orig = originalBitmap
-                        val preview = if (selectedTab == 3 && showOriginalCompare && orig != null) orig else editedBitmap
-                        val showCheckerboard = selectedTab == 3 && rawCutoutBitmap != null && !showOriginalCompare && selectedBackdrop == BgBackdropOption.TRANSPARENT
+            if (selectedTab in 0..4) {
+                // Image Preview Card
+                item {
+                    RojCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            val orig = originalBitmap
+                            val preview = if (selectedTab == 3 && showOriginalCompare && orig != null) orig else editedBitmap
+                            val showCheckerboard = selectedTab == 3 && rawCutoutBitmap != null && !showOriginalCompare && selectedBackdrop == BgBackdropOption.TRANSPARENT
 
                         if (preview != null) {
                             Box(
@@ -300,6 +301,7 @@ fun ImageToolsScreen(
                                     Surface(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
+                                            .minimumInteractiveComponentSize()
                                             .padding(8.dp)
                                             .testTag("bg_compare_toggle"),
                                         shape = RoundedCornerShape(50),
@@ -350,15 +352,18 @@ fun ImageToolsScreen(
                                 }
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(
                                 onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                                 enabled = !bgProcessing,
                                 modifier = Modifier
                                     .weight(1f)
+                                    .height(48.dp)
                                     .testTag("pick_image_button")
                             ) {
-                                Text(if (preview == null) "Pick Image" else "Change", maxLines = 1)
+                                Icon(AppIcons.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (preview == null) "Pick Image" else "Reselect Image", maxLines = 1)
                             }
                             if (orig != null && (editedBitmap != orig || rawCutoutBitmap != null)) {
                                 OutlinedButton(
@@ -373,13 +378,71 @@ fun ImageToolsScreen(
                                         infoLabel = "Reset to original (${orig.width}×${orig.height})"
                                     },
                                     enabled = !bgProcessing,
-                                    modifier = Modifier.testTag("reset_image_button")
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("reset_image_button")
                                 ) {
                                     Text("Reset", maxLines = 1)
                                 }
                             }
+                            if (orig != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        originalBitmap = null
+                                        editedBitmap = null
+                                        rawCutoutBitmap = null
+                                        selectedBackdrop = BgBackdropOption.TRANSPARENT
+                                        showOriginalCompare = false
+                                        lastFile = null
+                                        bgError = null
+                                        infoLabel = "Image cleared. Pick a new photo anytime."
+                                    },
+                                    enabled = !bgProcessing,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("clear_image_button")
+                                ) {
+                                    Icon(AppIcons.DeleteOutline, contentDescription = "Clear image", modifier = Modifier.size(18.dp))
+                                }
+                            }
                         }
                     }
+                }
+            }
+            }
+
+            if (selectedTab == 5) {
+                item {
+                    ImageColorPickerSection(
+                        sourceBitmap = originalBitmap,
+                        onPickPhoto = {
+                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        onClearPhoto = {
+                            originalBitmap = null
+                            editedBitmap = null
+                            rawCutoutBitmap = null
+                            lastFile = null
+                        }
+                    )
+                }
+            }
+
+            if (selectedTab == 6) {
+                item {
+                    ImageWatermarkSection(
+                        sourceBitmap = originalBitmap,
+                        onSaveToGallery = onSaveToGallery,
+                        onPickPhoto = {
+                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        onClearPhoto = {
+                            originalBitmap = null
+                            editedBitmap = null
+                            rawCutoutBitmap = null
+                            lastFile = null
+                        }
+                    )
                 }
             }
 
@@ -456,7 +519,7 @@ fun ImageToolsScreen(
 
             // Other Image Tool Tabs (Resize, Compress, Crop/Rotate, Convert)
             val activeBmp = editedBitmap
-            if (activeBmp != null && selectedTab != 3) {
+            if (activeBmp != null && selectedTab in setOf(0, 1, 2, 4)) {
                 item {
                     RojCard(modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -922,23 +985,8 @@ private fun TransparencyCheckerboard(modifier: Modifier = Modifier) {
     }
 }
 
-private fun decodeSampledBitmap(context: Context, uri: Uri, maxDim: Int = 1600): Bitmap? {
-    return try {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        var sample = 1
-        while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
-            sample *= 2
-        }
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
-    } catch (_: OutOfMemoryError) {
-        null
-    } catch (_: Exception) {
-        null
-    }
-}
+private fun decodeSampledBitmap(context: Context, uri: Uri, maxDim: Int = 1600): Bitmap? =
+    DocumentAndImageHelpers.decodeBitmapCorrectly(context, uri, maxDim)
 
 private fun removeSolidBackground(source: Bitmap, tolerance: Int): Bitmap? {
     if (source.width <= 0 || source.height <= 0) return null

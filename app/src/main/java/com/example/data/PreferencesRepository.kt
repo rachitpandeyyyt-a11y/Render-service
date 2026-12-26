@@ -129,7 +129,7 @@ class PreferencesRepository(private val context: Context) {
         context.rojKitDataStore.edit { it[Keys.MANUAL_STEPS] = 0 }
     }
 
-    suspend fun setVaultPin(pin: String) {
+    suspend fun setVaultPin(pin: String): String {
         val saltBytes = ByteArray(16)
         SecureRandom().nextBytes(saltBytes)
         val salt = android.util.Base64.encodeToString(saltBytes, android.util.Base64.NO_WRAP)
@@ -138,6 +138,7 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.VAULT_PIN_SALT] = salt
             it[Keys.VAULT_PIN_HASH] = hash
         }
+        return salt
     }
 
     fun verifyVaultPin(pin: String, storedHash: String, storedSalt: String): Boolean {
@@ -310,6 +311,6 @@ class PreferencesRepository(private val context: Context) {
         val digest = MessageDigest.getInstance("SHA-256")
         val input = "$salt:$pin".toByteArray(Charsets.UTF_8)
         val hashed = digest.digest(input)
-        return hashed.joinToString("") { "%02x".format(it) }
+        return hashed.joinToString("") { "%02x".format(Locale.US, it) }
     }
 }

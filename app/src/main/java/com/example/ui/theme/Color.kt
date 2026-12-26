@@ -67,6 +67,9 @@ val CatCyanBg = Color(0xFFE0F2FE)
 val CatAmberFg = Color(0xFFD97706)
 val CatAmberBg = Color(0xFFFEF3C7)
 
+val CatIndigoFg = Color(0xFF4F46E5)
+val CatIndigoBg = Color(0xFFEEF2FF)
+
 // Status Colors
 val SuccessGreen = Color(0xFF22C55E)
 val WarningAmber = Color(0xFFF59E0B)

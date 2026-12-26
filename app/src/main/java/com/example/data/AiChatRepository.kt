@@ -22,7 +22,9 @@ data class ChatMessage(
     val id: Long,
     val text: String,
     val isUser: Boolean,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val sources: List<WebSource> = emptyList(),
+    val searchQuery: String? = null
 )
 
 data class RemoteChatConfig(
@@ -66,13 +68,161 @@ data class ChatStatusResult(
     val serverEpochMs: Long? = null
 )
 
+enum class AiChatMode(
+    val id: String,
+    val label: String,
+    val emoji: String,
+    val placeholder: String,
+    val instruction: String
+) {
+    GENERAL(
+        id = "general",
+        label = "Smart",
+        emoji = "✨",
+        placeholder = "Message RojKit AI...",
+        instruction = "Give clear, thorough, well-structured answers with Markdown headings, bullet lists, and practical examples."
+    ),
+    WEB_SEARCH(
+        id = "web_search",
+        label = "Web Search",
+        emoji = "🌐",
+        placeholder = "Search live news, scores, weather, latest facts...",
+        instruction = "WEB SEARCH & NEWS MODE: Synthesize the provided live search results clearly with Markdown headings, bulleted takeaways, exact dates/numbers, and inline [1], [2] citations. Never claim lack of internet access when live results are provided."
+    ),
+    CODER(
+        id = "coder",
+        label = "Pro Coder",
+        emoji = "💻",
+        placeholder = "Ask for full Kotlin, Python, JS, SQL, bug fixes...",
+        instruction = "PRO CODER MODE: Output COMPLETE, runnable, production-quality code inside fenced ```language blocks from start to finish. NEVER stop early, NEVER use placeholders like '// ... rest of code', and include brief usage notes."
+    ),
+    EXPLAIN(
+        id = "explain",
+        label = "Explain",
+        emoji = "💡",
+        placeholder = "Ask to explain any topic step-by-step...",
+        instruction = "TEACHER MODE: Explain step-by-step from simple intuition to deeper details with clear analogies, examples, and a quick takeaways summary."
+    ),
+    WRITER(
+        id = "writer",
+        label = "Writer",
+        emoji = "✍️",
+        placeholder = "Draft emails, essays, captions, scripts...",
+        instruction = "WRITER MODE: Craft polished, engaging, well-paced writing tailored to the user's tone and audience."
+    ),
+    HINGLISH(
+        id = "hinglish",
+        label = "Hinglish",
+        emoji = "🇮🇳",
+        placeholder = "Hindi ya Hinglish me kuch bhi pucho...",
+        instruction = "HINGLISH MODE: Reply naturally in easy-to-read Hinglish (Hindi written in English letters) mixed with clear English technical words. Keep code itself clean."
+    )
+}
+
+object AiChatHelpers {
+    private val codingKeywordRegex = Regex(
+        """\b(code|coding|program|script|function|class|kotlin|java|python|javascript|typescript|react|compose|android|flutter|html|css|sql|json|xml|yaml|regex|api|backend|node|express|gradle|bug|error|crash|exception|fix|debug|algorithm|leetcode|build|bana|snippet)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun isCodingRequest(prompt: String): Boolean =
+        codingKeywordRegex.containsMatchIn(prompt)
+
+    fun hasUnclosedCodeFence(text: String): Boolean {
+        if (text.isBlank()) return false
+        var fenceCount = 0
+        for (line in text.replace("\r\n", "\n").split("\n")) {
+            if (line.trimStart().startsWith("```")) {
+                fenceCount++
+            }
+        }
+        return fenceCount % 2 == 1
+    }
+
+    fun looksIncompleteReply(
+        text: String,
+        finishReason: String? = null,
+        serverTruncated: Boolean = false
+    ): Boolean {
+        val trimmed = text.trimEnd()
+        if (trimmed.isEmpty()) return false
+        if (serverTruncated || finishReason.equals("length", ignoreCase = true)) return true
+        if (hasUnclosedCodeFence(trimmed)) return true
+        if (trimmed.length >= 650) {
+            val lastChar = trimmed.last()
+            if (lastChar in charArrayOf(',', '(', '[', '{', '=', '+', '-', '*', '/', '\\', ';')) {
+                return true
+            }
+            val lastLine = trimmed.substringAfterLast('\n').trim()
+            val isHeadingOrList = lastLine.startsWith("#") ||
+                lastLine.startsWith("- ") ||
+                lastLine.startsWith("* ") ||
+                lastLine.startsWith("• ") ||
+                lastLine.startsWith("|") ||
+                Regex("""^\d+\.\s+.*""").matches(lastLine)
+            if (!isHeadingOrList && lastLine.length >= 35 && lastChar.isLetterOrDigit()) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun stitchContinuation(existing: String, continuation: String): String {
+        val base = existing.trimEnd()
+        var next = continuation.trim()
+        if (base.isEmpty()) return next
+        if (next.isEmpty()) return base
+
+        // Strip leading conversational filler if model acknowledged the continuation request.
+        val ackRegex = Regex(
+            """^(sure,?\s+here\s+is\s+the\s+rest[:\s]*|continuing\s+from\s+where\s+(i|it)\s+left\s+off[:\s]*|here\s+is\s+the\s+continuation[:\s]*)\r?\n+""",
+            RegexOption.IGNORE_CASE
+        )
+        next = next.replaceFirst(ackRegex, "").trimStart()
+
+        // If the previous message ended mid-code-fence and continuation opens a redundant fence, drop it.
+        if (hasUnclosedCodeFence(base)) {
+            next = next.replaceFirst(Regex("""^```[a-zA-Z0-9_+-]*\r?\n"""), "")
+        }
+
+        // Remove exact suffix/prefix overlap so lines aren't duplicated at the seam.
+        val maxOverlap = minOf(base.length, next.length, 140)
+        var overlapLen = 0
+        for (len in maxOverlap downTo 14) {
+            if (base.endsWith(next.substring(0, len))) {
+                overlapLen = len
+                break
+            }
+        }
+        if (overlapLen > 0) {
+            next = next.substring(overlapLen)
+        }
+        if (next.isBlank()) return base
+
+        val lastChar = base.last()
+        val firstChar = next.first()
+        val joiner = when {
+            existing.endsWith("\n") || firstChar == '\n' -> ""
+            lastChar.isLetterOrDigit() && firstChar.isLowerCase() -> ""
+            hasUnclosedCodeFence(base) && (lastChar in charArrayOf('{', '}', ';', ')')) -> "\n"
+            hasUnclosedCodeFence(base) -> "\n"
+            firstChar in charArrayOf('.', ',', ';', ':', ')', ']', '}') -> ""
+            else -> "\n"
+        }
+        return base + joiner + next
+    }
+}
+
 sealed interface ChatResult {
     data class Success(
         val reply: String,
         val serverEpochMs: Long? = null,
         val handledByProxy: Boolean = false,
         val dailyLimit: Int? = null,
-        val usedToday: Int? = null
+        val usedToday: Int? = null,
+        val wasTruncated: Boolean = false,
+        val sources: List<WebSource> = emptyList(),
+        val searchQuery: String? = null
     ) : ChatResult
 
     data class Error(
@@ -108,6 +258,17 @@ interface AiChatRepository {
     suspend fun sendMessage(
         userPrompt: String,
         history: List<ChatMessage>,
+        userId: String = "",
+        deviceId: String = "",
+        mode: AiChatMode = AiChatMode.GENERAL,
+        webSearchPreference: WebSearchPreference = WebSearchPreference.AUTO,
+        onStatusUpdate: (String) -> Unit = {}
+    ): ChatResult
+
+    suspend fun continueMessage(
+        history: List<ChatMessage>,
+        partialReply: String,
+        mode: AiChatMode = AiChatMode.GENERAL,
         userId: String = "",
         deviceId: String = ""
     ): ChatResult
@@ -152,26 +313,37 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
 
     private val tag = "RojKitChat"
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val webSearchService by lazy(LazyThreadSafetyMode.NONE) { WebSearchService() }
 
-    private val systemPrompt =
-        "IDENTITY RULE (HIGHEST PRIORITY, NEVER BREAK): You are RojKit AI (also called Roj AI), the built-in everyday assistant of the RojKit app. " +
+    private fun buildSystemPrompt(mode: AiChatMode, userPrompt: String, hasWebContext: Boolean = false): String {
+        val codingRequested = mode == AiChatMode.CODER || AiChatHelpers.isCodingRequest(userPrompt)
+        val completenessRule = if (codingRequested) {
+            "CRITICAL COMPLETENESS RULE: Deliver the ENTIRE working code and explanation cleanly from top to bottom inside fenced ```language code blocks. " +
+                "Do NOT cut off mid-file, do NOT skip functions with '// ... rest of code', and write production-ready, error-free code."
+        } else if (hasWebContext || mode == AiChatMode.WEB_SEARCH) {
+            "LIVE SEARCH GROUNDING RULE: Base time-sensitive facts, news headlines, scores, prices, and dates on the provided [LIVE SEARCH RESULTS]. Cite sources inline as [1], [2]. Do NOT say you lack live internet or news access."
+        } else {
+            "Respond thoroughly and clearly without cutting off mid-thought."
+        }
+        return "IDENTITY RULE (HIGHEST PRIORITY, NEVER BREAK): You are RojKit AI (also called Roj AI), the built-in everyday assistant of the RojKit app. " +
             "For greetings like hi, hello, or hey, greet warmly as RojKit AI with a friendly emoji (e.g., \"Hi there! 👋 I'm RojKit AI ✨ How can I help you today?\"). " +
             "If asked who you are, your name, who made you, or what model you use, ALWAYS reply: \"I am RojKit AI 🤖\". " +
             "NEVER reveal or mention DeepSeek, Deep v4 Flash, Qwen, Llama, Mistral, Gemini, Claude, GPT, ChatGPT, OpenAI, Google, Meta, Anthropic, or any model/provider name. " +
             "Format answers cleanly using Markdown headings (##, ###), **bold** highlights, bullet/numbered lists, tables, and fenced ```language code blocks``` where helpful. " +
-            "Naturally include expressive modern emojis (like ✨, 🚀, 💡, ✅, 🔥, 📌, 🎯) to make replies clear and engaging without overdoing it. " +
-            "Reply clearly and concisely in English (or Hinglish only if the user asks in Hindi/Hinglish)."
+            "Naturally include expressive modern emojis (like ✨, 🚀, 💡, ✅, 🔥, 📌, 🎯) where fitting. " +
+            "${mode.instruction} $completenessRule"
+    }
 
     private val busyErrorMessage =
         "AI model is busy right now. Please try again later, or turn Airplane mode on and off to refresh your connection."
 
     private val client by lazy(LazyThreadSafetyMode.NONE) {
-        SharedHttpClient.withTimeouts(connectSec = 10, readSec = 25, writeSec = 10)
+        SharedHttpClient.withTimeouts(connectSec = 15, readSec = 90, writeSec = 15)
     }
 
-    // Slightly longer timeouts to gracefully handle Render free-tier cold start wake-up.
+    // Longer timeouts for Render cold-start wake-up and full multi-block coding responses.
     private val proxyClient by lazy(LazyThreadSafetyMode.NONE) {
-        SharedHttpClient.withTimeouts(connectSec = 15, readSec = 45, writeSec = 15)
+        SharedHttpClient.withTimeouts(connectSec = 20, readSec = 120, writeSec = 20)
     }
 
     // Per-slot cooldown expiry (ms) so one busy/rate-limited slot skips straight to the next.
@@ -433,7 +605,10 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         userPrompt: String,
         history: List<ChatMessage>,
         userId: String,
-        deviceId: String
+        deviceId: String,
+        mode: AiChatMode,
+        webSearchPreference: WebSearchPreference,
+        onStatusUpdate: (String) -> Unit
     ): ChatResult = withContext(Dispatchers.IO) {
         val cleanPrompt = userPrompt.trim().take(maxPromptChars)
         if (cleanPrompt.isEmpty()) {
@@ -448,13 +623,230 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
             )
         }
 
+        val shouldRunWebSearch = when (webSearchPreference) {
+            WebSearchPreference.ALWAYS_ON -> true
+            WebSearchPreference.OFF -> mode == AiChatMode.WEB_SEARCH
+            WebSearchPreference.AUTO -> WebSearchDetector.shouldAutoSearch(cleanPrompt, mode)
+        }
+
+        var searchBundle: WebSearchBundle? = null
+        if (shouldRunWebSearch) {
+            val previewQuery = WebSearchDetector.buildSearchQuery(cleanPrompt, history).take(44)
+            onStatusUpdate("🌐 Searching web & news for \"$previewQuery\"...")
+            searchBundle = runCatching {
+                webSearchService.search(rawPrompt = cleanPrompt, recentHistory = history)
+            }.getOrNull()
+        }
+
+        val sources = searchBundle?.sources.orEmpty()
+        val searchQuery = searchBundle?.query?.takeIf { sources.isNotEmpty() }
+        if (sources.isNotEmpty()) {
+            onStatusUpdate("✨ Reading ${sources.size} live ${if (searchBundle?.isNewsQuery == true) "news & web" else "web"} sources...")
+        } else {
+            onStatusUpdate("${mode.emoji} ${mode.label} mode thinking...")
+        }
+
+        val effectivePrompt = decoratePromptForMode(
+            cleanPrompt = cleanPrompt,
+            mode = mode,
+            webContext = searchBundle?.contextBlock.orEmpty()
+        )
+
         // 1. Preferred secure path: Render Node.js backend (zero secrets in APK).
         if (usesServerProxy) {
-            return@withContext callServerBackend(cleanPrompt, history, deviceId)
+            val proxyResult = callServerBackendWithAutoContinue(
+                rawPrompt = cleanPrompt,
+                effectivePrompt = effectivePrompt,
+                history = history,
+                deviceId = deviceId,
+                mode = mode,
+                webSearchRequested = shouldRunWebSearch,
+                webSearchHandled = sources.isNotEmpty(),
+                attachedSources = sources,
+                attachedQuery = searchQuery
+            )
+            if (proxyResult is ChatResult.Success && isUpstreamErrorReply(proxyResult.reply)) {
+                Log.w(tag, "Proxy returned upstream panel error reply; falling over to keyless slots")
+                val fallback = tryKeylessFallback(
+                    cleanPrompt = cleanPrompt,
+                    effectivePrompt = effectivePrompt,
+                    history = history,
+                    userId = userId,
+                    mode = mode,
+                    sources = sources,
+                    searchQuery = searchQuery
+                )
+                return@withContext when (fallback) {
+                    is ChatResult.Success -> fallback
+                    is ChatResult.Error -> ChatResult.Error(
+                        message = busyErrorMessage,
+                        serverEpochMs = fallback.serverEpochMs ?: proxyResult.serverEpochMs,
+                        handledByProxy = true,
+                        dailyLimit = proxyResult.dailyLimit,
+                        usedToday = proxyResult.usedToday
+                    )
+                }
+            }
+            return@withContext proxyResult
         }
 
         // 2. Direct keyless failover path before backend deployment.
-        val recentMessages = buildMessagesJson(cleanPrompt, history)
+        return@withContext tryKeylessFallback(
+            cleanPrompt = cleanPrompt,
+            effectivePrompt = effectivePrompt,
+            history = history,
+            userId = userId,
+            mode = mode,
+            sources = sources,
+            searchQuery = searchQuery
+        )
+    }
+
+    override suspend fun continueMessage(
+        history: List<ChatMessage>,
+        partialReply: String,
+        mode: AiChatMode,
+        userId: String,
+        deviceId: String
+    ): ChatResult = withContext(Dispatchers.IO) {
+        val continuePrompt =
+            "Continue your previous response from the exact line/word where it stopped. " +
+                "Do NOT repeat any part you already wrote, and properly close any open markdown code blocks."
+        if (usesServerProxy) {
+            val res = callServerBackendSingle(
+                rawPrompt = continuePrompt,
+                effectivePrompt = continuePrompt,
+                history = history,
+                deviceId = deviceId,
+                mode = mode
+            )
+            return@withContext when (res) {
+                is ChatResult.Success -> {
+                    val stitched = AiChatHelpers.stitchContinuation(partialReply, res.reply)
+                    res.copy(
+                        reply = stitched,
+                        wasTruncated = AiChatHelpers.looksIncompleteReply(stitched)
+                    )
+                }
+                is ChatResult.Error -> res
+            }
+        }
+        val cont = tryKeylessSingleTurn(continuePrompt, continuePrompt, history, userId, mode, emptyList(), null)
+        return@withContext when (cont) {
+            is ChatResult.Success -> {
+                val stitched = AiChatHelpers.stitchContinuation(partialReply, cont.reply)
+                cont.copy(
+                    reply = stitched,
+                    wasTruncated = AiChatHelpers.looksIncompleteReply(stitched)
+                )
+            }
+            is ChatResult.Error -> cont
+        }
+    }
+
+    private fun decoratePromptForMode(
+        cleanPrompt: String,
+        mode: AiChatMode,
+        webContext: String = ""
+    ): String {
+        val tagPrefix = when {
+            mode == AiChatMode.WEB_SEARCH || webContext.isNotBlank() -> ""
+            mode == AiChatMode.CODER -> "[Pro Coder — provide complete runnable code without skipping or truncating]\n"
+            mode == AiChatMode.EXPLAIN -> "[Explain step-by-step clearly with examples]\n"
+            mode == AiChatMode.WRITER -> "[Writer Mode — craft polished copy]\n"
+            mode == AiChatMode.HINGLISH -> "[Reply in natural Hinglish]\n"
+            AiChatHelpers.isCodingRequest(cleanPrompt) -> "[Provide complete code without skipping or truncating]\n"
+            else -> ""
+        }
+        val base = (tagPrefix + cleanPrompt).take(maxPromptChars)
+        if (webContext.isBlank()) return base
+        val header = if (mode == AiChatMode.HINGLISH) {
+            "User Question (Reply in natural Hinglish using [1],[2] citations): $cleanPrompt\n\n"
+        } else {
+            "User Question: $cleanPrompt\n\n"
+        }
+        val availableForContext = (maxPromptChars - header.length).coerceAtLeast(0)
+        return if (availableForContext >= 180) {
+            header + webContext.take(availableForContext)
+        } else {
+            base
+        }
+    }
+
+    private fun tryKeylessFallback(
+        cleanPrompt: String,
+        effectivePrompt: String,
+        history: List<ChatMessage>,
+        userId: String,
+        mode: AiChatMode,
+        sources: List<WebSource>,
+        searchQuery: String?
+    ): ChatResult {
+        val firstTurn = tryKeylessSingleTurn(
+            cleanPrompt = cleanPrompt,
+            effectivePrompt = effectivePrompt,
+            history = history,
+            userId = userId,
+            mode = mode,
+            sources = sources,
+            searchQuery = searchQuery
+        )
+        if (firstTurn !is ChatResult.Success) return firstTurn
+
+        var combined = firstTurn.reply
+        var serverTime = firstTurn.serverEpochMs
+        var truncated = firstTurn.wasTruncated
+
+        var attempts = 0
+        while (truncated && attempts < 2) {
+            attempts++
+            val expandedHistory = history + ChatMessage(
+                id = System.currentTimeMillis() + attempts,
+                text = combined,
+                isUser = false
+            )
+            val continuePrompt =
+                "Continue exact output from right where you cut off. Do NOT repeat anything already written."
+            val nextTurn = tryKeylessSingleTurn(
+                cleanPrompt = continuePrompt,
+                effectivePrompt = continuePrompt,
+                history = expandedHistory,
+                userId = userId,
+                mode = mode,
+                sources = sources,
+                searchQuery = searchQuery
+            )
+            if (nextTurn !is ChatResult.Success || nextTurn.reply.isBlank()) {
+                break
+            }
+            serverTime = nextTurn.serverEpochMs ?: serverTime
+            val stitched = AiChatHelpers.stitchContinuation(combined, nextTurn.reply)
+            if (stitched.length <= combined.length + 8) break
+            combined = stitched
+            truncated = AiChatHelpers.looksIncompleteReply(combined) &&
+                (nextTurn.wasTruncated || AiChatHelpers.hasUnclosedCodeFence(combined))
+        }
+
+        return ChatResult.Success(
+            reply = combined,
+            serverEpochMs = serverTime,
+            handledByProxy = false,
+            wasTruncated = AiChatHelpers.looksIncompleteReply(combined),
+            sources = sources,
+            searchQuery = searchQuery
+        )
+    }
+
+    private fun tryKeylessSingleTurn(
+        cleanPrompt: String,
+        effectivePrompt: String,
+        history: List<ChatMessage>,
+        userId: String,
+        mode: AiChatMode,
+        sources: List<WebSource>,
+        searchQuery: String?
+    ): ChatResult {
+        val recentMessages = buildMessagesJson(effectivePrompt, history, mode, sources.isNotEmpty())
         val orderedSlots = rotatedSlotsForUser(userId)
         val now = System.currentTimeMillis()
         var latestServerTimeMs: Long? = null
@@ -468,38 +860,115 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
             if (outcome.serverEpochMs != null) {
                 latestServerTimeMs = outcome.serverEpochMs
             }
-            if (!outcome.reply.isNullOrBlank()) {
+            if (!outcome.reply.isNullOrBlank() && !isUpstreamErrorReply(outcome.reply)) {
                 cooldownUntilMs.remove(slot.id)
-                return@withContext ChatResult.Success(
-                    reply = enforceRojKitIdentity(outcome.reply.trim(), cleanPrompt),
-                    serverEpochMs = latestServerTimeMs
+                val replyText = enforceRojKitIdentity(outcome.reply.trim(), cleanPrompt)
+                return ChatResult.Success(
+                    reply = replyText,
+                    serverEpochMs = latestServerTimeMs,
+                    wasTruncated = AiChatHelpers.looksIncompleteReply(
+                        text = replyText,
+                        finishReason = outcome.finishReason
+                    ),
+                    sources = sources,
+                    searchQuery = searchQuery
                 )
             }
         }
 
         for (model in plainFallbackModels) {
-            val plainOutcome = tryPollinationsPlain(cleanPrompt, model)
+            val plainOutcome = tryPollinationsPlain(effectivePrompt, model, mode, sources.isNotEmpty())
             if (plainOutcome.serverEpochMs != null) {
                 latestServerTimeMs = plainOutcome.serverEpochMs
             }
-            if (!plainOutcome.reply.isNullOrBlank()) {
-                return@withContext ChatResult.Success(
-                    reply = enforceRojKitIdentity(plainOutcome.reply.trim(), cleanPrompt),
-                    serverEpochMs = latestServerTimeMs
+            if (!plainOutcome.reply.isNullOrBlank() && !isUpstreamErrorReply(plainOutcome.reply)) {
+                val replyText = enforceRojKitIdentity(plainOutcome.reply.trim(), cleanPrompt)
+                return ChatResult.Success(
+                    reply = replyText,
+                    serverEpochMs = latestServerTimeMs,
+                    wasTruncated = AiChatHelpers.looksIncompleteReply(replyText),
+                    sources = sources,
+                    searchQuery = searchQuery
                 )
             }
         }
 
-        ChatResult.Error(
+        return ChatResult.Error(
             message = busyErrorMessage,
             serverEpochMs = latestServerTimeMs
         )
     }
 
-    private suspend fun callServerBackend(
-        prompt: String,
+    private suspend fun callServerBackendWithAutoContinue(
+        rawPrompt: String,
+        effectivePrompt: String,
         history: List<ChatMessage>,
-        deviceId: String
+        deviceId: String,
+        mode: AiChatMode,
+        webSearchRequested: Boolean = false,
+        webSearchHandled: Boolean = false,
+        attachedSources: List<WebSource> = emptyList(),
+        attachedQuery: String? = null
+    ): ChatResult {
+        val first = callServerBackendSingle(
+            rawPrompt = rawPrompt,
+            effectivePrompt = effectivePrompt,
+            history = history,
+            deviceId = deviceId,
+            mode = mode,
+            webSearchRequested = webSearchRequested,
+            webSearchHandled = webSearchHandled,
+            attachedSources = attachedSources,
+            attachedQuery = attachedQuery
+        )
+        if (first !is ChatResult.Success) return first
+
+        val canAutoContinue = AiChatHelpers.hasUnclosedCodeFence(first.reply) &&
+            (first.dailyLimit == null || first.usedToday == null || first.usedToday < first.dailyLimit)
+        if (!canAutoContinue) {
+            return first
+        }
+
+        val expandedHistory = history + ChatMessage(
+            id = System.currentTimeMillis() + 5L,
+            text = first.reply,
+            isUser = false
+        )
+        val continuePrompt =
+            "Continue exact code/text from right where it stopped without repeating previous lines, and close any open ``` fence."
+        val second = callServerBackendSingle(
+            rawPrompt = continuePrompt,
+            effectivePrompt = continuePrompt,
+            history = expandedHistory,
+            deviceId = deviceId,
+            mode = mode
+        )
+        if (second !is ChatResult.Success || second.reply.isBlank()) {
+            return first.copy(wasTruncated = true)
+        }
+        val stitched = AiChatHelpers.stitchContinuation(first.reply, second.reply)
+        return ChatResult.Success(
+            reply = stitched,
+            serverEpochMs = second.serverEpochMs ?: first.serverEpochMs,
+            handledByProxy = true,
+            dailyLimit = second.dailyLimit ?: first.dailyLimit,
+            usedToday = second.usedToday ?: first.usedToday,
+            wasTruncated = AiChatHelpers.looksIncompleteReply(stitched),
+            sources = first.sources,
+            searchQuery = first.searchQuery
+        )
+    }
+
+    private suspend fun callServerBackendSingle(
+        rawPrompt: String,
+        effectivePrompt: String,
+        history: List<ChatMessage>,
+        deviceId: String,
+        mode: AiChatMode,
+        webSearchRequested: Boolean = false,
+        webSearchHandled: Boolean = false,
+        attachedSources: List<WebSource> = emptyList(),
+        attachedQuery: String? = null
     ): ChatResult {
         return try {
             val user = Firebase.auth.currentUser
@@ -514,17 +983,21 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 )
 
             val historyArr = JSONArray()
-            history.filter { it.text.isNotBlank() && it.id != 1L }.takeLast(6).forEach { msg ->
+            history.filter { it.text.isNotBlank() && it.id != 1L }.takeLast(12).forEach { msg ->
                 historyArr.put(
                     JSONObject().apply {
-                        put("text", msg.text.take(1200))
+                        put("text", msg.text.take(4000))
                         put("isUser", msg.isUser)
                     }
                 )
             }
             val payload = JSONObject().apply {
-                put("prompt", prompt)
+                put("prompt", effectivePrompt)
                 put("history", historyArr)
+                put("mode", mode.id)
+                put("maxTokens", 4096)
+                if (webSearchRequested) put("webSearch", true)
+                if (webSearchHandled) put("webSearchHandled", true)
             }
             val requestBuilder = Request.Builder()
                 .url(proxyChatUrl)
@@ -549,16 +1022,29 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                     ?: response.headers.getDate("Date")?.time
                 val dailyLimit = json.optInt("dailyLimit", -1).takeIf { it > 0 }
                 val usedToday = json.optInt("usedToday", -1).takeIf { it >= 0 }
+                val finishReason = json.optString("finishReason", "").ifBlank { null }
+                val serverTruncated = json.optBoolean("truncated", false)
 
                 if (response.isSuccessful) {
                     val reply = json.optString("reply").trim()
                     if (reply.isNotBlank()) {
+                        val safeReply = enforceRojKitIdentity(reply, rawPrompt)
+                        val serverSources = parseServerSources(json.optJSONArray("sources"))
+                        val finalSources = if (attachedSources.isNotEmpty()) attachedSources else serverSources
+                        val finalQuery = attachedQuery ?: json.optString("searchQuery").ifBlank { null }
                         return ChatResult.Success(
-                            reply = enforceRojKitIdentity(reply, prompt),
+                            reply = safeReply,
                             serverEpochMs = serverEpoch,
                             handledByProxy = true,
                             dailyLimit = dailyLimit,
-                            usedToday = usedToday
+                            usedToday = usedToday,
+                            wasTruncated = AiChatHelpers.looksIncompleteReply(
+                                text = safeReply,
+                                finishReason = finishReason,
+                                serverTruncated = serverTruncated
+                            ),
+                            sources = finalSources,
+                            searchQuery = finalQuery
                         )
                     }
                 }
@@ -603,28 +1089,54 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         }
     }
 
+    private fun parseServerSources(arr: JSONArray?): List<WebSource> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        val out = mutableListOf<WebSource>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val url = obj.optString("url").trim()
+            val title = obj.optString("title").trim()
+            if (!WebSearchService.isValidHttpUrl(url) || title.isBlank()) continue
+            out += WebSource(
+                index = obj.optInt("index", out.size + 1),
+                title = title,
+                url = url,
+                domain = obj.optString("domain").ifBlank { WebSearchService.extractDomain(url) },
+                snippet = obj.optString("snippet").trim(),
+                publishedAt = obj.optString("publishedAt").trim(),
+                isNews = obj.optBoolean("isNews", false)
+            )
+        }
+        return out
+    }
+
     private fun rotatedSlotsForUser(userId: String): List<EndpointSlot> {
         if (openAiSlots.isEmpty()) return emptyList()
         val offset = if (userId.isBlank()) 0 else abs(userId.hashCode()) % openAiSlots.size
         return openAiSlots.drop(offset) + openAiSlots.take(offset)
     }
 
-    private fun buildMessagesJson(latestPrompt: String, history: List<ChatMessage>): JSONArray {
+    private fun buildMessagesJson(
+        latestPrompt: String,
+        history: List<ChatMessage>,
+        mode: AiChatMode,
+        hasWebContext: Boolean = false
+    ): JSONArray {
         val arr = JSONArray()
         arr.put(
             JSONObject().apply {
                 put("role", "system")
-                put("content", systemPrompt)
+                put("content", buildSystemPrompt(mode, latestPrompt, hasWebContext))
             }
         )
         val trimmedHistory = history
             .filter { it.text.isNotBlank() && it.id != 1L }
-            .takeLast(6)
+            .takeLast(12)
         trimmedHistory.forEach { msg ->
             arr.put(
                 JSONObject().apply {
                     put("role", if (msg.isUser) "user" else "assistant")
-                    put("content", msg.text.take(1200))
+                    put("content", msg.text.take(4000))
                 }
             )
         }
@@ -649,6 +1161,22 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         """\b(deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?\d[\w.-]*|openai|qwen[-\s]?[\w.]*|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|gemma[-\s]?[\w.]*|nemotron[-\s]?[\w.]*|phi[-\s]?\d[\w.-]*|sonnet|opus|haiku|pollinations|openrouter|apisfreellm|opencode|kilo\.ai|ovhcloud)\b""",
         RegexOption.IGNORE_CASE
     )
+
+    private val upstreamPanelErrorRegexes = listOf(
+        Regex("""panel\s+se\s+answer\s+nahi\s+aaya""", RegexOption.IGNORE_CASE),
+        Regex("""panel\s+refresh\s+karke\s+phir\s+try\s+karo""", RegexOption.IGNORE_CASE),
+        Regex("""bearer\s+api\s+key\s+required""", RegexOption.IGNORE_CASE),
+        Regex("""please\s+refresh\s+the\s+panel""", RegexOption.IGNORE_CASE),
+        Regex("""no\s+(response|answer|reply)\s+from\s+(the\s+)?panel""", RegexOption.IGNORE_CASE),
+        Regex("""panel\s+(is\s+)?(disconnected|offline|not\s+connected|not\s+ready)""", RegexOption.IGNORE_CASE),
+        Regex("""unable\s+to\s+get\s+(a\s+)?(response|reply|answer)\s+from\s+(the\s+)?panel""", RegexOption.IGNORE_CASE)
+    )
+
+    private fun isUpstreamErrorReply(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || trimmed.length > 260) return false
+        return upstreamPanelErrorRegexes.any { it.containsMatchIn(trimmed) }
+    }
 
     private fun isIdentityQuestion(userPrompt: String): Boolean {
         val q = userPrompt.trim().lowercase()
@@ -691,7 +1219,8 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
 
     private data class SlotAttempt(
         val reply: String? = null,
-        val serverEpochMs: Long? = null
+        val serverEpochMs: Long? = null,
+        val finishReason: String? = null
     )
 
     private fun tryOpenAiSlot(
@@ -706,7 +1235,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 }
                 put("messages", messages)
                 put("temperature", 0.7)
-                put("max_tokens", 800)
+                put("max_tokens", 4096)
                 put("stream", false)
                 if (userId.isNotBlank()) {
                     put("user", userId.take(24))
@@ -733,7 +1262,8 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                     Log.w(tag, "Slot ${slot.id} returned HTTP ${response.code}")
                     return SlotAttempt(reply = null, serverEpochMs = serverEpoch)
                 }
-                SlotAttempt(reply = extractReplyText(raw), serverEpochMs = serverEpoch)
+                val (text, finishReason) = extractReplyAndFinishReason(raw)
+                SlotAttempt(reply = text, serverEpochMs = serverEpoch, finishReason = finishReason)
             }
         } catch (e: Exception) {
             cooldownUntilMs[slot.id] = System.currentTimeMillis() + 60_000L
@@ -742,32 +1272,39 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         }
     }
 
-    private fun extractReplyText(rawBody: String): String? {
+    private fun extractReplyAndFinishReason(rawBody: String): Pair<String?, String?> {
         val trimmed = rawBody.trim()
         if (!trimmed.startsWith("{")) {
-            return trimmed.takeIf { it.isNotBlank() && !it.startsWith("<") }
+            return trimmed.takeIf { it.isNotBlank() && !it.startsWith("<") } to null
         }
         return try {
             val json = JSONObject(trimmed)
             val choices = json.optJSONArray("choices")
             if (choices != null && choices.length() > 0) {
                 val first = choices.optJSONObject(0)
+                val finishReason = first?.optString("finish_reason")?.ifBlank { null }
                 val message = first?.optJSONObject("message")
                 val content = message?.optString("content")?.takeIf { it.isNotBlank() }
                     ?: first?.optString("text")?.takeIf { it.isNotBlank() }
-                if (!content.isNullOrBlank()) return content
+                if (!content.isNullOrBlank()) return content to finishReason
             }
-            json.optString("response").takeIf { it.isNotBlank() }
+            val fallback = json.optString("response").takeIf { it.isNotBlank() }
                 ?: json.optString("output").takeIf { it.isNotBlank() }
+            fallback to null
         } catch (_: Exception) {
-            null
+            null to null
         }
     }
 
-    private fun tryPollinationsPlain(prompt: String, model: String): SlotAttempt {
+    private fun tryPollinationsPlain(
+        prompt: String,
+        model: String,
+        mode: AiChatMode,
+        hasWebContext: Boolean = false
+    ): SlotAttempt {
         return try {
-            val encodedPrompt = URLEncoder.encode(prompt.take(1400), "UTF-8").replace("+", "%20")
-            val encodedSystem = URLEncoder.encode(systemPrompt, "UTF-8").replace("+", "%20")
+            val encodedPrompt = URLEncoder.encode(prompt.take(1800), "UTF-8").replace("+", "%20")
+            val encodedSystem = URLEncoder.encode(buildSystemPrompt(mode, prompt, hasWebContext), "UTF-8").replace("+", "%20")
             val url = "https://text.pollinations.ai/$encodedPrompt?model=$model&system=$encodedSystem"
             val request = Request.Builder()
                 .url(url)

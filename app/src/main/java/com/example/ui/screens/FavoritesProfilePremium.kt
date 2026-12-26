@@ -88,6 +88,7 @@ import com.example.ui.components.CircleIconButton
 import com.example.ui.components.GoogleSignInButton
 import com.example.ui.components.GradientPillButton
 import com.example.ui.components.RojCard
+import com.example.ui.components.RojOutlinedPillButton
 import com.example.ui.theme.CatGreenBg
 import com.example.ui.theme.CatGreenFg
 import com.example.ui.theme.CatRedFg
@@ -548,40 +549,31 @@ fun ProfileScreen(
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedButton(
+                            RojOutlinedPillButton(
+                                text = "Sign out",
+                                leadingIcon = AppIcons.Logout,
+                                accentColor = RojPurple,
+                                testTag = "google_sign_out_button",
+                                modifier = Modifier.weight(1f),
                                 onClick = {
                                     signOutFromGoogle(
                                         credentialManager = credentialManager,
                                         scope = scope,
                                         onComplete = onSignedOut
                                     )
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("google_sign_out_button"),
-                                shape = RoundedCornerShape(50),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = RojPurple),
-                                border = BorderStroke(1.dp, RojPurple.copy(alpha = 0.4f))
-                            ) {
-                                Icon(AppIcons.Logout, contentDescription = null, modifier = Modifier.size(17.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Sign out")
-                            }
-                            OutlinedButton(
-                                onClick = { confirmDeleteAccount = true },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("delete_account_button"),
-                                shape = RoundedCornerShape(50),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = CatRedFg),
-                                border = BorderStroke(1.dp, CatRedFg.copy(alpha = 0.4f))
-                            ) {
-                                Icon(AppIcons.DeleteOutline, contentDescription = null, modifier = Modifier.size(17.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Delete")
-                            }
+                                }
+                            )
+                            RojOutlinedPillButton(
+                                text = "Delete",
+                                leadingIcon = AppIcons.DeleteOutline,
+                                accentColor = CatRedFg,
+                                testTag = "delete_account_button",
+                                modifier = Modifier.weight(1f),
+                                onClick = { confirmDeleteAccount = true }
+                            )
                         }
                     }
                 }

@@ -71,6 +71,7 @@ import com.example.ui.theme.CatSkyFg
 import com.example.ui.theme.RojPurple
 import com.example.ui.theme.softTint
 import com.example.ui.theme.AppIcons
+import java.util.Locale
 
 private val QuickExploreWords = listOf(
     "Eloquent",
@@ -547,7 +548,7 @@ private fun DictionaryResultCard(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    String.format("%02d", idx + 1),
+                                    String.format(Locale.US, "%02d", idx + 1),
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     color = fg
                                 )

@@ -66,11 +66,14 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.components.FileShareHelper
 import com.example.ui.components.GradientPillButton
 import com.example.ui.components.RojCard
+import com.example.ui.components.RojIconActionButton
+import com.example.ui.components.RojOutlinedPillButton
 import com.example.ui.components.ToolSuiteTopBar
 import com.example.ui.theme.CatRedBg
 import com.example.ui.theme.CatRedFg
 import com.example.ui.theme.softTint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -182,13 +185,26 @@ fun PdfToolsScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                OutlinedButton(
-                                    onClick = { pickMultiplePdfs.launch(arrayOf("application/pdf")) },
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(AppIcons.UploadFile, contentDescription = null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(if (selectedPdfUris.isEmpty()) "Select PDFs" else "Selected (${selectedPdfUris.size})")
+                                    RojOutlinedPillButton(
+                                        text = if (selectedPdfUris.isEmpty()) "Select PDFs" else "Reselect (${selectedPdfUris.size})",
+                                        leadingIcon = AppIcons.UploadFile,
+                                        accentColor = CatRedFg,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { pickMultiplePdfs.launch(arrayOf("application/pdf")) }
+                                    )
+                                    if (selectedPdfUris.isNotEmpty()) {
+                                        RojIconActionButton(
+                                            icon = AppIcons.DeleteOutline,
+                                            contentDescription = "Clear PDFs",
+                                            accentColor = CatRedFg,
+                                            onClick = { selectedPdfUris = emptyList(); statusMessage = null; lastOutputFile = null }
+                                        )
+                                    }
                                 }
                                 GradientPillButton(
                                     text = "Merge & Prepare PDF",
@@ -197,7 +213,7 @@ fun PdfToolsScreen(
                                     onClick = {
                                         isWorking = true
                                         scope.launch {
-                                            val out = withContext(Dispatchers.IO) {
+                                            val out = withContext(Dispatchers.IO + NonCancellable) {
                                                 mergePdfUris(context, selectedPdfUris)
                                             }
                                             isWorking = false
@@ -216,17 +232,26 @@ fun PdfToolsScreen(
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Icon(AppIcons.Description, contentDescription = null, tint = CatRedFg, modifier = Modifier.size(34.dp))
                                 Text("Split / Extract Pages", style = MaterialTheme.typography.titleLarge)
-                                OutlinedButton(
-                                    onClick = { pickSinglePdf.launch(arrayOf("application/pdf")) },
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(AppIcons.UploadFile, contentDescription = null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        if (selectedPdfUris.isEmpty()) "Select a PDF" else getFileDisplayName(context, selectedPdfUris.first()),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                    RojOutlinedPillButton(
+                                        text = if (selectedPdfUris.isEmpty()) "Select a PDF" else getFileDisplayName(context, selectedPdfUris.first()),
+                                        leadingIcon = AppIcons.UploadFile,
+                                        accentColor = CatRedFg,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { pickSinglePdf.launch(arrayOf("application/pdf")) }
                                     )
+                                    if (selectedPdfUris.isNotEmpty()) {
+                                        RojIconActionButton(
+                                            icon = AppIcons.DeleteOutline,
+                                            contentDescription = "Clear PDF",
+                                            accentColor = CatRedFg,
+                                            onClick = { selectedPdfUris = emptyList(); statusMessage = null; lastOutputFile = null }
+                                        )
+                                    }
                                 }
                                 OutlinedTextField(
                                     value = pageRangeText,
@@ -242,7 +267,7 @@ fun PdfToolsScreen(
                                     onClick = {
                                         isWorking = true
                                         scope.launch {
-                                            val out = withContext(Dispatchers.IO) {
+                                            val out = withContext(Dispatchers.IO + NonCancellable) {
                                                 splitPdfRange(context, selectedPdfUris.first(), pageRangeText)
                                             }
                                             isWorking = false
@@ -266,15 +291,26 @@ fun PdfToolsScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                OutlinedButton(
-                                    onClick = { pickSinglePdf.launch(arrayOf("application/pdf")) },
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(
-                                        if (selectedPdfUris.isEmpty()) "Choose PDF" else getFileDisplayName(context, selectedPdfUris.first()),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                    RojOutlinedPillButton(
+                                        text = if (selectedPdfUris.isEmpty()) "Choose PDF" else getFileDisplayName(context, selectedPdfUris.first()),
+                                        leadingIcon = AppIcons.UploadFile,
+                                        accentColor = CatRedFg,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { pickSinglePdf.launch(arrayOf("application/pdf")) }
                                     )
+                                    if (selectedPdfUris.isNotEmpty()) {
+                                        RojIconActionButton(
+                                            icon = AppIcons.DeleteOutline,
+                                            contentDescription = "Clear PDF",
+                                            accentColor = CatRedFg,
+                                            onClick = { selectedPdfUris = emptyList(); statusMessage = null; lastOutputFile = null }
+                                        )
+                                    }
                                 }
                                 Text("Target quality scale: ${(compressScale * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
                                 Slider(
@@ -289,7 +325,7 @@ fun PdfToolsScreen(
                                     onClick = {
                                         isWorking = true
                                         scope.launch {
-                                            val out = withContext(Dispatchers.IO) {
+                                            val out = withContext(Dispatchers.IO + NonCancellable) {
                                                 mergePdfUris(context, listOf(selectedPdfUris.first()), scale = compressScale, outName = "compressed_rojkit.pdf")
                                             }
                                             isWorking = false
@@ -308,11 +344,26 @@ fun PdfToolsScreen(
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Icon(AppIcons.AddPhotoAlternate, contentDescription = null, tint = CatRedFg, modifier = Modifier.size(34.dp))
                                 Text("Images to PDF", style = MaterialTheme.typography.titleLarge)
-                                OutlinedButton(
-                                    onClick = { pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(if (selectedImages.isEmpty()) "Pick Photos (Zero Permissions)" else "${selectedImages.size} photo(s) selected")
+                                    RojOutlinedPillButton(
+                                        text = if (selectedImages.isEmpty()) "Pick Photos" else "Reselect (${selectedImages.size})",
+                                        leadingIcon = AppIcons.AddPhotoAlternate,
+                                        accentColor = CatRedFg,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                                    )
+                                    if (selectedImages.isNotEmpty()) {
+                                        RojIconActionButton(
+                                            icon = AppIcons.DeleteOutline,
+                                            contentDescription = "Clear photos",
+                                            accentColor = CatRedFg,
+                                            onClick = { selectedImages = emptyList(); statusMessage = null; lastOutputFile = null }
+                                        )
+                                    }
                                 }
                                 GradientPillButton(
                                     text = "Convert Photos to PDF",
@@ -321,7 +372,7 @@ fun PdfToolsScreen(
                                     onClick = {
                                         isWorking = true
                                         scope.launch {
-                                            val out = withContext(Dispatchers.IO) {
+                                            val out = withContext(Dispatchers.IO + NonCancellable) {
                                                 imagesToPdf(context, selectedImages)
                                             }
                                             isWorking = false
@@ -371,11 +422,21 @@ fun PdfToolsScreen(
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Icon(AppIcons.TextSnippet, contentDescription = null, tint = CatRedFg, modifier = Modifier.size(34.dp))
                                 Text("PDF Inspector & Page Preview", style = MaterialTheme.typography.titleLarge)
-                                OutlinedButton(
-                                    onClick = { pickSinglePdf.launch(arrayOf("application/pdf")) },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Open PDF Document")
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(
+                                        onClick = { pickSinglePdf.launch(arrayOf("application/pdf")) },
+                                        modifier = Modifier.weight(1f).height(48.dp)
+                                    ) {
+                                        Text(if (previewBitmap == null) "Open PDF Document" else "Reselect PDF")
+                                    }
+                                    if (previewBitmap != null) {
+                                        OutlinedButton(
+                                            onClick = { previewBitmap = null; extractedInfo = "" },
+                                            modifier = Modifier.height(48.dp)
+                                        ) {
+                                            Text("Clear")
+                                        }
+                                    }
                                 }
                                 previewBitmap?.let { bmp ->
                                     Image(

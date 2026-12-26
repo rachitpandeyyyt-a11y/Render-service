@@ -45,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,7 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -106,6 +107,7 @@ private val ShapeCard20 = RoundedCornerShape(20.dp)
 private val ShapeHero24 = RoundedCornerShape(24.dp)
 private val CategoryRows: List<List<ToolCategoryId>> = ToolCategoryId.entries.chunked(3)
 
+@Immutable
 private data class QuickToolPick(
     val id: String,
     val label: String,
@@ -118,6 +120,21 @@ private data class QuickToolPick(
 )
 
 private val QuickToolPicks = listOf(
+    QuickToolPick("qp_api", "API Tester", "NEW", AppIcons.Api, com.example.ui.theme.CatIndigoFg, com.example.ui.theme.CatIndigoBg, ToolCategoryId.DEV_TOOLS, 0),
+    QuickToolPick("qp_json_xml", "JSON / XML", "NEW", AppIcons.Code, com.example.ui.theme.CatIndigoFg, com.example.ui.theme.CatIndigoBg, ToolCategoryId.DEV_TOOLS, 1),
+    QuickToolPick("qp_video_comp", "Video Shrink", "NEW", AppIcons.Movie, com.example.ui.theme.CatTealFg, com.example.ui.theme.CatTealBg, ToolCategoryId.VIDEO_APK, 0),
+    QuickToolPick("qp_apk_ext", "APK Extract", "NEW", AppIcons.AndroidApk, com.example.ui.theme.CatTealFg, com.example.ui.theme.CatTealBg, ToolCategoryId.VIDEO_APK, 1),
+    QuickToolPick("qp_vault", "File Vault", "AES-256", AppIcons.FolderLock, com.example.ui.theme.CatShieldFg, com.example.ui.theme.CatShieldBg, ToolCategoryId.SECURITY, 4),
+    QuickToolPick("qp_passport", "Passport Photo", "NEW", AppIcons.Badge, com.example.ui.theme.CatPinkFg, com.example.ui.theme.CatPinkBg, ToolCategoryId.PHOTO_STUDIO, 0),
+    QuickToolPick("qp_insta_grid", "Insta Grid", "NEW", AppIcons.GridOn, com.example.ui.theme.CatPinkFg, com.example.ui.theme.CatPinkBg, ToolCategoryId.PHOTO_STUDIO, 1),
+    QuickToolPick("qp_web2apk", "Web2APK", "STUDIO", AppIcons.Public, com.example.ui.theme.CatIndigoFg, com.example.ui.theme.CatIndigoBg, ToolCategoryId.WEB2APK, 0),
+    QuickToolPick("qp_vpn", "RojKit VPN", "LIVE", AppIcons.VpnLock, com.example.ui.theme.CatShieldFg, com.example.ui.theme.CatShieldBg, ToolCategoryId.VPN, 0),
+    QuickToolPick("qp_ocr", "OCR Scan", "OFFLINE", AppIcons.DocumentScanner, com.example.ui.theme.CatIndigoFg, com.example.ui.theme.CatIndigoBg, ToolCategoryId.SCAN_SIGN, 0),
+    QuickToolPick("qp_bill_pdf", "Bill/ID PDF", "OFFLINE", AppIcons.Receipt, com.example.ui.theme.CatIndigoFg, com.example.ui.theme.CatIndigoBg, ToolCategoryId.SCAN_SIGN, 1),
+    QuickToolPick("qp_sign", "Sign Pad", "OFFLINE", AppIcons.Draw, com.example.ui.theme.CatIndigoFg, com.example.ui.theme.CatIndigoBg, ToolCategoryId.SCAN_SIGN, 2),
+    QuickToolPick("qp_color_pick", "Color Picker", "OFFLINE", AppIcons.Colorize, com.example.ui.theme.CatGreenFg, com.example.ui.theme.CatGreenBg, ToolCategoryId.IMAGE, 5),
+    QuickToolPick("qp_watermark", "Watermark", "OFFLINE", AppIcons.BrandingWatermark, com.example.ui.theme.CatGreenFg, com.example.ui.theme.CatGreenBg, ToolCategoryId.IMAGE, 6),
+    QuickToolPick("qp_calcs", "12+ Calcs", "OFFLINE", AppIcons.Calculate, com.example.ui.theme.CatBlueFg, com.example.ui.theme.CatBlueBg, ToolCategoryId.CALCULATOR, 2),
     QuickToolPick("qp_fonts", "Stylish Fonts", "OFFLINE", AppIcons.TextFields, com.example.ui.theme.CatPurpleFg, com.example.ui.theme.CatPurpleBg, ToolCategoryId.CREATOR, 0),
     QuickToolPick("qp_emi", "EMI Calc", "OFFLINE", AppIcons.AccountBalance, com.example.ui.theme.CatTealFg, com.example.ui.theme.CatTealBg, ToolCategoryId.FINANCE, 0),
     QuickToolPick("qp_level", "Bubble Level", "OFFLINE", AppIcons.Straighten, com.example.ui.theme.CatOrangeFg, com.example.ui.theme.CatOrangeBg, ToolCategoryId.POCKET, 0),
@@ -422,21 +439,28 @@ fun HomeScreen(
         items(
             items = CategoryRows,
             key = { row -> row.joinToString("_") { it.name } },
-            contentType = { "category_row" }
+            contentType = { row -> if (row.size == 1) "category_featured_row" else "category_row" }
         ) { rowCats ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                rowCats.forEach { category ->
-                    ToolCategoryGridCard(
-                        category = category,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onOpenCategory(category, 0) }
-                    )
-                }
-                repeat(3 - rowCats.size) {
-                    Spacer(Modifier.weight(1f))
+            if (rowCats.size == 1) {
+                val category = rowCats[0]
+                val openCat = remember(category, onOpenCategory) { { onOpenCategory(category, 0) } }
+                ToolCategoryFeaturedCard(
+                    category = category,
+                    onClick = openCat
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    rowCats.forEach { category ->
+                        val openCat = remember(category, onOpenCategory) { { onOpenCategory(category, 0) } }
+                        ToolCategoryGridCard(
+                            category = category,
+                            modifier = Modifier.weight(1f),
+                            onClick = openCat
+                        )
+                    }
                 }
             }
         }
@@ -581,17 +605,17 @@ private fun HomeHeroCard(greeting: String) {
                 .fillMaxWidth()
                 .clip(ShapeHero24)
                 .background(HeroBannerBrush)
-                .drawBehind {
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.08f),
-                        radius = size.height * 0.68f,
-                        center = Offset(size.width * 0.88f, size.height * 0.12f)
-                    )
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.06f),
-                        radius = size.height * 0.45f,
-                        center = Offset(size.width * 0.15f, size.height * 0.96f)
-                    )
+                .drawWithCache {
+                    val r1 = size.height * 0.68f
+                    val c1 = Offset(size.width * 0.88f, size.height * 0.12f)
+                    val color1 = Color.White.copy(alpha = 0.08f)
+                    val r2 = size.height * 0.45f
+                    val c2 = Offset(size.width * 0.15f, size.height * 0.96f)
+                    val color2 = Color.White.copy(alpha = 0.06f)
+                    onDrawBehind {
+                        drawCircle(color = color1, radius = r1, center = c1)
+                        drawCircle(color = color2, radius = r2, center = c2)
+                    }
                 }
         ) {
             Row(
@@ -606,7 +630,7 @@ private fun HomeHeroCard(greeting: String) {
                         color = Color.White.copy(alpha = 0.18f)
                     ) {
                         Text(
-                            text = "15 SUITES • ONLINE & OFFLINE",
+                            text = "${ToolCategoryId.entries.size} SUITES • ONLINE & OFFLINE",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 9.5.sp,
                                 letterSpacing = 0.9.sp,
@@ -660,12 +684,13 @@ private fun HomeQuickPicksRow(
             key = { it.id },
             contentType = { "quick_pick" }
         ) { pick ->
+            val onPickClick = remember(pick, onOpenCategory) { { onOpenCategory(pick.category, pick.tabIndex) } }
             RojCard(
                 modifier = Modifier
                     .width(126.dp)
                     .testTag("quick_pick_${pick.id}"),
                 cornerRadius = 18.dp,
-                onClick = { onOpenCategory(pick.category, pick.tabIndex) }
+                onClick = onPickClick
             ) {
                 Column(
                     modifier = Modifier
@@ -997,6 +1022,85 @@ private fun ToolCategoryGridCard(
 }
 
 @Composable
+private fun ToolCategoryFeaturedCard(
+    category: ToolCategoryId,
+    onClick: () -> Unit
+) {
+    RojCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("grid_tool_${category.name.lowercase()}"),
+        cornerRadius = 20.dp,
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconBadge3D(
+                icon = category.icon,
+                fgColor = category.fgColor,
+                bgColor = category.bgColor,
+                size = 48.dp,
+                cornerRadius = 15.dp,
+                iconSize = 24.dp,
+                contentDescription = category.title
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = category.title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Surface(
+                        shape = ShapePill,
+                        color = softTint(category.fgColor, category.bgColor)
+                    ) {
+                        Text(
+                            text = if (category.isOnline) "LIVE" else "READY",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = category.fgColor,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = if (category == ToolCategoryId.VPN) {
+                        "${category.subtitle} • Multi-country protection"
+                    } else {
+                        category.subtitle
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                contentDescription = "Open ${category.title}",
+                tint = category.fgColor,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+    }
+}
+
+@Composable
 fun CategoriesScreen(
     favoriteIds: List<String>,
     onToggleFavorite: (String) -> Unit,
@@ -1056,9 +1160,10 @@ fun CategoriesScreen(
                     )
                 }
                 items(ToolCategoryId.entries, key = { it.name }, contentType = { "cat_chip" }) { cat ->
+                    val onSelectCat = remember(cat) { { selectedCategory = cat } }
                     FilterChip(
                         selected = selectedCategory == cat,
-                        onClick = { selectedCategory = cat },
+                        onClick = onSelectCat,
                         label = { Text(cat.title) },
                         shape = ShapePill,
                         colors = FilterChipDefaults.filterChipColors(
@@ -1193,12 +1298,14 @@ fun CategoriesScreen(
                 contentType = { "subtool_row" }
             ) { tool ->
                 Box(modifier = Modifier.padding(horizontal = 18.dp)) {
+                    val onToolClick = remember(tool, onOpenCategory) { { onOpenCategory(tool.category, tool.tabIndex) } }
+                    val onToolFav = remember(tool.id, onToggleFavorite) { { onToggleFavorite(tool.id) } }
                     SubToolRowCard(
                         tool = tool,
                         isFavorite = tool.id in favoriteSet || tool.category.route in favoriteSet,
                         showStar = true,
-                        onClick = { onOpenCategory(tool.category, tool.tabIndex) },
-                        onToggleFav = { onToggleFavorite(tool.id) }
+                        onClick = onToolClick,
+                        onToggleFav = onToolFav
                     )
                 }
             }
