@@ -13,17 +13,18 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   val phoneApk = project.hasProperty("phoneApk")
+  val fastApk = project.hasProperty("fastApk")
   defaultConfig {
     applicationId = "gr.rojkit.app"
     minSdk = 24
     targetSdk = 37
-    versionCode = 7
-    versionName = "1.6"
+    versionCode = 14
+    versionName = "2.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     ndk {
-      abiFilters += if (phoneApk) {
-        listOf("arm64-v8a", "armeabi-v7a")
+      abiFilters += if (phoneApk || fastApk) {
+        listOf("arm64-v8a")
       } else {
         listOf("arm64-v8a", "armeabi-v7a", "x86_64")
       }

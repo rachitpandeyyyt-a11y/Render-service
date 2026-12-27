@@ -200,17 +200,17 @@ fun InAppUnicodeKeyboard(
     var showSymbolsPage2 by remember { mutableStateOf(false) }
     var emojiCatIndex by remember { mutableIntStateOf(0) }
 
-    val panelBg = if (isDark) Color(0xFF100E1C) else Color(0xFFECEAF5)
-    val keyBg = if (isDark) Color(0xFF26223C) else Color.White
-    val keyBorder = if (isDark) Color(0xFF39325A) else Color(0xFFDAD5EB)
-    val specialKeyBg = if (isDark) Color(0xFF1E1A31) else Color(0xFFD7D1EA)
-    val keyFg = if (isDark) Color(0xFFF8F7FF) else Color(0xFF17132E)
+    val panelBg = if (isDark) Color(0xFF12151D) else Color(0xFFECEFF4)
+    val keyBg = if (isDark) Color(0xFF252B3B) else Color.White
+    val keyBorder = if (isDark) Color(0xFF30374A) else Color(0xFFDADFE9)
+    val specialKeyBg = if (isDark) Color(0xFF1D2230) else Color(0xFFDCE1EB)
+    val keyFg = if (isDark) Color(0xFFF1F5F9) else Color(0xFF111827)
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("in_app_unicode_keyboard"),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(20.dp),
         color = panelBg,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {

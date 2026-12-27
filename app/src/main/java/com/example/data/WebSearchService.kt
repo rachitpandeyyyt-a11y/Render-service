@@ -71,12 +71,11 @@ object WebSearchDetector {
     fun isGenericHeadlinesRequest(prompt: String): Boolean =
         genericNewsOnlyRegex.matches(prompt.trim())
 
-    fun shouldAutoSearch(prompt: String, mode: AiChatMode): Boolean {
+    fun shouldAutoSearch(prompt: String, mode: AiChatMode, forceSearch: Boolean = false): Boolean {
         val clean = prompt.trim()
         if (clean.length < 4) return false
-        if (mode == AiChatMode.WEB_SEARCH) return true
-        // Coding / writing tasks generally shouldn't trigger search unless live info is explicitly requested.
-        if (mode == AiChatMode.CODER || mode == AiChatMode.WRITER) {
+        if (forceSearch) return true
+        if (mode == AiChatMode.CODER) {
             return newsKeywordsRegex.containsMatchIn(clean) && !AiChatHelpers.isCodingRequest(clean)
         }
         if (AiChatHelpers.isCodingRequest(clean) && !isNewsQuery(clean)) return false
@@ -117,7 +116,7 @@ class WebSearchService {
         rawPrompt: String,
         recentHistory: List<ChatMessage> = emptyList(),
         serverEpochMs: Long? = null,
-        maxSources: Int = 7
+        maxSources: Int = 5
     ): WebSearchBundle = withContext(Dispatchers.IO) {
         val cleanPrompt = rawPrompt.trim()
         val query = WebSearchDetector.buildSearchQuery(cleanPrompt, recentHistory)
@@ -494,7 +493,7 @@ class WebSearchService {
             val dateStr = dateFmt.format(Date(epochMs))
             if (sources.isEmpty()) return ""
             val sb = StringBuilder()
-            sb.append("[LIVE ${if (isNews) "NEWS & WEB" else "WEB"} SEARCH RESULTS | Date: $dateStr | Query: $query]\n")
+            sb.append("[LIVE ${if (isNews) "NEWS" else "WEB"} | $dateStr | Query: $query]\n")
             for (src in sources) {
                 sb.append("[${src.index}] ${src.title}")
                 if (src.domain.isNotBlank()) sb.append(" (${src.domain}")
@@ -502,14 +501,10 @@ class WebSearchService {
                 if (src.domain.isNotBlank()) sb.append(")")
                 sb.append("\n")
                 if (src.snippet.isNotBlank()) {
-                    sb.append("    ${src.snippet.take(170)}\n")
+                    sb.append("  ${src.snippet.take(130)}\n")
                 }
             }
-            sb.append(
-                "[WEB GROUNDING INSTRUCTIONS: Answer accurately using the live search results above. " +
-                    "Cite source numbers inline like [1], [2]. Do NOT claim you lack live internet or news access. " +
-                    "Structure headlines or key facts cleanly with Markdown headings and bullet points.]"
-            )
+            sb.append("[Cite [1],[2] inline. Use live info directly cleanly & concisely.]")
             return sb.toString()
         }
     }

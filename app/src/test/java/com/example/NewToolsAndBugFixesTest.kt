@@ -257,7 +257,6 @@ class NewToolsAndBugFixesTest {
                     onSearchChange = {},
                     onOpenNotifications = {},
                     onOpenSettings = {},
-                    onOpenPremium = {},
                     onOpenChat = {},
                     onViewAllTools = {},
                     onOpenCategory = { _, _ -> }

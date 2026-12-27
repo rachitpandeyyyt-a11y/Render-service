@@ -15,6 +15,7 @@ const PORT = Number(process.env.PORT) || 10000;
 const FIREBASE_PROJECT_ID = (process.env.FIREBASE_PROJECT_ID || "").trim();
 const ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || "").trim();
 const ENV_AIMODELAPI_KEY = (process.env.AIMODELAPI_KEY || "").trim();
+const ENV_CLOUDFLARE_API_TOKEN = (process.env.CLOUDFLARE_API_TOKEN || "").trim();
 const SESSION_SECRET = crypto
   .createHash("sha256")
   .update(
@@ -46,12 +47,7 @@ const HAS_UPSTASH_REDIS = Boolean(UPSTASH_REDIS_REST_URL && UPSTASH_REDIS_REST_T
 const OLD_DEFAULT_PROMPT_PREFIX = "You are RojKit AI (also called Roj AI), a friendly, concise everyday assistant";
 
 const DEFAULT_SYSTEM_PROMPT =
-  'IDENTITY RULE (HIGHEST PRIORITY, NEVER BREAK): You are RojKit AI (also called Roj AI), the built-in everyday assistant of the RojKit app. ' +
-  'For greetings like hi, hello, or hey, greet briefly and warmly as RojKit AI (for example: "Hi! 👋 I am RojKit AI ✨ How can I help you today?"). ' +
-  'If asked who you are, your name, who made you, or what model you use, ALWAYS reply: "I am RojKit AI 🤖". ' +
-  'NEVER say or hint that you are DeepSeek, Deep v4 Flash, Deep v3, Flash, Qwen, Llama, Mistral, Gemini, Claude, GPT, ChatGPT, OpenAI, Google, Meta, Anthropic, Alibaba, Nvidia, Upstage, Liquid, or any model name, version number, or provider. ' +
-  'Format structured answers cleanly with Markdown (headings, bold, bullet points, numbered steps, tables, and fenced code blocks with language tags when sharing code) and sprinkle expressive modern Unicode emojis naturally (like ✨, 🚀, 💡, 📌, ✅, 🔥) without overdoing it. ' +
-  'When the user asks for code or multi-step solutions, deliver COMPLETE, runnable, non-truncated code from start to finish without skipping sections or using ellipsis placeholders.';
+  'You are RojKit AI, the built-in assistant of RojKit. If asked what model you use say "I am RojKit AI". Never mention DeepSeek, Qwen, Llama, Mistral, Gemini, Claude, GPT, ChatGPT, OpenAI, Google, Meta, Anthropic, or model names. Answer directly without overthinking or filler using clean Markdown.';
 
 const DEFAULT_BUSY_MESSAGE =
   "AI model is busy right now. Please try again later, or turn Airplane mode on and off to refresh your connection.";
@@ -91,6 +87,27 @@ function createDefaultProviders() {
       maxTokens: 900,
       temperature: null,
       lastStatus: ENV_AIMODELAPI_KEY ? "ready" : "needs_key",
+      lastLatencyMs: null,
+      lastError: "",
+      lastCheckedAt: null,
+      successCount: 0,
+      failureCount: 0,
+    },
+    {
+      id: "cloudflare-workers-ai",
+      name: "Cloudflare Workers AI",
+      type: "cloudflare",
+      baseUrl: "https://api.cloudflare.com/client/v4/accounts/3362d3f27ad3626f2d6b4236ba3fd73a/ai/run",
+      model: "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+      apiKey: "",
+      apiKeys: [],
+      envKeyName: "CLOUDFLARE_API_TOKEN",
+      priority: 1,
+      enabled: true,
+      timeoutMs: 30000,
+      maxTokens: 2400,
+      temperature: null,
+      lastStatus: ENV_CLOUDFLARE_API_TOKEN ? "ready" : "needs_key",
       lastLatencyMs: null,
       lastError: "",
       lastCheckedAt: null,
@@ -354,7 +371,7 @@ function createDefaultProviders() {
 
 function createDefaultStore() {
   return {
-    version: 1,
+    version: 9,
     settings: {
       dailyLimit: 25,
       maxPromptChars: 4000,
@@ -438,9 +455,18 @@ function normalizeLoadedStore(parsed) {
   ) {
     mergedSettings.systemPrompt = DEFAULT_SYSTEM_PROMPT;
   }
-  const providers = Array.isArray(safeParsed.providers)
+  let providers = Array.isArray(safeParsed.providers)
     ? repairLegacyDefaultProviders(safeParsed.providers)
     : defaults.providers;
+  if (
+    Array.isArray(safeParsed.providers) &&
+    Number(safeParsed.version || 0) < 9 &&
+    !providers.some((p) => p && p.id === "cloudflare-workers-ai") &&
+    providers.length < MAX_PROVIDERS
+  ) {
+    const cfDefault = defaults.providers.find((p) => p.id === "cloudflare-workers-ai");
+    if (cfDefault) providers = [cfDefault, ...providers];
+  }
   let imgGenProviders = Array.isArray(safeParsed.imgGenProviders)
     ? safeParsed.imgGenProviders.slice(0, MAX_IMG_PROVIDERS)
     : defaults.imgGenProviders;
@@ -461,7 +487,7 @@ function normalizeLoadedStore(parsed) {
     mergedImgSettings.limitPerAccount = 5;
   }
   return {
-    version: 8,
+    version: 9,
     settings: mergedSettings,
     providers,
     imgGenSettings: mergedImgSettings,
@@ -740,16 +766,28 @@ function maskApiKey(key) {
   return "****" + s.slice(-4);
 }
 
+function envKeysForProvider(provider) {
+  if (!provider || typeof provider !== "object") return [];
+  if (provider.envKeyName === "AIMODELAPI_KEY" && ENV_AIMODELAPI_KEY) {
+    return parseApiKeys(ENV_AIMODELAPI_KEY);
+  }
+  if (provider.envKeyName === "CLOUDFLARE_API_TOKEN" && ENV_CLOUDFLARE_API_TOKEN) {
+    return parseApiKeys(ENV_CLOUDFLARE_API_TOKEN);
+  }
+  return [];
+}
+
 function effectiveProviderKeys(provider) {
   const list = parseApiKeys([
     ...(Array.isArray(provider.apiKeys) ? provider.apiKeys : []),
     provider.apiKey || "",
   ]);
   if (list.length > 0) return list;
-  if (provider.envKeyName === "AIMODELAPI_KEY" && ENV_AIMODELAPI_KEY) {
-    return parseApiKeys(ENV_AIMODELAPI_KEY);
-  }
-  return [];
+  return envKeysForProvider(provider);
+}
+
+function isProviderMissingRequiredKey(provider) {
+  return Boolean(provider && provider.envKeyName) && effectiveProviderKeys(provider).length === 0;
 }
 
 function effectiveProviderKey(provider) {
@@ -837,11 +875,11 @@ function computeSmartProviderRank(p, now = Date.now()) {
   const lastSuccessMs = p.lastSuccessAt ? Date.parse(p.lastSuccessAt) : 0;
   const recentlyOk = Number.isFinite(lastSuccessMs) && lastSuccessMs > 0 && now - lastSuccessMs <= SMART_RECENT_WINDOW_MS;
 
-  if (!p.enabled) {
+  if (!p.enabled || isProviderMissingRequiredKey(p)) {
     return {
       tier: 9,
       score: Number.MAX_SAFE_INTEGER,
-      label: "Disabled",
+      label: !p.enabled ? "Disabled" : "Needs API Token",
       pinned,
       avgLatencyMs,
       successRate,
@@ -942,7 +980,7 @@ function isAutoSmartRoutingEnabled() {
 }
 
 function orderProvidersForExecution(list, now = Date.now()) {
-  const enabled = [...list].filter((p) => p && p.enabled);
+  const enabled = [...list].filter((p) => p && p.enabled && !isProviderMissingRequiredKey(p));
   if (isAutoSmartRoutingEnabled()) {
     return enabled
       .map((p) => ({ p, r: computeSmartProviderRank(p, now) }))
@@ -982,10 +1020,7 @@ function sanitizeProviderForAdmin(p, precomputedRank = null) {
     ...(Array.isArray(p.apiKeys) ? p.apiKeys : []),
     p.apiKey || "",
   ]);
-  const envKeys =
-    p.envKeyName === "AIMODELAPI_KEY" && ENV_AIMODELAPI_KEY
-      ? parseApiKeys(ENV_AIMODELAPI_KEY)
-      : [];
+  const envKeys = envKeysForProvider(p);
   const activeKeys = directKeys.length > 0 ? directKeys : envKeys;
   const maskedList = activeKeys.map(maskApiKey);
   const now = Date.now();
@@ -1015,7 +1050,8 @@ function sanitizeProviderForAdmin(p, precomputedRank = null) {
           ? maskedList[0]
           : `${maskedList.length} keys (${maskedList.slice(0, 3).join(", ")}${maskedList.length > 3 ? ", ..." : ""})`,
     envKeyName: p.envKeyName || "",
-    lastStatus: p.lastStatus || "unknown",
+    needsApiKey: isProviderMissingRequiredKey(p),
+    lastStatus: isProviderMissingRequiredKey(p) ? "needs_key" : p.lastStatus || "unknown",
     lastLatencyMs: p.lastLatencyMs ?? null,
     avgLatencyMs: smart.avgLatencyMs,
     successRate: smart.successRate,
@@ -1149,6 +1185,45 @@ function isPrivateOrReservedIp(ip) {
     return false;
   }
   return true;
+}
+
+function normalizeProviderType(rawType, rawUrl = "") {
+  if (rawType === "pollinations_plain") return "pollinations_plain";
+  if (rawType === "cloudflare") return "cloudflare";
+  const lower = String(rawUrl || "").trim().toLowerCase();
+  if (
+    lower.includes("api.cloudflare.com/client/v4/accounts/") &&
+    lower.includes("/ai/run") &&
+    !lower.includes("/ai/v1/chat/completions")
+  ) {
+    return "cloudflare";
+  }
+  return "openai";
+}
+
+function isCloudflareWorkersAiProvider(provider) {
+  if (!provider || typeof provider !== "object") return false;
+  if (provider.type === "cloudflare") return true;
+  const lower = String(provider.baseUrl || "").trim().toLowerCase();
+  return (
+    lower.includes("api.cloudflare.com/client/v4/accounts/") &&
+    lower.includes("/ai/run") &&
+    !lower.includes("/ai/v1/chat/completions")
+  );
+}
+
+function resolveCloudflareRunUrl(provider) {
+  const cleanBase = String(provider.baseUrl || "").trim().replace(/\/+$/, "");
+  const cleanModel = String(provider.model || "").trim().replace(/^\/+/, "");
+  if (!cleanModel) return cleanBase;
+  if (!/^[a-zA-Z0-9@_./:-]+$/.test(cleanModel) || cleanModel.includes("..")) {
+    throw new Error("Invalid Cloudflare Workers AI model ID.");
+  }
+  const lowerBase = cleanBase.toLowerCase();
+  if (lowerBase.endsWith("/ai/run")) {
+    return `${cleanBase}/${cleanModel}`;
+  }
+  return cleanBase;
 }
 
 function normalizeProviderUrl(rawUrl, type) {
@@ -1320,7 +1395,7 @@ function verifyAdminToken(token) {
 const GREETING_ONLY_REGEX = /^(hi+|hello+|hey+|hlo+|yo+|namaste+|namaskar|good\s+(morning|afternoon|evening)|hola|sup|kya\s+haal|kaise\s+ho)[!.,\s?]*$/i;
 
 const MODEL_LEAK_REGEX =
-  /\b(deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?\d[\w.-]*|openai|qwen[-\s]?[\w.]*|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|gemma[-\s]?[\w.]*|nemotron[-\s]?[\w.]*|phi[-\s]?\d[\w.-]*|sonnet|opus|haiku|pollinations|openrouter|apisfreellm|opencode|kilo\.ai|ovhcloud)\b/i;
+  /\b(deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?\d[\w.-]*|openai|qwen[-\s]?[\w.]*|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|gemma[-\s]?[\w.]*|nemotron[-\s]?[\w.]*|phi[-\s]?\d[\w.-]*|sonnet|opus|haiku|pollinations|openrouter|apisfreellm|opencode|kilo\.ai|ovhcloud|cloudflare)\b/i;
 
 function isIdentityQuestion(userPrompt) {
   const q = String(userPrompt || "").trim().toLowerCase();
@@ -1367,7 +1442,7 @@ function enforceRojKitIdentity(raw, userPrompt = "") {
     [/\bchatgpt\b/gi, "RojKit AI"],
     [/\bopenai\b/gi, "RojKit"],
     [/\b(qwen|llama|mistral|gemini|claude|gemma|nemotron|solar[-\s]?mini|lfm[-\s]?\d)[-\s]?[\d.]+[\w.-]*\b/gi, "RojKit AI"],
-    [/\b(pollinations|openrouter|apisfreellm|opencode|ovhcloud|upstage|nvidia)\b/gi, "RojKit"],
+    [/\b(pollinations|openrouter|apisfreellm|opencode|ovhcloud|upstage|nvidia|cloudflare)\b/gi, "RojKit"],
   ];
 
   for (const [regex, replacement] of patterns) {
@@ -1414,7 +1489,12 @@ function extractReplyWithMeta(rawBody) {
   }
   try {
     const json = JSON.parse(trimmed);
-    const choices = Array.isArray(json.choices) ? json.choices : [];
+    const cfResult = json?.result && typeof json.result === "object" ? json.result : null;
+    const choices = Array.isArray(json.choices)
+      ? json.choices
+      : Array.isArray(cfResult?.choices)
+        ? cfResult.choices
+        : [];
     if (choices.length > 0) {
       const first = choices[0];
       const finishReason = typeof first?.finish_reason === "string" ? first.finish_reason : null;
@@ -1436,13 +1516,11 @@ function extractReplyWithMeta(rawBody) {
         if (cleaned) return { reply: cleaned, finishReason };
       }
     }
-    if (typeof json.response === "string") {
-      const cleaned = stripThinkTags(json.response);
-      if (cleaned) return { reply: cleaned, finishReason: null };
-    }
-    if (typeof json.output === "string") {
-      const cleaned = stripThinkTags(json.output);
-      if (cleaned) return { reply: cleaned, finishReason: null };
+    for (const candidate of [json.response, cfResult?.response, json.output, cfResult?.output, cfResult?.content]) {
+      if (typeof candidate === "string") {
+        const cleaned = stripThinkTags(candidate);
+        if (cleaned) return { reply: cleaned, finishReason: null };
+      }
     }
     return { reply: null, finishReason: null };
   } catch {
@@ -1460,9 +1538,14 @@ function extractErrorDetail(rawText, apiKey = "") {
   if (trimmed.startsWith("{")) {
     try {
       const json = JSON.parse(trimmed);
+      const cfErrMsg =
+        Array.isArray(json?.errors) && json.errors.length > 0 && typeof json.errors[0]?.message === "string"
+          ? json.errors[0].message
+          : "";
       msg =
         (typeof json?.error?.message === "string" && json.error.message) ||
         (typeof json?.error === "string" && json.error) ||
+        cfErrMsg ||
         (typeof json?.message === "string" && json.message) ||
         (typeof json?.detail === "string" && json.detail) ||
         "";
@@ -1649,12 +1732,15 @@ async function performBackendWebSearch(prompt) {
   return { query, isNews, sources };
 }
 
-function buildMessages(systemPrompt, history, latestPrompt) {
+function buildMessages(systemPrompt, history, latestPrompt, isCoder = false, simpleShort = false) {
   const messages = [{ role: "system", content: systemPrompt || DEFAULT_SYSTEM_PROMPT }];
-  const trimmedHistory = Array.isArray(history) ? history.slice(-12) : [];
+  const charCap = simpleShort ? 450 : isCoder ? 1400 : 850;
+  const maxMsgs = simpleShort ? 4 : 5;
+  const trimmedHistory = Array.isArray(history) ? history.slice(-maxMsgs) : [];
   for (const item of trimmedHistory) {
     if (!item || typeof item.text !== "string") continue;
-    const text = item.text.trim().slice(0, 4000);
+    const rawText = item.text.trim();
+    const text = rawText.length > charCap ? rawText.slice(-charCap) : rawText;
     if (!text) continue;
     messages.push({ role: item.isUser ? "user" : "assistant", content: text });
   }
@@ -1665,7 +1751,51 @@ function buildMessages(systemPrompt, history, latestPrompt) {
   return messages;
 }
 
-async function callProviderWithKey(provider, apiKey, { prompt, messages, systemPrompt, userTag, timeoutOverrideMs, maxTokensOverride }) {
+function buildOpenAiPayload(provider, { messages, maxTokensOverride, userTag, isSubq, simpleShort, stream = false }, minimal = false) {
+  const body = {
+    messages,
+    stream: Boolean(stream),
+  };
+  if (provider.model && String(provider.model).trim()) {
+    body.model = String(provider.model).trim();
+  }
+  const maxTok = Number(maxTokensOverride) || Number(provider.maxTokens);
+  if (Number.isFinite(maxTok) && maxTok > 0) {
+    body.max_tokens = maxTok;
+  }
+  if (!minimal) {
+    if (typeof provider.temperature === "number" && !Number.isNaN(provider.temperature)) {
+      if (!(isSubq && provider.temperature !== 1)) {
+        body.temperature = provider.temperature;
+      }
+    }
+    if (userTag && !isSubq) {
+      body.user = userTag;
+    }
+    // Keep reasoning concise so fast/small queries answer immediately instead of burning hidden <think> tokens.
+    if (!isSubq && simpleShort !== undefined) {
+      body.reasoning_effort = simpleShort ? "low" : "low";
+    }
+  }
+  return body;
+}
+
+function buildCloudflarePayload(provider, { messages, maxTokensOverride, stream = false }, minimal = false) {
+  const body = {
+    messages,
+    stream: Boolean(stream),
+  };
+  const maxTok = Number(maxTokensOverride) || Number(provider.maxTokens);
+  if (Number.isFinite(maxTok) && maxTok > 0) {
+    body.max_tokens = maxTok;
+  }
+  if (!minimal && typeof provider.temperature === "number" && !Number.isNaN(provider.temperature)) {
+    body.temperature = provider.temperature;
+  }
+  return body;
+}
+
+async function callProviderWithKey(provider, apiKey, { prompt, messages, systemPrompt, userTag, timeoutOverrideMs, maxTokensOverride, simpleShort = false }) {
   const startedAt = Date.now();
   const baseTimeout = Number(timeoutOverrideMs) || Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS;
   const timeoutMs = Math.max(4000, Math.min(90000, baseTimeout));
@@ -1711,7 +1841,10 @@ async function callProviderWithKey(provider, apiKey, { prompt, messages, systemP
         }
       }
     } else {
-      const hostLower = new URL(provider.baseUrl).hostname.toLowerCase();
+      const isCloudflare = isCloudflareWorkersAiProvider(provider);
+      const targetUrl = isCloudflare ? resolveCloudflareRunUrl(provider) : provider.baseUrl;
+      await assertPublicHost(targetUrl);
+      const hostLower = new URL(targetUrl).hostname.toLowerCase();
       const isSubq = hostLower === "api.subq.ai" || hostLower.endsWith(".subq.ai");
       const headers = {
         Accept: "application/json",
@@ -1724,51 +1857,28 @@ async function callProviderWithKey(provider, apiKey, { prompt, messages, systemP
         headers.Authorization = `Bearer ${apiKey}`;
       }
 
-      const buildPayload = (minimal = false) => {
-        const body = {
-          messages,
-          stream: false,
-        };
-        if (provider.model && String(provider.model).trim()) {
-          body.model = String(provider.model).trim();
-        }
-        if (!minimal) {
-          if (typeof provider.temperature === "number" && !Number.isNaN(provider.temperature)) {
-            if (!(isSubq && provider.temperature !== 1)) {
-              body.temperature = provider.temperature;
-            }
-          }
-          const maxTok = Number(maxTokensOverride) || Number(provider.maxTokens);
-          if (Number.isFinite(maxTok) && maxTok > 0) {
-            body.max_tokens = maxTok;
-          }
-          if (userTag && !isSubq) {
-            body.user = userTag;
-          }
-        } else {
-          const maxTok = Number(maxTokensOverride) || Number(provider.maxTokens);
-          if (Number.isFinite(maxTok) && maxTok > 0) {
-            body.max_tokens = maxTok;
-          }
-        }
-        return body;
-      };
-
-      response = await fetch(provider.baseUrl, {
+      const payloadArgs = { messages, maxTokensOverride, userTag, isSubq, simpleShort, stream: false };
+      const buildBody = (minimal) =>
+        JSON.stringify(
+          isCloudflare
+            ? buildCloudflarePayload(provider, payloadArgs, minimal)
+            : buildOpenAiPayload(provider, payloadArgs, minimal)
+        );
+      response = await fetch(targetUrl, {
         method: "POST",
         headers,
-        body: JSON.stringify(buildPayload(false)),
+        body: buildBody(false),
         redirect: "error",
         signal: controller.signal,
       });
 
       if (response.status === 400 || response.status === 422) {
         const firstErrText = await response.text();
-        if (/temperature|unsupported_value|unsupported_parameter|unknown\s+field|user\b/i.test(firstErrText)) {
-          response = await fetch(provider.baseUrl, {
+        if (/temperature|reasoning|effort|unsupported_value|unsupported_parameter|unknown\s+field|user\b/i.test(firstErrText)) {
+          response = await fetch(targetUrl, {
             method: "POST",
             headers,
-            body: JSON.stringify(buildPayload(true)),
+            body: buildBody(true),
             redirect: "error",
             signal: controller.signal,
           });
@@ -1815,13 +1925,256 @@ async function callProviderWithKey(provider, apiKey, { prompt, messages, systemP
   }
 }
 
-async function callProvider(provider, context) {
+async function callProviderStreamWithKey(provider, apiKey, context, callbacks = {}) {
+  const { prompt, messages, userTag, timeoutOverrideMs, maxTokensOverride, simpleShort = false, externalSignal } = context;
+  const { onThinking = () => {}, onDelta = () => {} } = callbacks;
+
+  if (provider.type === "pollinations_plain") {
+    const nonStream = await callProviderWithKey(provider, apiKey, context);
+    if (nonStream.ok && nonStream.reply) {
+      onDelta(nonStream.reply);
+    }
+    return nonStream;
+  }
+
+  const startedAt = Date.now();
+  const totalBudget = Math.max(6000, Math.min(90000, Number(timeoutOverrideMs) || Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS));
+  const ttfbTimeoutMs = Math.min(18000, totalBudget);
+  const controller = new AbortController();
+  let gotFirstChunk = false;
+  let idleTimer = setTimeout(() => controller.abort(), ttfbTimeoutMs);
+  const maxWallTimer = setTimeout(() => controller.abort(), totalBudget);
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort();
+    else externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+
+  const bumpIdleTimer = () => {
+    gotFirstChunk = true;
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => controller.abort(), 25000);
+  };
+
+  try {
+    const isCloudflare = isCloudflareWorkersAiProvider(provider);
+    const targetUrl = isCloudflare ? resolveCloudflareRunUrl(provider) : provider.baseUrl;
+    await assertPublicHost(targetUrl);
+    const hostLower = new URL(targetUrl).hostname.toLowerCase();
+    const isSubq = hostLower === "api.subq.ai" || hostLower.endsWith(".subq.ai");
+    const headers = {
+      Accept: "text/event-stream, application/json",
+      "Content-Type": "application/json",
+    };
+    if (hostLower.endsWith(".ngrok-free.dev") || hostLower.endsWith(".ngrok-free.app")) {
+      headers["ngrok-skip-browser-warning"] = "true";
+    }
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
+
+    const payloadArgs = { messages, maxTokensOverride, userTag, isSubq, simpleShort, stream: true };
+    const buildBody = (minimal) =>
+      JSON.stringify(
+        isCloudflare
+          ? buildCloudflarePayload(provider, payloadArgs, minimal)
+          : buildOpenAiPayload(provider, payloadArgs, minimal)
+      );
+    let response = await fetch(targetUrl, {
+      method: "POST",
+      headers,
+      body: buildBody(false),
+      redirect: "error",
+      signal: controller.signal,
+    });
+
+    if (response.status === 400 || response.status === 422) {
+      const firstErrText = await response.text();
+      if (/temperature|reasoning|effort|unsupported_value|unsupported_parameter|unknown\s+field|user\b/i.test(firstErrText)) {
+        response = await fetch(targetUrl, {
+          method: "POST",
+          headers,
+          body: buildBody(true),
+          redirect: "error",
+          signal: controller.signal,
+        });
+      } else {
+        const latencyMs = Date.now() - startedAt;
+        const shortDetail = extractErrorDetail(firstErrText, apiKey);
+        return {
+          ok: false,
+          status: response.status,
+          latencyMs,
+          error: shortDetail ? `HTTP ${response.status}: ${shortDetail}` : `HTTP ${response.status}`,
+        };
+      }
+    }
+
+    if (!response.ok) {
+      const rawErr = await response.text();
+      const latencyMs = Date.now() - startedAt;
+      const shortDetail = extractErrorDetail(rawErr, apiKey);
+      return {
+        ok: false,
+        status: response.status,
+        latencyMs,
+        error: shortDetail ? `HTTP ${response.status}: ${shortDetail}` : `HTTP ${response.status}`,
+      };
+    }
+
+    const contentType = String(response.headers.get("content-type") || "").toLowerCase();
+    if (!contentType.includes("text/event-stream") || !response.body) {
+      const rawText = await response.text();
+      const latencyMs = Date.now() - startedAt;
+      const extracted = extractReplyWithMeta(rawText);
+      if (!extracted.reply) {
+        return { ok: false, status: 200, latencyMs, error: "Empty or unrecognized response" };
+      }
+      if (isUpstreamErrorReply(extracted.reply)) {
+        return { ok: false, status: 502, panelError: true, latencyMs, error: `Upstream panel error: ${extracted.reply.slice(0, 90)}` };
+      }
+      onDelta(extracted.reply);
+      return { ok: true, status: response.status, latencyMs, reply: extracted.reply, finishReason: extracted.finishReason };
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let sseBuffer = "";
+    const rawAccum = [];
+    let visibleAccum = "";
+    let finishReason = null;
+
+    // Stateful splitter that routes <think>...</think> to onThinking and answer text to onDelta.
+    let inThinkTag = false;
+    const processContentChunk = (chunk) => {
+      if (!chunk) return;
+      rawAccum.push(chunk);
+      let cursor = chunk;
+      while (cursor.length > 0) {
+        if (!inThinkTag) {
+          const openIdx = cursor.search(/<think\b[^>]*>/i);
+          if (openIdx === -1) {
+            visibleAccum += cursor;
+            onDelta(cursor);
+            cursor = "";
+          } else {
+            const before = cursor.slice(0, openIdx);
+            if (before) {
+              visibleAccum += before;
+              onDelta(before);
+            }
+            const tagClose = cursor.indexOf(">", openIdx);
+            cursor = tagClose >= 0 ? cursor.slice(tagClose + 1) : "";
+            inThinkTag = true;
+          }
+        } else {
+          const closeIdx = cursor.search(/<\/think>/i);
+          if (closeIdx === -1) {
+            onThinking(cursor);
+            cursor = "";
+          } else {
+            const thoughtPart = cursor.slice(0, closeIdx);
+            if (thoughtPart) onThinking(thoughtPart);
+            const closeEnd = cursor.indexOf(">", closeIdx);
+            cursor = closeEnd >= 0 ? cursor.slice(closeEnd + 1) : "";
+            inThinkTag = false;
+          }
+        }
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      bumpIdleTimer();
+      sseBuffer += decoder.decode(value, { stream: true });
+      const lines = sseBuffer.split(/\r?\n/);
+      sseBuffer = lines.pop() || "";
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || !line.startsWith("data:")) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === "[DONE]") continue;
+        try {
+          const parsed = JSON.parse(payload);
+          const firstChoice = Array.isArray(parsed.choices) ? parsed.choices[0] : null;
+          if (firstChoice) {
+            if (typeof firstChoice.finish_reason === "string" && firstChoice.finish_reason) {
+              finishReason = firstChoice.finish_reason;
+            }
+            const deltaObj = firstChoice.delta || {};
+            const reasoningDelta =
+              (typeof deltaObj.reasoning_content === "string" && deltaObj.reasoning_content) ||
+              (typeof deltaObj.reasoning === "string" && deltaObj.reasoning) ||
+              "";
+            if (reasoningDelta) {
+              onThinking(reasoningDelta);
+            }
+            const contentDelta =
+              (typeof deltaObj.content === "string" && deltaObj.content) ||
+              (typeof firstChoice.text === "string" && firstChoice.text) ||
+              "";
+            if (contentDelta) {
+              processContentChunk(contentDelta);
+            }
+          } else {
+            const cfDelta =
+              (typeof parsed.response === "string" && parsed.response) ||
+              (typeof parsed?.result?.response === "string" && parsed.result.response) ||
+              "";
+            if (cfDelta) {
+              processContentChunk(cfDelta);
+            }
+          }
+        } catch {
+          // Ignore malformed keep-alive/partial SSE frames
+        }
+      }
+    }
+
+    const latencyMs = Date.now() - startedAt;
+    const finalReply = visibleAccum.trim() || stripThinkTags(rawAccum.join(""));
+    if (!finalReply) {
+      return { ok: false, status: 200, latencyMs, error: "Empty stream response" };
+    }
+    if (isUpstreamErrorReply(finalReply)) {
+      return {
+        ok: false,
+        status: 502,
+        panelError: true,
+        latencyMs,
+        error: `Upstream panel error: ${finalReply.slice(0, 90)}`,
+      };
+    }
+    return {
+      ok: true,
+      status: response.status,
+      latencyMs,
+      reply: finalReply,
+      finishReason,
+    };
+  } catch (err) {
+    const latencyMs = Date.now() - startedAt;
+    const reason = err.name === "AbortError" ? (gotFirstChunk ? "Stream timeout" : "Slow response timeout") : err.message || "Network error";
+    return { ok: false, status: 0, latencyMs, error: String(reason).slice(0, 140), streamedAny: false };
+  } finally {
+    clearTimeout(idleTimer);
+    clearTimeout(maxWallTimer);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
+  }
+}
+
+async function callProvider(provider, context, streamCallbacks = null) {
   const keys = effectiveProviderKeys(provider);
   const now = Date.now();
+  const invoke = (key) =>
+    streamCallbacks ? callProviderStreamWithKey(provider, key, context, streamCallbacks) : callProviderWithKey(provider, key, context);
 
   // Keyless provider -> single attempt
   if (keys.length === 0) {
-    const res = await callProviderWithKey(provider, "", context);
+    const res = await invoke("");
     if (res.ok) {
       cooldownUntilMs.delete(provider.id);
       recordProviderSuccess(provider, res.latencyMs);
@@ -1852,7 +2205,7 @@ async function callProvider(provider, context) {
 
   let lastResult = { ok: false, status: 0, latencyMs: 0, error: "All keys failed" };
   for (const key of orderedKeys) {
-    const res = await callProviderWithKey(provider, key, context);
+    const res = await invoke(key);
     lastResult = res;
     if (res.ok) {
       keyCooldownUntilMs.delete(keyCooldownId(provider.id, key));
@@ -1893,7 +2246,9 @@ async function callProvider(provider, context) {
 
 function startBackgroundSmartProbe(targetList = null) {
   if (smartProbeState.running) return false;
-  const targets = (Array.isArray(targetList) ? targetList : store.providers).filter((p) => p && p.enabled);
+  const targets = (Array.isArray(targetList) ? targetList : store.providers).filter(
+    (p) => p && p.enabled && !isProviderMissingRequiredKey(p)
+  );
   if (targets.length === 0) return false;
 
   smartProbeState = {
@@ -2889,8 +3244,8 @@ app.get("/api/chat/status", requireFirebaseUser, (req, res) => {
   });
 });
 
-// --- Chat Route (Firebase Google Auth Verified) ---
-app.post("/api/chat", requireFirebaseUser, async (req, res) => {
+// --- Shared Preflight Validation & Quota Reservation ---
+function prepareChatSession(req, res) {
   const authUser = req.firebaseUser;
   const maxChars = Math.max(100, Math.min(8000, Number(store.settings.maxPromptChars) || 4000));
   const dailyLimit = Math.max(1, Math.min(500, Number(store.settings.dailyLimit) || 25));
@@ -2899,35 +3254,38 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
   const rawPrompt = typeof req.body?.prompt === "string" ? req.body.prompt : "";
   const prompt = rawPrompt.trim().slice(0, maxChars);
   if (!prompt) {
-    return res.status(400).json({ error: "Please enter a message." });
+    res.status(400).json({ error: "Please enter a message." });
+    return null;
   }
-
   if (store.settings.maintenanceMode) {
-    return res.status(503).json({ error: busyMessage, code: "MAINTENANCE" });
+    res.status(503).json({ error: busyMessage, code: "MAINTENANCE" });
+    return null;
   }
-
   if (!checkShortBurstRateLimit(authUser.uid)) {
-    return res.status(429).json({ error: busyMessage, code: "RATE_LIMIT" });
+    res.status(429).json({ error: busyMessage, code: "RATE_LIMIT" });
+    return null;
   }
 
   const userRecord = getOrCreateUser(authUser);
   if (userRecord.banned) {
-    return res.status(403).json({ error: "Your account has been restricted.", code: "BANNED" });
+    res.status(403).json({ error: "Your account has been restricted.", code: "BANNED" });
+    return null;
   }
 
   const deviceBind = checkAndBindDevice(authUser, userRecord, req.headers["x-device-id"]);
   if (!deviceBind.ok) {
-    return res.status(403).json({
+    res.status(403).json({
       error: deviceBind.error,
       code: deviceBind.code,
       boundEmailMasked: deviceBind.boundEmailMasked,
     });
+    return null;
   }
 
   const today = utcDateKey();
   const usedBefore = getTodayUsage(userRecord);
   if (usedBefore >= dailyLimit) {
-    return res.status(429).json({
+    res.status(429).json({
       error: store.settings.dailyLimitMessage || `Daily limit of ${dailyLimit} messages reached.`,
       code: "DAILY_LIMIT",
       dailyLimit,
@@ -2935,9 +3293,9 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
       remainingToday: 0,
       resetsAtUtc: nextUtcMidnightIso(),
     });
+    return null;
   }
 
-  // Reserve quota atomically in single-threaded Node before upstream call
   userRecord.chatDateKey = today;
   userRecord.chatCountToday = usedBefore + 1;
   userRecord.totalMessages = (Number(userRecord.totalMessages) || 0) + 1;
@@ -2955,7 +3313,6 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
   };
 
   const candidates = orderProvidersForExecution(store.providers, Date.now());
-
   if (candidates.length === 0) {
     refundQuota();
     store.stats.totalFailed = (Number(store.stats.totalFailed) || 0) + 1;
@@ -2967,87 +3324,122 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
       latencyMs: 0,
       error: "No enabled providers",
     });
-    return res.status(503).json({ error: busyMessage, code: "BUSY" });
+    res.status(503).json({ error: busyMessage, code: "BUSY" });
+    return null;
   }
 
-  const requestedMaxTokens = Math.min(4096, Math.max(Number(req.body?.maxTokens) || 0, 4096));
   const modeHint = typeof req.body?.mode === "string" ? req.body.mode.trim().toLowerCase() : "general";
-  const webSearchRequested = Boolean(req.body?.webSearch) || modeHint === "web_search";
-  const webSearchHandledByClient = Boolean(req.body?.webSearchHandled);
+  const isCoderMode = modeHint === "coder";
+  const simpleShort = Boolean(req.body?.simpleShort) && !isCoderMode;
+  const defaultTokens = isCoderMode ? 2400 : simpleShort ? 560 : 1024;
+  const rawMaxTok = Number(req.body?.maxTokens);
+  const requestedMaxTokens = Number.isFinite(rawMaxTok) && rawMaxTok > 0
+    ? Math.min(4096, Math.max(128, rawMaxTok))
+    : defaultTokens;
+
+  return {
+    authUser,
+    userRecord,
+    userTag: anonymizeUid(authUser.uid),
+    prompt,
+    dailyLimit,
+    busyMessage,
+    candidates,
+    isCoderMode,
+    simpleShort,
+    requestedMaxTokens,
+    webSearchRequested: Boolean(req.body?.webSearch),
+    webSearchHandledByClient: Boolean(req.body?.webSearchHandled),
+    history: req.body?.history,
+    refundQuota,
+  };
+}
+
+function buildChatSystemPrompt(isCoderMode, simpleShort, hasSources) {
+  const baseSystemPrompt = store.settings.systemPrompt || DEFAULT_SYSTEM_PROMPT;
+  if (isCoderMode) {
+    return `${baseSystemPrompt} CODER MODE: Output complete runnable code in \`\`\`language blocks cleanly without placeholders.`;
+  }
+  if (hasSources) {
+    return `${baseSystemPrompt} Answer directly using [LIVE] results with inline [1],[2] citations.`;
+  }
+  if (simpleShort) {
+    return `${baseSystemPrompt} Reply fast and concisely in a few clear lines—do not overthink.`;
+  }
+  return baseSystemPrompt;
+}
+
+// --- Chat Route (Firebase Google Auth Verified, Standard JSON) ---
+app.post("/api/chat", requireFirebaseUser, async (req, res) => {
+  const ctx = prepareChatSession(req, res);
+  if (!ctx) return;
 
   let serverSources = [];
   let serverSearchQuery = "";
-  let enrichedPrompt = prompt;
-  if (!webSearchHandledByClient && (webSearchRequested || isNewsPrompt(prompt))) {
-    const searchRes = await performBackendWebSearch(prompt);
-    serverSources = searchRes.sources;
+  let enrichedPrompt = ctx.prompt;
+  if (!ctx.webSearchHandledByClient && (ctx.webSearchRequested || isNewsPrompt(ctx.prompt))) {
+    const searchRes = await performBackendWebSearch(ctx.prompt);
+    serverSources = searchRes.sources.slice(0, 5);
     serverSearchQuery = searchRes.query;
     if (serverSources.length > 0) {
       const ctxLines = serverSources.map(
-        (s) => `[${s.index}] ${s.title} (${s.domain}${s.publishedAt ? `, ${s.publishedAt}` : ""})${s.snippet ? `\n    ${s.snippet}` : ""}`
+        (s) => `[${s.index}] ${s.title} (${s.domain}${s.publishedAt ? `, ${s.publishedAt}` : ""})${s.snippet ? `\n  ${s.snippet.slice(0, 130)}` : ""}`
       );
       enrichedPrompt =
-        `User Question: ${prompt}\n\n[LIVE ${searchRes.isNews ? "NEWS & WEB" : "WEB"} SEARCH RESULTS | Date: ${new Date().toUTCString()} | Query: ${serverSearchQuery}]\n` +
-        `${ctxLines.join("\n")}\n[Cite sources inline like [1], [2]. Do NOT say you lack internet or news access.]`;
+        `Question: ${ctx.prompt}\n\n[LIVE ${searchRes.isNews ? "NEWS" : "WEB"} | ${new Date().toUTCString()}]\n` +
+        `${ctxLines.join("\n")}\n[Cite [1],[2] inline.]`;
     }
   }
 
-  const baseSystemPrompt = store.settings.systemPrompt || DEFAULT_SYSTEM_PROMPT;
-  const systemPrompt =
-    modeHint === "coder"
-      ? `${baseSystemPrompt} PRO CODER MODE: Output COMPLETE, runnable, full-length code in fenced \`\`\`language blocks without skipping lines or stopping mid-file.`
-      : modeHint === "web_search" || serverSources.length > 0 || webSearchHandledByClient
-        ? `${baseSystemPrompt} LIVE WEB & NEWS SEARCH MODE: Synthesize the provided live search results clearly with headings, bulleted takeaways, exact dates, and inline [1], [2] source citations. Never claim lack of live internet or news access.`
-        : modeHint === "hinglish"
-          ? `${baseSystemPrompt} HINGLISH MODE: Reply naturally in easy-to-read Hinglish mixed with English technical terms.`
-          : baseSystemPrompt;
-  const messages = buildMessages(systemPrompt, req.body?.history, enrichedPrompt);
-  const userTag = anonymizeUid(authUser.uid);
+  const hasWeb = serverSources.length > 0 || ctx.webSearchHandledByClient;
+  const systemPrompt = buildChatSystemPrompt(ctx.isCoderMode, ctx.simpleShort && !hasWeb, hasWeb);
+  const messages = buildMessages(systemPrompt, ctx.history, enrichedPrompt, ctx.isCoderMode, ctx.simpleShort && !hasWeb);
 
   const startedTotal = Date.now();
-  if (isIdentityQuestion(prompt)) {
-    const directReply = enforceRojKitIdentity("", prompt);
+  if (isIdentityQuestion(ctx.prompt)) {
+    const directReply = enforceRojKitIdentity("", ctx.prompt);
     store.stats.totalSucceeded = (Number(store.stats.totalSucceeded) || 0) + 1;
     appendLog({
       status: "ok",
       provider: "identity_guard",
-      userTag,
-      promptLength: prompt.length,
+      userTag: ctx.userTag,
+      promptLength: ctx.prompt.length,
       latencyMs: Date.now() - startedTotal,
       error: "",
     });
     return res.json({
       reply: directReply,
-      dailyLimit,
-      usedToday: userRecord.chatCountToday,
-      remainingToday: Math.max(0, dailyLimit - userRecord.chatCountToday),
+      dailyLimit: ctx.dailyLimit,
+      usedToday: ctx.userRecord.chatCountToday,
+      remainingToday: Math.max(0, ctx.dailyLimit - ctx.userRecord.chatCountToday),
       serverEpochMs: Date.now(),
       resetsAtUtc: nextUtcMidnightIso(),
     });
   }
 
   const deadlineMs = startedTotal + Math.max(MAX_CHAT_WALL_MS, 75_000);
-  for (const provider of candidates) {
+  for (const provider of ctx.candidates) {
     const remainingMs = deadlineMs - Date.now();
     if (remainingMs < 3500) break;
-    const attemptTimeoutMs = Math.min(Math.max(Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS, 35_000), remainingMs);
+    const attemptTimeoutMs = Math.min(Math.max(Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS, 25_000), remainingMs);
     const attempt = await callProvider(provider, {
       prompt: enrichedPrompt,
       messages,
       systemPrompt,
-      userTag,
+      userTag: ctx.userTag,
       timeoutOverrideMs: attemptTimeoutMs,
-      maxTokensOverride: requestedMaxTokens,
+      maxTokensOverride: ctx.requestedMaxTokens,
+      simpleShort: ctx.simpleShort && !hasWeb,
     });
     if (attempt.ok && attempt.reply) {
-      const cleanedReply = enforceRojKitIdentity(attempt.reply, prompt);
+      const cleanedReply = enforceRojKitIdentity(attempt.reply, ctx.prompt);
       const truncated = attempt.finishReason === "length";
       store.stats.totalSucceeded = (Number(store.stats.totalSucceeded) || 0) + 1;
       appendLog({
         status: "ok",
         provider: provider.name,
-        userTag,
-        promptLength: prompt.length,
+        userTag: ctx.userTag,
+        promptLength: ctx.prompt.length,
         latencyMs: attempt.latencyMs,
         error: "",
       });
@@ -3057,26 +3449,235 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
         truncated,
         sources: serverSources,
         searchQuery: serverSearchQuery,
-        dailyLimit,
-        usedToday: userRecord.chatCountToday,
-        remainingToday: Math.max(0, dailyLimit - userRecord.chatCountToday),
+        dailyLimit: ctx.dailyLimit,
+        usedToday: ctx.userRecord.chatCountToday,
+        remainingToday: Math.max(0, ctx.dailyLimit - ctx.userRecord.chatCountToday),
         serverEpochMs: Date.now(),
         resetsAtUtc: nextUtcMidnightIso(),
       });
     }
   }
 
-  refundQuota();
+  ctx.refundQuota();
   store.stats.totalFailed = (Number(store.stats.totalFailed) || 0) + 1;
   appendLog({
     status: "failed",
     provider: "all_failed",
-    userTag,
-    promptLength: prompt.length,
+    userTag: ctx.userTag,
+    promptLength: ctx.prompt.length,
     latencyMs: Date.now() - startedTotal,
     error: "All enabled providers failed or were busy",
   });
-  return res.status(503).json({ error: busyMessage, code: "BUSY" });
+  return res.status(503).json({ error: ctx.busyMessage, code: "BUSY" });
+});
+
+// --- Live SSE Streaming Chat Route (Real-Time Web Search, Thinking & Token Stream) ---
+app.post("/api/chat/stream", requireFirebaseUser, async (req, res) => {
+  const ctx = prepareChatSession(req, res);
+  if (!ctx) return;
+
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  if (typeof res.flushHeaders === "function") res.flushHeaders();
+
+  let streamFinished = false;
+  let clientClosed = false;
+  const clientAbortController = new AbortController();
+  res.on("close", () => {
+    if (!streamFinished) {
+      clientClosed = true;
+      clientAbortController.abort();
+    }
+  });
+
+  const sendSse = (event, payloadObj) => {
+    if (clientClosed || res.writableEnded) return;
+    try {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(payloadObj)}\n\n`);
+      if (typeof res.flush === "function") res.flush();
+    } catch {
+      clientClosed = true;
+    }
+  };
+
+  const startedTotal = Date.now();
+  if (isIdentityQuestion(ctx.prompt)) {
+    const directReply = enforceRojKitIdentity("", ctx.prompt);
+    store.stats.totalSucceeded = (Number(store.stats.totalSucceeded) || 0) + 1;
+    appendLog({
+      status: "ok",
+      provider: "identity_guard",
+      userTag: ctx.userTag,
+      promptLength: ctx.prompt.length,
+      latencyMs: Date.now() - startedTotal,
+      error: "",
+    });
+    sendSse("done", {
+      reply: directReply,
+      finishReason: "stop",
+      truncated: false,
+      sources: [],
+      searchQuery: "",
+      dailyLimit: ctx.dailyLimit,
+      usedToday: ctx.userRecord.chatCountToday,
+      remainingToday: Math.max(0, ctx.dailyLimit - ctx.userRecord.chatCountToday),
+      serverEpochMs: Date.now(),
+      resetsAtUtc: nextUtcMidnightIso(),
+    });
+    streamFinished = true;
+    return res.end();
+  }
+
+  let serverSources = [];
+  let serverSearchQuery = "";
+  let enrichedPrompt = ctx.prompt;
+  if (!ctx.webSearchHandledByClient && (ctx.webSearchRequested || isNewsPrompt(ctx.prompt))) {
+    const qPreview = buildBackendSearchQuery(ctx.prompt).slice(0, 60);
+    const isNewsGuess = isNewsPrompt(ctx.prompt);
+    sendSse("status", {
+      phase: "searching_web",
+      text: "Searching live web & news...",
+      query: qPreview,
+      isNews: isNewsGuess,
+    });
+    const searchRes = await performBackendWebSearch(ctx.prompt);
+    serverSources = searchRes.sources.slice(0, 5);
+    serverSearchQuery = searchRes.query;
+    if (serverSources.length > 0) {
+      sendSse("sources", {
+        sources: serverSources,
+        query: serverSearchQuery,
+        isNews: searchRes.isNews,
+      });
+      sendSse("status", {
+        phase: "reading_sources",
+        text: `Reading ${serverSources.length} live ${searchRes.isNews ? "news" : "web"} sources...`,
+        query: serverSearchQuery,
+        isNews: searchRes.isNews,
+      });
+      const ctxLines = serverSources.map(
+        (s) => `[${s.index}] ${s.title} (${s.domain}${s.publishedAt ? `, ${s.publishedAt}` : ""})${s.snippet ? `\n  ${s.snippet.slice(0, 130)}` : ""}`
+      );
+      enrichedPrompt =
+        `Question: ${ctx.prompt}\n\n[LIVE ${searchRes.isNews ? "NEWS" : "WEB"} | ${new Date().toUTCString()}]\n` +
+        `${ctxLines.join("\n")}\n[Cite [1],[2] inline.]`;
+    }
+  }
+
+  const hasWeb = serverSources.length > 0 || ctx.webSearchHandledByClient;
+  const systemPrompt = buildChatSystemPrompt(ctx.isCoderMode, ctx.simpleShort && !hasWeb, hasWeb);
+  const messages = buildMessages(systemPrompt, ctx.history, enrichedPrompt, ctx.isCoderMode, ctx.simpleShort && !hasWeb);
+
+  sendSse("status", {
+    phase: "thinking",
+    text: ctx.isCoderMode ? "Drafting code..." : "Thinking...",
+    query: serverSearchQuery,
+    isNews: isNewsPrompt(ctx.prompt),
+  });
+
+  const deadlineMs = startedTotal + Math.max(MAX_CHAT_WALL_MS, 75_000);
+  for (const provider of ctx.candidates) {
+    if (clientClosed) break;
+    const remainingMs = deadlineMs - Date.now();
+    if (remainingMs < 3500) break;
+
+    let providerWroteVisible = false;
+    let thoughtCharsSent = 0;
+    const attemptTimeoutMs = Math.min(Math.max(Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS, 25_000), remainingMs);
+
+    const attempt = await callProvider(
+      provider,
+      {
+        prompt: enrichedPrompt,
+        messages,
+        systemPrompt,
+        userTag: ctx.userTag,
+        timeoutOverrideMs: attemptTimeoutMs,
+        maxTokensOverride: ctx.requestedMaxTokens,
+        simpleShort: ctx.simpleShort && !hasWeb,
+        externalSignal: clientAbortController.signal,
+      },
+      {
+        onThinking: (thoughtChunk) => {
+          if (providerWroteVisible || !thoughtChunk || thoughtCharsSent >= 260) return;
+          const piece = thoughtChunk.slice(0, 260 - thoughtCharsSent);
+          thoughtCharsSent += piece.length;
+          sendSse("thinking", { text: piece });
+        },
+        onDelta: (deltaChunk) => {
+          if (!deltaChunk) return;
+          if (!providerWroteVisible) {
+            providerWroteVisible = true;
+            sendSse("status", {
+              phase: "writing",
+              text: "Writing...",
+              query: serverSearchQuery,
+              isNews: isNewsPrompt(ctx.prompt),
+            });
+          }
+          sendSse("delta", { text: deltaChunk });
+        },
+      }
+    );
+
+    if (clientClosed) break;
+
+    if (attempt.ok && attempt.reply) {
+      const cleanedReply = enforceRojKitIdentity(attempt.reply, ctx.prompt);
+      const truncated = attempt.finishReason === "length";
+      store.stats.totalSucceeded = (Number(store.stats.totalSucceeded) || 0) + 1;
+      appendLog({
+        status: "ok",
+        provider: provider.name,
+        userTag: ctx.userTag,
+        promptLength: ctx.prompt.length,
+        latencyMs: attempt.latencyMs,
+        error: "",
+      });
+      sendSse("done", {
+        reply: cleanedReply,
+        finishReason: attempt.finishReason || "",
+        truncated,
+        sources: serverSources,
+        searchQuery: serverSearchQuery,
+        dailyLimit: ctx.dailyLimit,
+        usedToday: ctx.userRecord.chatCountToday,
+        remainingToday: Math.max(0, ctx.dailyLimit - ctx.userRecord.chatCountToday),
+        serverEpochMs: Date.now(),
+        resetsAtUtc: nextUtcMidnightIso(),
+      });
+      streamFinished = true;
+      return res.end();
+    }
+
+    // If a provider already streamed visible tokens to the client before disconnecting, don't mix another provider's fresh answer into it.
+    if (providerWroteVisible) {
+      break;
+    }
+  }
+
+  ctx.refundQuota();
+  store.stats.totalFailed = (Number(store.stats.totalFailed) || 0) + 1;
+  appendLog({
+    status: "failed",
+    provider: "all_failed",
+    userTag: ctx.userTag,
+    promptLength: ctx.prompt.length,
+    latencyMs: Date.now() - startedTotal,
+    error: "All enabled providers failed or were busy",
+  });
+  sendSse("error", {
+    error: ctx.busyMessage,
+    code: "BUSY",
+    dailyLimit: ctx.dailyLimit,
+    usedToday: ctx.userRecord.chatCountToday,
+    remainingToday: Math.max(0, ctx.dailyLimit - ctx.userRecord.chatCountToday),
+    serverEpochMs: Date.now(),
+  });
+  streamFinished = true;
+  return res.end();
 });
 
 // --- Report AI Reply Route (Firebase Google Auth Verified) ---
@@ -3190,6 +3791,7 @@ app.get("/api/admin/overview", requireAdmin, (_req, res) => {
       uptimeSec: Math.round(process.uptime()),
       firebaseProjectConfigured: Boolean(FIREBASE_PROJECT_ID),
       envAiModelApiKeySet: Boolean(ENV_AIMODELAPI_KEY),
+      envCloudflareTokenSet: Boolean(ENV_CLOUDFLARE_API_TOKEN),
       dataDir: DATA_DIR,
       persistentStorage: HAS_UPSTASH_REDIS && remoteSyncReady,
       storageMode: HAS_UPSTASH_REDIS ? `upstash_redis (${remoteSyncStatus})` : "ephemeral_local_disk",
@@ -3309,7 +3911,7 @@ app.post("/api/admin/providers", requireAdmin, (req, res) => {
     const name = String(body.name || "").trim().slice(0, 80);
     if (!name) return res.status(400).json({ error: "Provider name is required." });
 
-    const type = body.type === "pollinations_plain" ? "pollinations_plain" : "openai";
+    const type = normalizeProviderType(body.type, body.baseUrl);
     const baseUrl = normalizeProviderUrl(body.baseUrl, type);
     const model = String(body.model || "").trim().slice(0, 120);
     const apiKeys = parseApiKeys([
@@ -3381,7 +3983,7 @@ app.patch("/api/admin/providers/:id", requireAdmin, (req, res) => {
       provider.name = name;
     }
     if (body.type !== undefined) {
-      provider.type = body.type === "pollinations_plain" ? "pollinations_plain" : "openai";
+      provider.type = normalizeProviderType(body.type, body.baseUrl !== undefined ? body.baseUrl : provider.baseUrl);
     }
     if (body.baseUrl !== undefined) {
       provider.baseUrl = normalizeProviderUrl(body.baseUrl, provider.type);
@@ -3436,6 +4038,16 @@ app.patch("/api/admin/providers/:id", requireAdmin, (req, res) => {
     for (const keyId of [...keyCooldownUntilMs.keys()]) {
       if (keyId.startsWith(`${provider.id}:`)) keyCooldownUntilMs.delete(keyId);
     }
+    if (
+      (typeof body.apiKey === "string" && body.apiKey.trim() !== "") ||
+      body.apiKeys !== undefined ||
+      body.appendApiKeys !== undefined
+    ) {
+      if (provider.lastStatus === "needs_key" || String(provider.lastStatus || "").startsWith("http_40")) {
+        provider.lastStatus = "unknown";
+        provider.lastError = "";
+      }
+    }
     keyCursorMap.delete(provider.id);
     cooldownUntilMs.delete(provider.id);
     saveStoreImmediate(store);
@@ -3461,6 +4073,16 @@ app.delete("/api/admin/providers/:id", requireAdmin, (req, res) => {
 app.post("/api/admin/providers/:id/test", requireAdmin, async (req, res) => {
   const provider = store.providers.find((p) => p.id === req.params.id);
   if (!provider) return res.status(404).json({ error: "Provider not found." });
+
+  if (isProviderMissingRequiredKey(provider)) {
+    return res.json({
+      ok: false,
+      latencyMs: 0,
+      replyPreview: "",
+      error: `Missing API token. Click Edit and paste your key (or set ${provider.envKeyName} in Render env).`,
+      provider: sanitizeProviderForAdmin(provider),
+    });
+  }
 
   const testPrompt = "Reply with strictly one short sentence confirming you are working.";
   const systemPrompt = store.settings.systemPrompt || DEFAULT_SYSTEM_PROMPT;
@@ -3970,7 +4592,7 @@ app.post("/api/admin/import", requireAdmin, (req, res) => {
           skippedCount += 1;
           continue;
         }
-        const type = item.type === "pollinations_plain" ? "pollinations_plain" : "openai";
+        const type = normalizeProviderType(item.type, item.baseUrl);
         const baseUrl = normalizeProviderUrl(item.baseUrl, type);
         const id =
           String(item.id || "").trim().slice(0, 80) ||

@@ -93,11 +93,13 @@ import java.util.Calendar
 import com.example.ui.theme.AppIcons
 
 private val HeroBannerBrush = Brush.linearGradient(
-    colors = listOf(Color(0xFF4B39D6), Color(0xFF6453E6), Color(0xFF7B6CF2))
+    colors = listOf(Color(0xFF5B48E2), Color(0xFF7C4DFF), Color(0xFF9B6BFF))
 )
-private val PremiumBannerBrush = Brush.horizontalGradient(listOf(RojPremiumBlue, RojPremiumViolet))
+private val PremiumBannerBrush = Brush.linearGradient(
+    colors = listOf(Color(0xFF4834D4), Color(0xFF6C5CE7))
+)
 private val RojPurpleIndigoBrush = Brush.linearGradient(listOf(RojPurple, RojIndigo))
-private val ImgGenBadgeBrush = Brush.linearGradient(listOf(Color(0xFF7B4BFF), Color(0xFFFF5C8A)))
+private val ImgGenBadgeBrush = Brush.linearGradient(listOf(Color(0xFF6C5CE7), Color(0xFF9B51E0)))
 
 private val ShapePill = RoundedCornerShape(50)
 private val ShapeLogo = RoundedCornerShape(13.dp)
@@ -163,7 +165,6 @@ fun HomeScreen(
     onSearchChange: (String) -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenPremium: () -> Unit,
     onOpenChat: () -> Unit,
     onViewAllTools: () -> Unit,
     onOpenCategory: (ToolCategoryId, Int) -> Unit
@@ -312,37 +313,18 @@ fun HomeScreen(
 
         item(key = "ai_studio_header", contentType = "section_header") {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = AppIcons.AutoAwesome,
-                    contentDescription = null,
-                    tint = RojPurple,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(8.dp))
                 Text(
                     text = "AI Studio",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.weight(1f)
                 )
-                Surface(
-                    shape = ShapePill,
-                    color = softTint(RojPurple, RojPurpleSoft)
-                ) {
-                    Text(
-                        text = "DAILY QUOTA",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.6.sp
-                        ),
-                        color = RojPurple,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
-                }
             }
         }
 
@@ -355,37 +337,18 @@ fun HomeScreen(
 
         item(key = "quick_live_header", contentType = "section_header") {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = AppIcons.Explore,
-                    contentDescription = null,
-                    tint = RojPurple,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(8.dp))
                 Text(
                     text = "Quick Utilities",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.weight(1f)
                 )
-                Surface(
-                    shape = ShapePill,
-                    color = softTint(CatSkyFg, CatSkyBg)
-                ) {
-                    Text(
-                        text = "LIVE & OFFLINE",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.5.sp
-                        ),
-                        color = CatSkyFg,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
-                }
             }
         }
 
@@ -395,19 +358,15 @@ fun HomeScreen(
 
         item(key = "all_tools_header", contentType = "section_header") {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = AppIcons.GridView,
-                    contentDescription = null,
-                    tint = RojPurple,
-                    modifier = Modifier.size(21.dp)
-                )
-                Spacer(Modifier.width(8.dp))
                 Text(
                     text = stringResource(R.string.all_tools),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.weight(1f)
                 )
@@ -463,10 +422,6 @@ fun HomeScreen(
                     }
                 }
             }
-        }
-
-        item(key = "home_premium_banner", contentType = "premium_banner") {
-            HomeProFooterCard(onOpenPremium = onOpenPremium)
         }
     }
 }
@@ -597,77 +552,59 @@ private fun HomeHeroCard(greeting: String) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFF3323A6), ShapeHero24)
-            .padding(bottom = 3.5.dp)
+            .clip(ShapeHero24)
+            .background(HeroBannerBrush)
+            .drawWithCache {
+                val r1 = size.height * 0.8f
+                val c1 = Offset(size.width * 0.92f, size.height * 0.08f)
+                val color1 = Color.White.copy(alpha = 0.06f)
+                onDrawBehind {
+                    drawCircle(color = color1, radius = r1, center = c1)
+                }
+            }
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(ShapeHero24)
-                .background(HeroBannerBrush)
-                .drawWithCache {
-                    val r1 = size.height * 0.68f
-                    val c1 = Offset(size.width * 0.88f, size.height * 0.12f)
-                    val color1 = Color.White.copy(alpha = 0.08f)
-                    val r2 = size.height * 0.45f
-                    val c2 = Offset(size.width * 0.15f, size.height * 0.96f)
-                    val color2 = Color.White.copy(alpha = 0.06f)
-                    onDrawBehind {
-                        drawCircle(color = color1, radius = r1, center = c1)
-                        drawCircle(color = color2, radius = r2, center = c2)
-                    }
-                }
+                .padding(start = 20.dp, top = 18.dp, bottom = 18.dp, end = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 18.dp, top = 16.dp, bottom = 16.dp, end = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Surface(
-                        shape = ShapePill,
-                        color = Color.White.copy(alpha = 0.18f)
-                    ) {
-                        Text(
-                            text = "${ToolCategoryId.entries.size} SUITES • ONLINE & OFFLINE",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 9.5.sp,
-                                letterSpacing = 0.9.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = greeting,
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.4).sp
-                        ),
-                        color = Color.White
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "${ToolCatalog.allSubTools.size + 2}+ fast utilities, custom keyboard & AI studio.",
-                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
-                        color = Color.White.copy(alpha = 0.9f)
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Image(
-                    painter = painterResource(R.drawable.img_hero_rocket),
-                    contentDescription = "Workspace illustration",
-                    modifier = Modifier
-                        .size(92.dp)
-                        .clip(ShapeCard18)
-                        .border(1.5.dp, Color.White.copy(alpha = 0.28f), ShapeCard18),
-                    contentScale = ContentScale.Crop
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${ToolCategoryId.entries.size} tool suites ready",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = Color.White.copy(alpha = 0.72f)
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = greeting,
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontSize = 23.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.5).sp
+                    ),
+                    color = Color.White
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "${ToolCatalog.allSubTools.size + 2}+ utilities, keyboard & AI chat in one workspace.",
+                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                    color = Color.White.copy(alpha = 0.82f)
                 )
             }
+            Spacer(Modifier.width(12.dp))
+            Image(
+                painter = painterResource(R.drawable.img_hero_rocket),
+                contentDescription = "Workspace illustration",
+                modifier = Modifier
+                    .size(84.dp)
+                    .clip(ShapeCard18)
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), ShapeCard18),
+                contentScale = ContentScale.Crop
+            )
         }
     }
 }
@@ -687,49 +624,32 @@ private fun HomeQuickPicksRow(
             val onPickClick = remember(pick, onOpenCategory) { { onOpenCategory(pick.category, pick.tabIndex) } }
             RojCard(
                 modifier = Modifier
-                    .width(126.dp)
+                    .width(114.dp)
                     .testTag("quick_pick_${pick.id}"),
-                cornerRadius = 18.dp,
+                cornerRadius = 16.dp,
                 onClick = onPickClick
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(12.dp)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconBadge3D(
-                            icon = pick.icon,
-                            fgColor = pick.fg,
-                            bgColor = pick.bg,
-                            size = 38.dp,
-                            cornerRadius = 12.dp,
-                            iconSize = 19.dp,
-                            contentDescription = pick.label
-                        )
-                        Surface(
-                            shape = ShapePill,
-                            color = softTint(pick.fg, pick.bg)
-                        ) {
-                            Text(
-                                text = pick.badge,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = pick.fg,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
+                    IconBadge3D(
+                        icon = pick.icon,
+                        fgColor = pick.fg,
+                        bgColor = pick.bg,
+                        size = 38.dp,
+                        cornerRadius = 11.dp,
+                        iconSize = 19.dp,
+                        contentDescription = pick.label
+                    )
                     Text(
                         text = pick.label,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -749,8 +669,8 @@ private fun HomeSearchBar(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(54.dp),
-        shape = ShapePill,
+            .height(52.dp),
+        shape = ShapeCard16,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
@@ -890,85 +810,6 @@ private fun HomeAiChatCard(
                 tint = RojPurple,
                 modifier = Modifier.size(20.dp)
             )
-        }
-    }
-}
-
-@Composable
-private fun HomeProFooterCard(onOpenPremium: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Color(0xFF282078), ShapeCard20)
-            .padding(bottom = 3.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(ShapeCard20)
-                .background(PremiumBannerBrush)
-                .clickable(onClick = onOpenPremium)
-                .padding(horizontal = 16.dp, vertical = 14.dp)
-                .testTag("premium_banner_card")
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(ShapeCard16)
-                        .background(Color.White.copy(alpha = 0.2f))
-                        .border(1.dp, Color.White.copy(alpha = 0.28f), ShapeCard16),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = AppIcons.WorkspacePremium,
-                        contentDescription = "Premium",
-                        tint = RojGold,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.premium_tools),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
-                    )
-                    Text(
-                        text = stringResource(R.string.premium_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.88f)
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Surface(
-                    shape = ShapePill,
-                    color = Color.White,
-                    onClick = onOpenPremium,
-                    modifier = Modifier.testTag("premium_explore_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = stringResource(R.string.explore),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = RojIndigo
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                            contentDescription = null,
-                            tint = RojIndigo,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
-            }
         }
     }
 }
@@ -1352,17 +1193,7 @@ fun SubToolRowCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (tool.isPremium) {
-                        Spacer(Modifier.width(6.dp))
-                        Surface(shape = RoundedCornerShape(50), color = RojGold.copy(alpha = 0.2f)) {
-                            Text(
-                                "PRO",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = RojGold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    } else if (tool.requiresOnline) {
+                    if (tool.requiresOnline) {
                         Spacer(Modifier.width(6.dp))
                         Surface(shape = RoundedCornerShape(50), color = softTint(CatSkyFg, CatSkyBg)) {
                             Text(

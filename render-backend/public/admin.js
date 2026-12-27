@@ -168,7 +168,9 @@
       const meta = makeEl("div", "provider-meta");
 
       const titleRow = makeEl("div", "provider-title");
-      if (p.pinned && p.enabled && !p.coolingDownUntil) {
+      if (p.needsApiKey) {
+        titleRow.appendChild(makeEl("span", "badge badge-warn", "Needs API Token"));
+      } else if (p.pinned && p.enabled && !p.coolingDownUntil) {
         titleRow.appendChild(makeEl("span", "badge badge-ok", "★ #1 Pinned"));
       } else if (autoSmartRoutingEnabled && p.autoRank) {
         titleRow.appendChild(makeEl("span", "badge badge-ok", `#${p.autoRank} Auto`));
@@ -179,11 +181,15 @@
       if (p.hasApiKey) {
         const coolNote = p.coolingKeyCount > 0 ? ` • ${p.coolingKeyCount} cooling` : "";
         titleRow.appendChild(makeEl("span", "badge badge-ok", `Keys: ${p.apiKeyMasked} (${p.apiKeySource})${coolNote}`));
+      } else if (p.envKeyName) {
+        titleRow.appendChild(makeEl("span", "badge badge-warn", `Token missing (${p.envKeyName} or Edit)`));
       } else {
         titleRow.appendChild(makeEl("span", "badge", "Keyless"));
       }
       if (!p.enabled) {
         titleRow.appendChild(makeEl("span", "badge badge-warn", "Disabled"));
+      } else if (p.needsApiKey) {
+        // Already badged above as Needs API Token
       } else if (p.coolingDownUntil) {
         titleRow.appendChild(makeEl("span", "badge badge-err", "Cooldown"));
       } else if (p.pinned && p.avgLatencyMs) {
@@ -202,7 +208,11 @@
         titleRow.appendChild(makeEl("span", "badge badge-err", p.lastError));
       }
 
-      const urlLine = makeEl("div", "provider-url", `${p.type === "pollinations_plain" ? "GET" : "POST"} ${p.baseUrl}`);
+      const displayUrl =
+        p.type === "cloudflare" && p.model && String(p.baseUrl || "").toLowerCase().endsWith("/ai/run")
+          ? `${p.baseUrl}/${String(p.model).replace(/^\/+/, "")}`
+          : p.baseUrl;
+      const urlLine = makeEl("div", "provider-url", `${p.type === "pollinations_plain" ? "GET" : "POST"} ${displayUrl}`);
       const ratePart = p.successRate !== null && p.successRate !== undefined ? ` • Rate: ${p.successRate}%` : "";
       const avgPart = p.avgLatencyMs ? ` • Avg: ${p.avgLatencyMs}ms` : "";
       const statsLine = makeEl(
@@ -366,7 +376,12 @@
     try {
       $("editProvId").value = p.id || "";
       $("editProvName").value = p.name || "";
-      $("editProvType").value = p.type === "pollinations_plain" ? "pollinations_plain" : "openai";
+      $("editProvType").value =
+        p.type === "pollinations_plain"
+          ? "pollinations_plain"
+          : p.type === "cloudflare"
+            ? "cloudflare"
+            : "openai";
       $("editProvPriority").value = p.priority ?? 5;
       $("editProvUrl").value = p.baseUrl || "";
       $("editProvModel").value = p.model || "";
@@ -386,7 +401,9 @@
       $("editProvEnabled").checked = Boolean(p.enabled);
       $("editProvKeyHint").textContent = p.hasApiKey
         ? `Saved (${p.keyCount || 1}): ${Array.isArray(p.apiKeysMasked) ? p.apiKeysMasked.join(", ") : p.apiKeyMasked} (source: ${p.apiKeySource})`
-        : "No API keys currently set (keyless).";
+        : p.envKeyName
+          ? `API Token required — paste your token above (or set ${p.envKeyName} in Render env).`
+          : "No API keys currently set (keyless).";
       const errEl = $("editModalError");
       if (errEl) {
         errEl.textContent = "";

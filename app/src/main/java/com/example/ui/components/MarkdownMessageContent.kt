@@ -22,11 +22,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -49,6 +52,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.AiChatHelpers
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.RojPurple
@@ -229,15 +233,27 @@ private fun MarkdownCodeCard(
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     var copied by remember(code) { mutableStateOf(false) }
-    val codeBg = Color(0xFF151324)
-    val headerBg = Color(0xFF211E36)
+    var showHtmlPreview by remember(code) { mutableStateOf(false) }
+    val isPreviewableHtml = remember(language, code) {
+        AiChatHelpers.isHtmlPreviewable(language, code)
+    }
+
+    if (showHtmlPreview) {
+        HtmlPreviewDialog(
+            htmlCode = code,
+            onDismiss = { showHtmlPreview = false }
+        )
+    }
+
+    val codeBg = Color(0xFF0D1117)
+    val headerBg = Color(0xFF161B22)
     val lineCount = remember(code) { if (code.isEmpty()) 0 else code.count { it == '\n' } + 1 }
-    val langLabel = language.ifBlank { "code" }.uppercase()
+    val langLabel = language.ifBlank { if (isPreviewableHtml) "HTML" else "code" }.uppercase()
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = codeBg,
-        border = BorderStroke(1.dp, Color(0xFF332E52)),
+        border = BorderStroke(1.dp, Color(0xFF28303D)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -245,32 +261,58 @@ private fun MarkdownCodeCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(headerBg)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color(0xFF332B66)
-                ) {
-                    Text(
-                        text = "$langLabel • $lineCount ${if (lineCount == 1) "LINE" else "LINES"}",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.5.sp
-                        ),
-                        color = Color(0xFFD6CCFF),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
+                Text(
+                    text = "$langLabel • $lineCount ${if (lineCount == 1) "line" else "lines"}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.3.sp
+                    ),
+                    color = Color(0xFF9CA3AF),
+                    modifier = Modifier.padding(start = 2.dp)
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    if (isPreviewableHtml) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color(0xFF0E7C5B),
+                            onClick = { showHtmlPreview = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("code_preview_html_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "Preview HTML",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Text(
+                                    text = "Preview",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = Color(0xFF2C2847),
+                        color = Color(0xFF21262D),
                         onClick = {
                             runCatching {
                                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
@@ -279,25 +321,27 @@ private fun MarkdownCodeCard(
                                 }
                                 context.startActivity(Intent.createChooser(sendIntent, "Share code"))
                             }
-                        }
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Text(
                             text = "Share",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                             color = Color(0xFFE2E8F0),
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                         )
                     }
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = if (copied) Color(0xFF1E3A2F) else Color(0xFF2C2847),
+                        color = if (copied) Color(0xFF193C2B) else Color(0xFF28243E),
                         onClick = {
                             clipboard.setText(AnnotatedString(code))
                             copied = true
-                        }
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -309,7 +353,7 @@ private fun MarkdownCodeCard(
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 text = if (copied) "Copied" else "Copy",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                 color = if (copied) Color(0xFF4ADE80) else Color(0xFFE2E8F0)
                             )
                         }

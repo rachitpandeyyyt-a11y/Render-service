@@ -2,33 +2,33 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Primary Brand Gradients & Accents
+// Primary Brand Accents (Signature Vibrant RojKit Lavender-Purple)
 val RojPurple = Color(0xFF6C5CE7)
 val RojIndigo = Color(0xFF4834D4)
-val RojPurpleLight = Color(0xFF8C7AE6)
-val RojPurpleSoft = Color(0xFFEDE9FF)
-val RojLavenderBg = Color(0xFFF5F4FB)
-val RojLavenderSurface = Color(0xFFFAF9FE)
-val RojPremiumBlue = Color(0xFF3E64FF)
-val RojPremiumViolet = Color(0xFF7B42F6)
-val RojGold = Color(0xFFF5B041)
-val RojBadgeRed = Color(0xFFFF4D6D)
+val RojPurpleLight = Color(0xFFA29BFE)
+val RojPurpleSoft = Color(0xFFF0EDFF)
+val RojLavenderBg = Color(0xFFF5F3FF)
+val RojLavenderSurface = Color(0xFFEDE9FE)
+val RojPremiumBlue = Color(0xFF3B82F6)
+val RojPremiumViolet = Color(0xFF7C3AED)
+val RojGold = Color(0xFFF59E0B)
+val RojBadgeRed = Color(0xFFEF4444)
 
 // Light Neutrals
-val LightTextPrimary = Color(0xFF16132B)
-val LightTextSecondary = Color(0xFF666180)
-val LightTextTertiary = Color(0xFF948FA9)
+val LightTextPrimary = Color(0xFF1C1934)
+val LightTextSecondary = Color(0xFF656080)
+val LightTextTertiary = Color(0xFF8E89A8)
 val LightCard = Color(0xFFFFFFFF)
-val LightOutline = Color(0xFFE5E2F2)
+val LightOutline = Color(0xFFE3DDF8)
 
-// Dark Theme Palette
-val DarkBg = Color(0xFF0F0D1D)
-val DarkSurface = Color(0xFF19162E)
-val DarkCard = Color(0xFF211D3B)
-val DarkCardElevated = Color(0xFF2A2548)
+// Dark Theme Palette (Rich Deep Midnight Indigo)
+val DarkBg = Color(0xFF100E1D)
+val DarkSurface = Color(0xFF1B1830)
+val DarkCard = Color(0xFF161326)
+val DarkCardElevated = Color(0xFF231F3A)
 val DarkTextPrimary = Color(0xFFF5F3FF)
-val DarkTextSecondary = Color(0xFFB3ACC9)
-val DarkOutline = Color(0xFF37315A)
+val DarkTextSecondary = Color(0xFFA59EC4)
+val DarkOutline = Color(0xFF2D274D)
 
 // Category Accent Colors (Foreground + Soft Background Tint)
 val CatBlueFg = Color(0xFF2F80ED)

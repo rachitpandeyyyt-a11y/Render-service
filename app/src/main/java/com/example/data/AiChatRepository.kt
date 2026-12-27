@@ -24,7 +24,25 @@ data class ChatMessage(
     val isUser: Boolean,
     val timestamp: Long = System.currentTimeMillis(),
     val sources: List<WebSource> = emptyList(),
-    val searchQuery: String? = null
+    val searchQuery: String? = null,
+    val isStreaming: Boolean = false
+)
+
+enum class LivePhase {
+    IDLE,
+    SEARCHING_WEB,
+    READING_SOURCES,
+    THINKING,
+    WRITING
+}
+
+data class LiveChatProgress(
+    val phase: LivePhase = LivePhase.IDLE,
+    val statusText: String = "",
+    val searchQuery: String? = null,
+    val isNewsQuery: Boolean = false,
+    val foundSources: List<WebSource> = emptyList(),
+    val thinkingPreview: String = ""
 )
 
 data class RemoteChatConfig(
@@ -77,56 +95,359 @@ enum class AiChatMode(
 ) {
     GENERAL(
         id = "general",
-        label = "Smart",
+        label = "Normal",
         emoji = "✨",
         placeholder = "Message RojKit AI...",
-        instruction = "Give clear, thorough, well-structured answers with Markdown headings, bullet lists, and practical examples."
-    ),
-    WEB_SEARCH(
-        id = "web_search",
-        label = "Web Search",
-        emoji = "🌐",
-        placeholder = "Search live news, scores, weather, latest facts...",
-        instruction = "WEB SEARCH & NEWS MODE: Synthesize the provided live search results clearly with Markdown headings, bulleted takeaways, exact dates/numbers, and inline [1], [2] citations. Never claim lack of internet access when live results are provided."
+        instruction = "Answer directly, accurately, and concisely using clean Markdown. Complete every sentence and code block cleanly without stopping early."
     ),
     CODER(
         id = "coder",
-        label = "Pro Coder",
+        label = "Coder",
         emoji = "💻",
-        placeholder = "Ask for full Kotlin, Python, JS, SQL, bug fixes...",
-        instruction = "PRO CODER MODE: Output COMPLETE, runnable, production-quality code inside fenced ```language blocks from start to finish. NEVER stop early, NEVER use placeholders like '// ... rest of code', and include brief usage notes."
+        placeholder = "Ask for code, debugging, APIs, HTML...",
+        instruction = "CODER MODE: Write bug-free, complete, runnable code inside fenced ```language blocks with zero '// ... rest' or TODO placeholders. Verify every variable, function, import, closing tag, brace, parenthesis, quote, and edge case before finishing. For HTML/CSS/JS apps, output ONE single self-contained responsive HTML file with <!DOCTYPE html>, viewport meta, box-sizing: border-box, inline CSS/JS, no broken external CDNs, matching DOM IDs/selectors, null/NaN/divide-by-zero guards, try/catch around localStorage/JSON.parse, preventDefault on forms, and safe expression parsing instead of bare eval()."
+    )
+}
+
+enum class AiResponseDepth(
+    val id: String,
+    val label: String,
+    val emoji: String,
+    val hint: String
+) {
+    LOW(
+        id = "low",
+        label = "Low",
+        emoji = "⚡",
+        hint = "Fast & compact"
     ),
-    EXPLAIN(
-        id = "explain",
-        label = "Explain",
-        emoji = "💡",
-        placeholder = "Ask to explain any topic step-by-step...",
-        instruction = "TEACHER MODE: Explain step-by-step from simple intuition to deeper details with clear analogies, examples, and a quick takeaways summary."
-    ),
-    WRITER(
-        id = "writer",
-        label = "Writer",
-        emoji = "✍️",
-        placeholder = "Draft emails, essays, captions, scripts...",
-        instruction = "WRITER MODE: Craft polished, engaging, well-paced writing tailored to the user's tone and audience."
-    ),
-    HINGLISH(
-        id = "hinglish",
-        label = "Hinglish",
-        emoji = "🇮🇳",
-        placeholder = "Hindi ya Hinglish me kuch bhi pucho...",
-        instruction = "HINGLISH MODE: Reply naturally in easy-to-read Hinglish (Hindi written in English letters) mixed with clear English technical words. Keep code itself clean."
+    MEDIUM(
+        id = "medium",
+        label = "Medium",
+        emoji = "🔥",
+        hint = "Full power & detail"
     )
 }
 
 object AiChatHelpers {
     private val codingKeywordRegex = Regex(
-        """\b(code|coding|program|script|function|class|kotlin|java|python|javascript|typescript|react|compose|android|flutter|html|css|sql|json|xml|yaml|regex|api|backend|node|express|gradle|bug|error|crash|exception|fix|debug|algorithm|leetcode|build|bana|snippet)\b""",
+        """\b(code|coding|program|script|function|func|fun|class|kotlin|java|python|javascript|typescript|react|compose|jetpack|scaffold|viewmodel|retrofit|recyclerview|composable|android|flutter|dart|html|css|sql|json|xml|yaml|regex|api|backend|node|express|gradle|bug|error|crash|exception|fix|debug|algorithm|leetcode|build|banao|likho|likh|snippet|tailwind|next|mongodb|firebase|firestore|php|cpp|rust|golang|bash|shell|docker|crud|navbar|website|webpage|scraper|component|endpoint|schema|query|calculator|notepad|todo|timer|clock|game|dashboard|converter|form|modal|table|chart)\b""",
         RegexOption.IGNORE_CASE
     )
 
-    fun isCodingRequest(prompt: String): Boolean =
-        codingKeywordRegex.containsMatchIn(prompt)
+    private val detailedAskRegex = Regex(
+        """\b(detail|detailed|deep\s+dive|essay|article|step\s+by\s+step|full\s+guide|complete\s+guide|explain\s+all|list\s+10|summarize\s+everything|roadmap)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val followUpFixRegex = Regex(
+        """\b(fix|bug|glitch|broken|issue|error|crash|not\s+working|kaam\s+nahi|nahi\s+chal|update|modify|improve|add|change|remove|refactor|debug|correct|repair|same\s+code|previous\s+code|upar|wala\s+code|ise\s+sahi|theek\s+karo|sahi\s+karo)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val htmlTagHintRegex = Regex(
+        """<\s*(html|!doctype\s+html|head|body|svg|div|section|main|header|footer|nav|form|table|canvas|button|h[1-6]|ul|ol|p|textarea|input|style|script)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val voidHtmlTags = setOf(
+        "area", "base", "br", "col", "embed", "hr", "img", "input",
+        "link", "meta", "param", "source", "track", "wbr", "!doctype"
+    )
+
+    private val structuralHtmlTags = setOf(
+        "html", "head", "body", "script", "style", "div", "section", "main",
+        "header", "footer", "nav", "form", "table", "thead", "tbody", "tfoot",
+        "tr", "svg", "canvas", "button", "textarea", "select", "ul", "ol",
+        "dialog", "article", "aside", "details", "fieldset", "label", "a",
+        "h1", "h2", "h3", "h4", "h5", "h6", "p", "span"
+    )
+
+    private val cLikeLangs = setOf(
+        "kotlin", "kt", "java", "js", "javascript", "mjs", "cjs", "ts", "typescript",
+        "jsx", "tsx", "c", "cpp", "c++", "h", "hpp", "cs", "csharp", "go", "rust", "rs",
+        "php", "css", "scss", "less", "json", "dart", "swift", "gradle", "kts", ""
+    )
+
+    private val codeKeywordsRequiringSpace = setOf(
+        "return", "const", "let", "var", "function", "class", "fun", "val", "def",
+        "if", "else", "elif", "for", "while", "do", "switch", "case", "default",
+        "new", "typeof", "instanceof", "await", "async", "import", "export", "from",
+        "as", "throw", "try", "catch", "finally", "in", "of", "extends", "implements",
+        "package", "public", "private", "protected", "internal", "static", "override",
+        "suspend", "void", "int", "long", "double", "float", "boolean", "bool",
+        "string", "char", "object", "interface", "enum", "data", "sealed", "when",
+        "delete", "yield", "and", "or", "not", "is", "lambda", "with", "pass", "break",
+        "continue", "raise", "global", "nonlocal", "echo", "print", "select", "where",
+        "insert", "update", "create", "drop", "alter", "join", "values", "set", "into"
+    )
+
+    private val commonCompleteProseWords = setOf(
+        "the", "a", "an", "to", "of", "in", "is", "on", "at", "by", "or", "as", "it",
+        "if", "be", "no", "so", "do", "go", "up", "we", "he", "me", "my", "us", "am",
+        "and", "for", "but", "not", "you", "all", "can", "had", "her", "was", "one",
+        "our", "out", "are", "has", "his", "how", "who", "its", "let", "may", "new",
+        "now", "old", "see", "way", "did", "get", "say", "she", "too", "use", "put",
+        "try", "run", "set", "add", "fix", "end", "via", "per", "that", "this", "with",
+        "from", "have", "will", "your", "into", "more", "when", "than", "them", "then",
+        "some", "make", "like", "time", "just", "know", "take", "also", "very", "been",
+        "good", "much", "over", "such", "work", "only", "year", "back", "even", "want",
+        "give", "most", "need", "here", "does", "done", "each", "both", "same", "they",
+        "what", "were", "said", "each", "which", "their", "about", "would", "could",
+        "should", "after", "first", "never", "other", "while", "where", "using", "based",
+        "hai", "hain", "aur", "bhi", "kya", "yeh", "woh", "nahi", "nhi", "karo", "kro",
+        "toh", "par", "mein", "liye", "gaya", "gai", "gaye", "raha", "rahi", "rahe",
+        "hoga", "hogi", "sakte", "sakta", "sakti", "sab", "jab", "tab", "agar", "lekin",
+        "ya", "ke", "ka", "ki", "ko", "se", "me", "ne", "pe", "ye", "vo", "ab", "hi",
+        "ho", "hu", "tha", "thi", "bhai", "kr", "kar", "de", "do", "lo", "le", "ja",
+        "aa", "diya", "kiya", "liya", "wala", "wali", "wale", "apna", "apne", "apni",
+        "mera", "mere", "meri", "tera", "tere", "teri", "uska", "uske", "uski", "iske",
+        "iska", "iski", "bahut", "thoda", "pura", "poora", "sahi", "theek", "chal"
+    )
+
+    private val statementStartRegex = Regex(
+        """^(const|let|var|function|async\s+function|class|if|else|for|while|do|switch|try|catch|finally|return|throw|break|continue|import|export|fun|val|override|private|public|protected|data\s+class|sealed|def|elif|from|document\.|window\.|console\.|</|<div|<section|<main|<header|<footer|<nav|<form|<button|<input|<textarea|<select|<table|<script|<style|<!--|//|/\*|#|\})""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val placeholderStubRegex = Regex(
+        """(//\s*\.\.\.|/\*\s*\.\.\.|#\s*\.\.\.|<!--\s*\.\.\.|//\s*(rest\s+of|remaining|existing|same\s+as\s+above|add\s+your|todo:\s*implement|implement\s+here)|/\*\s*(rest\s+of|remaining|existing|add\s+your|todo)|<!--\s*(rest\s+of|remaining|existing))""",
+        RegexOption.IGNORE_CASE
+    )
+
+    data class CodeBlock(val language: String, val code: String, val isClosed: Boolean)
+
+    data class DelimiterBalance(
+        val braces: Int = 0,
+        val parens: Int = 0,
+        val brackets: Int = 0,
+        val unclosedBlockComment: Boolean = false,
+        val unclosedTemplateLiteral: Boolean = false
+    ) {
+        val hasUnclosed: Boolean
+            get() = braces > 0 || parens > 0 || brackets > 0 || unclosedBlockComment || unclosedTemplateLiteral
+
+        fun describe(): List<String> = buildList {
+            if (braces > 0) add("missing $braces '}'")
+            if (parens > 0) add("missing $parens ')'")
+            if (brackets > 0) add("missing $brackets ']'")
+            if (unclosedBlockComment) add("unclosed /* comment")
+            if (unclosedTemplateLiteral) add("unclosed template literal `")
+        }
+    }
+
+    data class CodeQualityReport(
+        val issues: List<String>,
+        val hasCriticalIssue: Boolean
+    )
+
+    fun isFollowUpFixRequest(prompt: String): Boolean =
+        followUpFixRegex.containsMatchIn(prompt)
+
+    fun isHtmlPreviewable(language: String, code: String): Boolean {
+        val trimmed = code.trim()
+        if (trimmed.length < 18) return false
+        val lang = language.trim().lowercase()
+        if (lang in setOf("html", "htm", "xhtml", "svg")) {
+            return trimmed.contains('<') && trimmed.contains('>')
+        }
+        val lower = trimmed.lowercase()
+        if (lower.contains("<!doctype html") || lower.contains("<html") || lower.contains("<body") || lower.contains("<svg")) {
+            return true
+        }
+        return htmlTagHintRegex.containsMatchIn(trimmed) && (trimmed.contains("</") || trimmed.contains("/>"))
+    }
+
+    fun prepareHtmlForPreview(rawHtml: String): String {
+        var trimmed = rawHtml.trim()
+        if (trimmed.isEmpty()) {
+            return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"></head><body></body></html>"
+        }
+        // Gracefully close dangling raw tags so partial previews still render instead of blanking out.
+        val unclosed = findUnclosedHtmlTags(trimmed)
+        if (unclosed.isNotEmpty()) {
+            val lower = trimmed.lowercase()
+            val needsSafeClosers = unclosed.filter { it in setOf("script", "style", "body", "html") }
+            if (needsSafeClosers.isNotEmpty()) {
+                val suffix = buildString {
+                    for (tag in needsSafeClosers.reversed()) {
+                        if (tag == "script" && lower.lastIndexOf("<script") > lower.lastIndexOf("</script>")) {
+                            append("\n</script>")
+                        } else if (tag == "style" && lower.lastIndexOf("<style") > lower.lastIndexOf("</style>")) {
+                            append("\n</style>")
+                        } else if (tag == "body" && !lower.contains("</body>")) {
+                            append("\n</body>")
+                        } else if (tag == "html" && !lower.contains("</html>")) {
+                            append("\n</html>")
+                        }
+                    }
+                }
+                trimmed += suffix
+            }
+        }
+        val lower = trimmed.lowercase()
+        val hasDocumentShell = lower.contains("<!doctype") || lower.contains("<html")
+        if (hasDocumentShell) {
+            if (!lower.contains("viewport") && lower.contains("<head")) {
+                return trimmed.replaceFirst(
+                    Regex("<head([^>]*)>", RegexOption.IGNORE_CASE),
+                    "<head$1><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">"
+                )
+            }
+            if (!lower.contains("viewport") && lower.contains("<html")) {
+                return trimmed.replaceFirst(
+                    Regex("<html([^>]*)>", RegexOption.IGNORE_CASE),
+                    "<html$1><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"></head>"
+                )
+            }
+            return trimmed
+        }
+        return """
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1.0">
+              <style>
+                * { box-sizing: border-box; }
+                body {
+                  margin: 0;
+                  padding: 16px;
+                  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+                  background: #ffffff;
+                  color: #111827;
+                  line-height: 1.5;
+                }
+              </style>
+            </head>
+            <body>
+            $trimmed
+            </body>
+            </html>
+        """.trimIndent()
+    }
+
+    fun resolveTokenBudgetFor(
+        prompt: String,
+        mode: AiChatMode,
+        depth: AiResponseDepth,
+        isContinuation: Boolean = false,
+        hasWebContext: Boolean = false
+    ): Int {
+        val isCoding = mode == AiChatMode.CODER || isCodingRequest(prompt)
+        return when {
+            isContinuation -> if (depth == AiResponseDepth.LOW) 1800 else 2400
+            depth == AiResponseDepth.LOW -> when {
+                isCoding -> 1400
+                hasWebContext -> 850
+                else -> 640
+            }
+            else -> when {
+                isCoding -> 2600
+                hasWebContext -> 1400
+                else -> 1200
+            }
+        }
+    }
+
+    fun resolveAutoContinueMaxAttempts(
+        mode: AiChatMode,
+        depth: AiResponseDepth,
+        partialReply: String
+    ): Int {
+        val hasCode = partialReply.contains("```") || hasUnclosedCodeFence(partialReply)
+        return when (depth) {
+            AiResponseDepth.MEDIUM -> if (mode == AiChatMode.CODER || hasCode) 3 else 2
+            AiResponseDepth.LOW -> when {
+                mode == AiChatMode.CODER || hasCode -> 2
+                looksIncompleteReply(partialReply) -> 1
+                else -> 0
+            }
+        }
+    }
+
+    fun isCodingRequest(prompt: String): Boolean {
+        if (codingKeywordRegex.containsMatchIn(prompt)) return true
+        return prompt.contains("```") ||
+            prompt.contains("=>") ||
+            prompt.contains("fun ") ||
+            prompt.contains("def ") ||
+            prompt.contains("import ") ||
+            prompt.contains("<html", ignoreCase = true) ||
+            prompt.contains("<?xml", ignoreCase = true)
+    }
+
+    fun isSimpleShortPrompt(prompt: String, mode: AiChatMode = AiChatMode.GENERAL): Boolean {
+        if (mode == AiChatMode.CODER) return false
+        val clean = prompt.trim()
+        if (clean.isEmpty() || clean.length > 95) return false
+        if (isCodingRequest(clean) || detailedAskRegex.containsMatchIn(clean)) return false
+        return true
+    }
+
+    fun stripThinkBlocksStreaming(raw: String): Pair<String, String> {
+        if (!raw.contains("<think", ignoreCase = true)) {
+            return raw to ""
+        }
+        val sbThinking = StringBuilder()
+        var working = raw
+        val closedRegex = Regex("""<think\b[^>]*>([\s\S]*?)</think>""", RegexOption.IGNORE_CASE)
+        working = closedRegex.replace(working) { m ->
+            val inner = m.groupValues[1].trim()
+            if (inner.isNotEmpty()) {
+                if (sbThinking.isNotEmpty()) sbThinking.append(" ")
+                sbThinking.append(inner)
+            }
+            ""
+        }
+        val openIdx = working.indexOf("<think", ignoreCase = true)
+        if (openIdx >= 0) {
+            val tagClose = working.indexOf('>', startIndex = openIdx)
+            val liveThought = if (tagClose >= 0) working.substring(tagClose + 1).trim() else ""
+            if (liveThought.isNotEmpty()) {
+                if (sbThinking.isNotEmpty()) sbThinking.append(" ")
+                sbThinking.append(liveThought)
+            }
+            working = working.substring(0, openIdx)
+        }
+        return working.trimStart('\r', '\n') to sbThinking.toString().trim()
+    }
+
+    fun extractCodeBlocks(text: String): List<CodeBlock> {
+        if (!text.contains("```")) return emptyList()
+        val blocks = mutableListOf<CodeBlock>()
+        val lines = text.replace("\r\n", "\n").split("\n")
+        var inBlock = false
+        var lang = ""
+        val buf = StringBuilder()
+        for (line in lines) {
+            val trimmed = line.trimStart()
+            if (trimmed.startsWith("```")) {
+                if (!inBlock) {
+                    inBlock = true
+                    lang = trimmed.removePrefix("```").trim().lowercase().substringBefore(' ')
+                    buf.clear()
+                } else {
+                    blocks.add(CodeBlock(lang, buf.toString().trimEnd('\n'), isClosed = true))
+                    inBlock = false
+                    lang = ""
+                    buf.clear()
+                }
+            } else if (inBlock) {
+                if (buf.isNotEmpty()) buf.append('\n')
+                buf.append(line)
+            }
+        }
+        if (inBlock) {
+            blocks.add(CodeBlock(lang, buf.toString().trimEnd('\n'), isClosed = false))
+        }
+        return blocks
+    }
+
+    fun extractOpenCodeFenceLang(text: String): String? {
+        val last = extractCodeBlocks(text).lastOrNull() ?: return null
+        return if (!last.isClosed) last.language else null
+    }
 
     fun hasUnclosedCodeFence(text: String): Boolean {
         if (text.isBlank()) return false
@@ -139,6 +460,166 @@ object AiChatHelpers {
         return fenceCount % 2 == 1
     }
 
+    fun findUnclosedHtmlTags(html: String): List<String> {
+        if (!html.contains('<')) return emptyList()
+        val cleaned = html
+            .replace(Regex("""<!--[\s\S]*?(?:-->|$)"""), "")
+        val stack = ArrayDeque<String>()
+        val tagRegex = Regex("""<(/?)([a-zA-Z!][a-zA-Z0-9:-]*)(?:\s[^>]*)?(/?)>""")
+        var inRawTag: String? = null
+
+        for (m in tagRegex.findAll(cleaned)) {
+            val isClosing = m.groupValues[1] == "/"
+            val name = m.groupValues[2].lowercase()
+            val isSelfClosing = m.groupValues[3] == "/"
+            if (inRawTag != null) {
+                if (isClosing && name == inRawTag) {
+                    inRawTag = null
+                    val idx = stack.lastIndexOf(name)
+                    if (idx >= 0) {
+                        while (stack.size > idx) stack.removeLast()
+                    }
+                }
+                continue
+            }
+            if (name in voidHtmlTags || isSelfClosing || name.startsWith("!")) continue
+            if (name !in structuralHtmlTags) continue
+            if (!isClosing) {
+                stack.addLast(name)
+                if (name == "script" || name == "style") {
+                    inRawTag = name
+                }
+            } else {
+                val idx = stack.lastIndexOf(name)
+                if (idx >= 0) {
+                    while (stack.size > idx) stack.removeLast()
+                }
+            }
+        }
+        return stack.toList()
+    }
+
+    fun countDelimiterBalance(code: String, language: String): DelimiterBalance {
+        val lang = language.trim().lowercase()
+        val target = if (lang in setOf("html", "htm", "xhtml")) {
+            val scriptAndStyle = buildString {
+                Regex("""<script\b[^>]*>([\s\S]*?)(?:</script>|$)""", RegexOption.IGNORE_CASE)
+                    .findAll(code).forEach { appendLine(it.groupValues[1]) }
+                Regex("""<style\b[^>]*>([\s\S]*?)(?:</style>|$)""", RegexOption.IGNORE_CASE)
+                    .findAll(code).forEach { appendLine(it.groupValues[1]) }
+            }
+            scriptAndStyle
+        } else if (lang in cLikeLangs) {
+            code
+        } else {
+            ""
+        }
+        if (target.isBlank()) return DelimiterBalance()
+
+        var braces = 0
+        var parens = 0
+        var brackets = 0
+        var i = 0
+        val n = target.length
+        var inSingle = false
+        var inDouble = false
+        var inTemplate = false
+        var inLineComment = false
+        var inBlockComment = false
+
+        while (i < n) {
+            val c = target[i]
+            val next = if (i + 1 < n) target[i + 1] else '\u0000'
+            when {
+                inLineComment -> if (c == '\n') inLineComment = false
+                inBlockComment -> if (c == '*' && next == '/') {
+                    inBlockComment = false
+                    i++
+                }
+                inSingle -> {
+                    if (c == '\\') i++
+                    else if (c == '\'' || c == '\n') inSingle = false
+                }
+                inDouble -> {
+                    if (c == '\\') i++
+                    else if (c == '"' || c == '\n') inDouble = false
+                }
+                inTemplate -> {
+                    if (c == '\\') i++
+                    else if (c == '`') inTemplate = false
+                }
+                else -> when {
+                    c == '/' && next == '/' -> {
+                        inLineComment = true
+                        i++
+                    }
+                    c == '/' && next == '*' -> {
+                        inBlockComment = true
+                        i++
+                    }
+                    c == '\'' -> inSingle = true
+                    c == '"' -> inDouble = true
+                    c == '`' -> inTemplate = true
+                    c == '{' -> braces++
+                    c == '}' -> braces--
+                    c == '(' -> parens++
+                    c == ')' -> parens--
+                    c == '[' -> brackets++
+                    c == ']' -> brackets--
+                }
+            }
+            i++
+        }
+        return DelimiterBalance(
+            braces = braces.coerceAtLeast(0),
+            parens = parens.coerceAtLeast(0),
+            brackets = brackets.coerceAtLeast(0),
+            unclosedBlockComment = inBlockComment,
+            unclosedTemplateLiteral = inTemplate
+        )
+    }
+
+    private fun hasIncompleteHtmlTagAtEnd(text: String): Boolean {
+        val tail = text.takeLast(160)
+        val lastLt = tail.lastIndexOf('<')
+        val lastGt = tail.lastIndexOf('>')
+        return lastLt > lastGt && Regex("""^<(/?[a-zA-Z!][a-zA-Z0-9:-]*\b|/?$)""").containsMatchIn(tail.substring(lastLt))
+    }
+
+    private fun hasUnclosedMarkupOrBraces(trimmed: String): Boolean {
+        val blocks = extractCodeBlocks(trimmed)
+        val lastBlock = blocks.lastOrNull()
+        if (lastBlock != null) {
+            val lang = lastBlock.language
+            val code = lastBlock.code
+            if (!lastBlock.isClosed) return true
+            val isHtmlBlock = lang in setOf("html", "htm", "xhtml", "svg") ||
+                code.contains("<!doctype html", ignoreCase = true) ||
+                code.contains("<html", ignoreCase = true) ||
+                code.contains("<body", ignoreCase = true)
+            if (isHtmlBlock) {
+                val unclosedTags = findUnclosedHtmlTags(code)
+                val coreUnclosed = unclosedTags.any { it in setOf("html", "head", "body", "script", "style", "svg") }
+                if (coreUnclosed || (code.length >= 60 && unclosedTags.any { it in setOf("form", "table", "div", "section", "main") })) {
+                    return true
+                }
+                if (hasIncompleteHtmlTagAtEnd(code)) return true
+            }
+            if (code.length >= 80) {
+                val balance = countDelimiterBalance(code, if (isHtmlBlock) "html" else lang)
+                if (balance.hasUnclosed) return true
+            }
+        } else {
+            // Raw HTML/markup emitted without code fences
+            val lower = trimmed.lowercase()
+            if (lower.contains("<html") || lower.contains("<body") || lower.contains("<script") || lower.contains("<style")) {
+                val unclosed = findUnclosedHtmlTags(trimmed)
+                if (unclosed.any { it in setOf("html", "head", "body", "script", "style") }) return true
+            }
+        }
+        return false
+    }
+
     fun looksIncompleteReply(
         text: String,
         finishReason: String? = null,
@@ -148,47 +629,214 @@ object AiChatHelpers {
         if (trimmed.isEmpty()) return false
         if (serverTruncated || finishReason.equals("length", ignoreCase = true)) return true
         if (hasUnclosedCodeFence(trimmed)) return true
-        if (trimmed.length >= 650) {
+        if (hasUnclosedMarkupOrBraces(trimmed)) return true
+        if (trimmed.length >= 160 && hasIncompleteHtmlTagAtEnd(trimmed)) return true
+        if (trimmed.length >= 200) {
             val lastChar = trimmed.last()
-            if (lastChar in charArrayOf(',', '(', '[', '{', '=', '+', '-', '*', '/', '\\', ';')) {
+            if (lastChar in charArrayOf(',', '(', '[', '{', '=', '+', '*', '/', '\\', '&', '|', '?')) {
                 return true
             }
-            val lastLine = trimmed.substringAfterLast('\n').trim()
-            val isHeadingOrList = lastLine.startsWith("#") ||
-                lastLine.startsWith("- ") ||
-                lastLine.startsWith("* ") ||
-                lastLine.startsWith("• ") ||
-                lastLine.startsWith("|") ||
-                Regex("""^\d+\.\s+.*""").matches(lastLine)
-            if (!isHeadingOrList && lastLine.length >= 35 && lastChar.isLetterOrDigit()) {
+            if (trimmed.endsWith("->") || trimmed.endsWith("=>") || trimmed.endsWith("::") ||
+                trimmed.endsWith("&&") || trimmed.endsWith("||") || trimmed.endsWith("??") ||
+                trimmed.endsWith("?.")
+            ) {
+                return true
+            }
+            val rawLastLine = trimmed.substringAfterLast('\n')
+            val lastLine = rawLastLine.trim()
+            val looksLikeIndentedCodeLine = rawLastLine.startsWith("  ") || rawLastLine.startsWith("\t")
+            if (looksLikeIndentedCodeLine && lastLine.isNotEmpty() &&
+                lastChar !in charArrayOf('}', ')', ']', ';', '`', '>') &&
+                !lastLine.startsWith("//") && !lastLine.startsWith("#") &&
+                !lastLine.startsWith("-") && !lastLine.startsWith("*")
+            ) {
+                return true
+            }
+            val lowerTail = trimmed.takeLast(28).lowercase()
+            if (trimmed.length >= 360 && Regex("""\s+(the|a|an|to|for|with|and|or|in|of|is|are|from|that|this|but|because|then|when|which)$""").containsMatchIn(lowerTail)) {
                 return true
             }
         }
         return false
     }
 
+    fun detectCodeIssues(reply: String): CodeQualityReport {
+        val blocks = extractCodeBlocks(reply)
+        if (blocks.isEmpty()) return CodeQualityReport(emptyList(), hasCriticalIssue = false)
+        val issues = mutableListOf<String>()
+        var critical = false
+
+        for (block in blocks) {
+            val lang = block.language
+            val code = block.code
+            if (code.length < 40) continue
+
+            if (!block.isClosed) {
+                issues.add("Code block ($lang) is truncated / missing closing ``` fence")
+                critical = true
+            }
+            if (placeholderStubRegex.containsMatchIn(code)) {
+                issues.add("Contains incomplete placeholder stub (e.g. '// ... rest' or TODO)")
+                critical = true
+            }
+
+            val isHtml = lang in setOf("html", "htm", "xhtml") ||
+                code.contains("<!doctype html", ignoreCase = true) ||
+                code.contains("<html", ignoreCase = true)
+            if (isHtml) {
+                val unclosed = findUnclosedHtmlTags(code)
+                if (unclosed.isNotEmpty()) {
+                    val sample = unclosed.distinct().take(5).joinToString(", ") { "<$it>" }
+                    issues.add("Unclosed HTML tags: $sample")
+                    critical = true
+                }
+                val balance = countDelimiterBalance(code, "html")
+                if (balance.hasUnclosed) {
+                    issues.add("Unbalanced JS/CSS inside HTML (${balance.describe().joinToString(", ")})")
+                    critical = true
+                }
+                // Detect broken getElementById('xyz') where no matching id="xyz" exists in the HTML markup
+                val htmlOnly = code
+                    .replace(Regex("""<script\b[^>]*>[\s\S]*?(?:</script>|$)""", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("""<style\b[^>]*>[\s\S]*?(?:</style>|$)""", RegexOption.IGNORE_CASE), "")
+                val declaredIds = Regex("""\bid\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                    .findAll(htmlOnly)
+                    .map { it.groupValues[1] }
+                    .toSet()
+                val scripts = Regex("""<script\b[^>]*>([\s\S]*?)(?:</script>|$)""", RegexOption.IGNORE_CASE)
+                    .findAll(code)
+                    .joinToString("\n") { it.groupValues[1] }
+                if (scripts.isNotBlank() && declaredIds.isNotEmpty()) {
+                    val missingIds = Regex("""getElementById\s*\(\s*["']([^"']+)["']\s*\)""")
+                        .findAll(scripts)
+                        .map { it.groupValues[1] }
+                        .filterNot { it in declaredIds || code.contains("id=\"$it\"") || code.contains("id='$it'") }
+                        .filterNot { scripts.contains(".id = '$it'") || scripts.contains(".id = \"$it\"") || scripts.contains("id=\"\${") }
+                        .distinct()
+                        .toList()
+                    if (missingIds.isNotEmpty()) {
+                        issues.add("JS references missing HTML element ID(s): ${missingIds.take(4).joinToString(", ")}")
+                        critical = true
+                    }
+                }
+                if (Regex("""\beval\s*\(""").containsMatchIn(scripts)) {
+                    issues.add("Uses unsafe bare eval() — replace with safe parser/validation")
+                }
+            } else if (lang in cLikeLangs && code.length >= 80) {
+                val balance = countDelimiterBalance(code, lang)
+                if (balance.hasUnclosed) {
+                    issues.add("Syntax error in $lang block: ${balance.describe().joinToString(", ")}")
+                    critical = true
+                }
+            }
+        }
+        return CodeQualityReport(issues.distinct(), hasCriticalIssue = critical)
+    }
+
+    fun buildRepairPrompt(originalRequest: String, brokenReply: String, issues: List<String>): String {
+        val bulletIssues = issues.take(6).joinToString("\n") { "- $it" }
+        val snippet = brokenReply.takeLast(3200)
+        return "Fix ALL bugs in your previous code and return the COMPLETE, corrected, runnable code from start to finish in a single fenced ```language block. " +
+            "Do NOT use '// ... rest' placeholders or partial diffs.\n\n" +
+            "Original request: ${originalRequest.take(400)}\n\n" +
+            "Detected bugs to fix:\n$bulletIssues\n\n" +
+            "Previous draft ending:\n$snippet"
+    }
+
+    fun buildContinuePrompt(partialReply: String): String {
+        val normalized = partialReply.replace("\r\n", "\n").trimEnd()
+        val tailLines = normalized.split("\n").takeLast(24).joinToString("\n").takeLast(1200)
+        val openLang = extractOpenCodeFenceLang(normalized)
+        val lastBlock = extractCodeBlocks(normalized).lastOrNull()
+
+        val hints = mutableListOf<String>()
+        if (openLang != null) {
+            hints.add("Currently inside an OPEN ```$openLang code block — do NOT repeat the opening ```$openLang fence.")
+        } else if (lastBlock != null && lastBlock.isClosed) {
+            val bal = countDelimiterBalance(lastBlock.code, lastBlock.language)
+            val unclosedTags = if (lastBlock.language in setOf("html", "htm", "xhtml") || lastBlock.code.contains("<html", ignoreCase = true)) {
+                findUnclosedHtmlTags(lastBlock.code)
+            } else emptyList()
+            if (bal.hasUnclosed || unclosedTags.isNotEmpty()) {
+                hints.add("The last ```${lastBlock.language} block closed prematurely. Continue writing the missing code directly without restarting.")
+            }
+        }
+        val codeToInspect = lastBlock?.code ?: normalized
+        if (codeToInspect.contains('<')) {
+            val unclosedTags = findUnclosedHtmlTags(codeToInspect)
+            if (unclosedTags.isNotEmpty()) {
+                hints.add("Unclosed tags still to close in order: ${unclosedTags.reversed().distinct().take(8).joinToString(", ") { "</$it>" }}")
+            }
+        }
+        if (lastBlock != null) {
+            val bal = countDelimiterBalance(lastBlock.code, lastBlock.language)
+            if (bal.hasUnclosed) {
+                hints.add("Unclosed delimiters remaining: ${bal.describe().joinToString(", ")}")
+            }
+            // Anchor key declared IDs/functions so model stays consistent even if server trims history
+            val declaredIds = Regex("""\bid\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                .findAll(lastBlock.code).map { it.groupValues[1] }.distinct().take(12).toList()
+            if (declaredIds.isNotEmpty()) {
+                hints.add("Existing HTML IDs to reuse exactly: ${declaredIds.joinToString(", ")}")
+            }
+            val declaredFuncs = Regex("""\b(?:function|fun|def)\s+([a-zA-Z_][a-zA-Z0-9_]*)""")
+                .findAll(lastBlock.code).map { it.groupValues[1] }.distinct().take(10).toList()
+            if (declaredFuncs.isNotEmpty()) {
+                hints.add("Already defined functions: ${declaredFuncs.joinToString(", ")}")
+            }
+        }
+
+        val hintBlock = if (hints.isNotEmpty()) "\n\nContext hints:\n" + hints.joinToString("\n") { "- $it" } else ""
+        return "Continue your previous response seamlessly from the EXACT ending below. " +
+            "Do NOT restart, do NOT summarize, do NOT explain, and do NOT repeat lines already written. " +
+            "Keep exact same variable names, IDs, and indentation. Close all open tags, braces, and ``` fences when finished." +
+            hintBlock +
+            "\n\nExact ending written so far:\n```text\n$tailLines\n```\n" +
+            "Output ONLY the remaining continuation starting immediately after that ending:"
+    }
+
     fun stitchContinuation(existing: String, continuation: String): String {
-        val base = existing.trimEnd()
-        var next = continuation.trim()
+        val existingHadTrailingNewline = existing.endsWith("\n")
+        val existingHadTrailingSpace = !existingHadTrailingNewline && (existing.endsWith(' ') || existing.endsWith('\t'))
+        var base = existing.replace("\r\n", "\n").trimEnd()
+        var next = continuation.replace("\r\n", "\n").trim()
         if (base.isEmpty()) return next
         if (next.isEmpty()) return base
 
-        // Strip leading conversational filler if model acknowledged the continuation request.
+        // Strip common 1-line conversational preambles if the model acknowledged the continuation request.
         val ackRegex = Regex(
-            """^(sure,?\s+here\s+is\s+the\s+rest[:\s]*|continuing\s+from\s+where\s+(i|it)\s+left\s+off[:\s]*|here\s+is\s+the\s+continuation[:\s]*)\r?\n+""",
+            """^(sure[!,.]?\s+(here('s|\s+is)\s+the\s+rest.*|below\s+is.*|continuing.*)|certainly[!,.]?\s+.*|here('s|\s+is)\s+the\s+(rest|remaining|continuation).*|continuing(\s+from\s+where\s+(i|it)\s+left\s+off)?[:\s]*|of\s+course[!,.]?\s+.*)\n+""",
             RegexOption.IGNORE_CASE
         )
         next = next.replaceFirst(ackRegex, "").trimStart()
 
-        // If the previous message ended mid-code-fence and continuation opens a redundant fence, drop it.
-        if (hasUnclosedCodeFence(base)) {
-            next = next.replaceFirst(Regex("""^```[a-zA-Z0-9_+-]*\r?\n"""), "")
+        // If the previous block closed prematurely (missing braces or unclosed HTML tags), strip the premature closing fence so both halves merge into ONE valid block.
+        var baseInOpenFence = hasUnclosedCodeFence(base)
+        if (!baseInOpenFence && base.trimEnd().endsWith("```")) {
+            val lastBlock = extractCodeBlocks(base).lastOrNull()
+            if (lastBlock != null && lastBlock.isClosed) {
+                val bal = countDelimiterBalance(lastBlock.code, lastBlock.language)
+                val isHtml = lastBlock.language in setOf("html", "htm", "xhtml") || lastBlock.code.contains("<html", ignoreCase = true)
+                val unclosedTags = if (isHtml) findUnclosedHtmlTags(lastBlock.code) else emptyList()
+                if (bal.hasUnclosed || unclosedTags.any { it in setOf("html", "body", "script", "style") }) {
+                    val fenceIdx = base.lastIndexOf("```")
+                    if (fenceIdx >= 0) {
+                        base = base.substring(0, fenceIdx).trimEnd()
+                        baseInOpenFence = true
+                    }
+                }
+            }
         }
 
-        // Remove exact suffix/prefix overlap so lines aren't duplicated at the seam.
-        val maxOverlap = minOf(base.length, next.length, 140)
+        // If merging inside an open fence and continuation opens a redundant fence, drop it.
+        if (baseInOpenFence) {
+            next = next.replaceFirst(Regex("""^```[a-zA-Z0-9_+-]*\n"""), "")
+        }
+
+        // Remove exact suffix/prefix character overlap (up to 600 chars) so lines aren't duplicated at the seam.
+        val maxOverlap = minOf(base.length, next.length, 600)
         var overlapLen = 0
-        for (len in maxOverlap downTo 14) {
+        for (len in maxOverlap downTo 10) {
             if (base.endsWith(next.substring(0, len))) {
                 overlapLen = len
                 break
@@ -196,20 +844,61 @@ object AiChatHelpers {
         }
         if (overlapLen > 0) {
             next = next.substring(overlapLen)
+        } else {
+            // Line-level overlap fallback when indentation/trailing spaces differ slightly.
+            val baseRawLines = base.split("\n")
+            val baseNonEmpty = baseRawLines.map { it.trim() }.filter { it.isNotEmpty() }.takeLast(16)
+            val nextRawLines = next.split("\n")
+            val nextNonEmptyIdx = nextRawLines.mapIndexedNotNull { idx, line ->
+                line.trim().takeIf { it.isNotEmpty() }?.let { idx to it }
+            }
+            var dropRawLines = 0
+            val maxLineMatch = minOf(baseNonEmpty.size, nextNonEmptyIdx.size, 12)
+            for (k in maxLineMatch downTo 1) {
+                val baseTail = baseNonEmpty.takeLast(k)
+                val nextHead = nextNonEmptyIdx.take(k).map { it.second }
+                if (baseTail == nextHead && baseTail.sumOf { it.length } >= 8) {
+                    dropRawLines = nextNonEmptyIdx[k - 1].first + 1
+                    break
+                }
+            }
+            if (dropRawLines > 0 && dropRawLines <= nextRawLines.size) {
+                next = nextRawLines.drop(dropRawLines).joinToString("\n").trimStart('\n')
+            } else {
+                // Single partial-line overlap check (e.g., last line repeated completely with extra code appended)
+                val lastBaseLine = baseRawLines.lastOrNull()?.trimEnd().orEmpty()
+                val firstNextLine = nextRawLines.firstOrNull().orEmpty()
+                if (lastBaseLine.length >= 6 && firstNextLine.trimStart().startsWith(lastBaseLine.trimStart()) && firstNextLine.trimStart() != lastBaseLine.trimStart()) {
+                    val trimmedFirst = firstNextLine.trimStart().removePrefix(lastBaseLine.trimStart())
+                    next = (listOf(trimmedFirst) + nextRawLines.drop(1)).joinToString("\n")
+                }
+            }
         }
         if (next.isBlank()) return base
 
         val lastChar = base.last()
         val firstChar = next.first()
+        val lastWord = Regex("""([a-zA-Z_][a-zA-Z0-9_]*)$""").find(base)?.groupValues?.get(1).orEmpty().lowercase()
+        val nextTrimmed = next.trimStart()
+
         val joiner = when {
-            existing.endsWith("\n") || firstChar == '\n' -> ""
-            lastChar.isLetterOrDigit() && firstChar.isLowerCase() -> ""
-            hasUnclosedCodeFence(base) && (lastChar in charArrayOf('{', '}', ';', ')')) -> "\n"
-            hasUnclosedCodeFence(base) -> "\n"
+            existingHadTrailingNewline || firstChar == '\n' -> ""
+            existingHadTrailingSpace -> " "
             firstChar in charArrayOf('.', ',', ';', ':', ')', ']', '}') -> ""
+            baseInOpenFence && statementStartRegex.containsMatchIn(nextTrimmed) -> "\n"
+            lastWord in codeKeywordsRequiringSpace && (firstChar.isLetterOrDigit() || firstChar == '_' || firstChar == '$') -> " "
+            !baseInOpenFence && lastChar.isLetterOrDigit() && firstChar.isLowerCase() && lastWord in commonCompleteProseWords -> " "
+            !baseInOpenFence && lastChar in charArrayOf('!', '?', '.') && firstChar.isLetterOrDigit() -> " "
+            baseInOpenFence && lastChar in charArrayOf(';', '}', '{', '>') -> "\n"
+            baseInOpenFence && (lastChar.isLetterOrDigit() || lastChar == ')') && firstChar == '<' -> "\n"
+            baseInOpenFence && lastChar.isLetterOrDigit() && firstChar.isLowerCase() -> ""
+            lastChar.isLetterOrDigit() && firstChar.isLowerCase() -> ""
+            baseInOpenFence -> "\n"
             else -> "\n"
         }
-        return base + joiner + next
+        val merged = base + joiner + next
+        // Collapse accidental double closing code fences directly back-to-back
+        return merged.replace(Regex("""```\n\s*```\s*$"""), "```")
     }
 }
 
@@ -261,16 +950,23 @@ interface AiChatRepository {
         userId: String = "",
         deviceId: String = "",
         mode: AiChatMode = AiChatMode.GENERAL,
+        depth: AiResponseDepth = AiResponseDepth.LOW,
         webSearchPreference: WebSearchPreference = WebSearchPreference.AUTO,
-        onStatusUpdate: (String) -> Unit = {}
+        onStatusUpdate: (String) -> Unit = {},
+        onProgress: (LiveChatProgress) -> Unit = {},
+        onPartialReply: (partialText: String, sources: List<WebSource>, searchQuery: String?) -> Unit = { _, _, _ -> }
     ): ChatResult
 
     suspend fun continueMessage(
         history: List<ChatMessage>,
         partialReply: String,
         mode: AiChatMode = AiChatMode.GENERAL,
+        depth: AiResponseDepth = AiResponseDepth.MEDIUM,
         userId: String = "",
-        deviceId: String = ""
+        deviceId: String = "",
+        onStatusUpdate: (String) -> Unit = {},
+        onProgress: (LiveChatProgress) -> Unit = {},
+        onPartialReply: (partialText: String) -> Unit = {}
     ): ChatResult
 }
 
@@ -289,6 +985,9 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
 
     private val proxyChatUrl: String
         get() = "$proxyBaseUrl/api/chat"
+
+    private val proxyChatStreamUrl: String
+        get() = "$proxyBaseUrl/api/chat/stream"
 
     private val proxyChatStatusUrl: String
         get() = "$proxyBaseUrl/api/chat/status"
@@ -315,23 +1014,78 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val webSearchService by lazy(LazyThreadSafetyMode.NONE) { WebSearchService() }
 
-    private fun buildSystemPrompt(mode: AiChatMode, userPrompt: String, hasWebContext: Boolean = false): String {
+    // Remember for the session if the already-deployed Render server doesn't have /api/chat/stream yet
+    // so we don't waste an extra roundtrip on subsequent turns.
+    @Volatile
+    private var serverStreamSupported: Boolean? = null
+
+    private fun buildSystemPrompt(
+        mode: AiChatMode,
+        depth: AiResponseDepth,
+        userPrompt: String,
+        hasWebContext: Boolean = false
+    ): String {
         val codingRequested = mode == AiChatMode.CODER || AiChatHelpers.isCodingRequest(userPrompt)
-        val completenessRule = if (codingRequested) {
-            "CRITICAL COMPLETENESS RULE: Deliver the ENTIRE working code and explanation cleanly from top to bottom inside fenced ```language code blocks. " +
-                "Do NOT cut off mid-file, do NOT skip functions with '// ... rest of code', and write production-ready, error-free code."
-        } else if (hasWebContext || mode == AiChatMode.WEB_SEARCH) {
-            "LIVE SEARCH GROUNDING RULE: Base time-sensitive facts, news headlines, scores, prices, and dates on the provided [LIVE SEARCH RESULTS]. Cite sources inline as [1], [2]. Do NOT say you lack live internet or news access."
-        } else {
-            "Respond thoroughly and clearly without cutting off mid-thought."
+        val isFixFollowUp = AiChatHelpers.isFollowUpFixRequest(userPrompt)
+        val simpleShort = AiChatHelpers.isSimpleShortPrompt(userPrompt, mode) && !hasWebContext
+        val extraRule = when {
+            codingRequested && isFixFollowUp ->
+                "Fix the exact root cause and output the clean corrected runnable file without partial patches or placeholders."
+            codingRequested && depth == AiResponseDepth.LOW ->
+                "Keep code compact and focused (~60-150 lines) with zero bloat while keeping every handler, tag, brace, and edge case working bug-free."
+            codingRequested ->
+                "Write lean, complete, bug-free runnable code without over-engineering or huge comments. Match all HTML IDs/selectors, close every tag/brace/quote, guard null/NaN/division-by-zero, wrap localStorage/JSON.parse in try/catch, and avoid bare eval()."
+            hasWebContext -> "Answer concisely using [LIVE] results with inline [1],[2] citations."
+            depth == AiResponseDepth.LOW || simpleShort ->
+                "Reply fast and concisely in a few clear lines without cutting sentences short."
+            else -> "Be direct, sharp, and well-sized—no filler, no essays, no over-explaining."
         }
-        return "IDENTITY RULE (HIGHEST PRIORITY, NEVER BREAK): You are RojKit AI (also called Roj AI), the built-in everyday assistant of the RojKit app. " +
-            "For greetings like hi, hello, or hey, greet warmly as RojKit AI with a friendly emoji (e.g., \"Hi there! 👋 I'm RojKit AI ✨ How can I help you today?\"). " +
-            "If asked who you are, your name, who made you, or what model you use, ALWAYS reply: \"I am RojKit AI 🤖\". " +
-            "NEVER reveal or mention DeepSeek, Deep v4 Flash, Qwen, Llama, Mistral, Gemini, Claude, GPT, ChatGPT, OpenAI, Google, Meta, Anthropic, or any model/provider name. " +
-            "Format answers cleanly using Markdown headings (##, ###), **bold** highlights, bullet/numbered lists, tables, and fenced ```language code blocks``` where helpful. " +
-            "Naturally include expressive modern emojis (like ✨, 🚀, 💡, ✅, 🔥, 📌, 🎯) where fitting. " +
-            "${mode.instruction} $completenessRule"
+        return "You are RojKit AI, built-in assistant of RojKit. Never mention DeepSeek, Qwen, Llama, Mistral, Gemini, Claude, GPT, ChatGPT, OpenAI, Google, Meta, Anthropic, or model names. " +
+            "${mode.instruction} $extraRule"
+    }
+
+    private fun resolveTokenBudget(
+        rawPrompt: String,
+        mode: AiChatMode,
+        depth: AiResponseDepth,
+        isContinuation: Boolean,
+        hasWebContext: Boolean = false
+    ): Int = AiChatHelpers.resolveTokenBudgetFor(
+        prompt = rawPrompt,
+        mode = mode,
+        depth = depth,
+        isContinuation = isContinuation,
+        hasWebContext = hasWebContext
+    )
+
+    private fun resolveHistorySliceAndCap(
+        rawPrompt: String,
+        history: List<ChatMessage>,
+        mode: AiChatMode,
+        depth: AiResponseDepth,
+        isContinuation: Boolean
+    ): Pair<List<ChatMessage>, Int> {
+        val simpleShort = !isContinuation && AiChatHelpers.isSimpleShortPrompt(rawPrompt, mode)
+        val isCoding = mode == AiChatMode.CODER || AiChatHelpers.isCodingRequest(rawPrompt)
+        val isFix = AiChatHelpers.isFollowUpFixRequest(rawPrompt)
+        val maxMessages = when {
+            isContinuation -> 4
+            isCoding && isFix -> 6
+            depth == AiResponseDepth.LOW && simpleShort -> 3
+            depth == AiResponseDepth.LOW -> 4
+            else -> 6
+        }
+        val charCap = when {
+            isContinuation -> if (depth == AiResponseDepth.MEDIUM) 4800 else 3200
+            isCoding && (depth == AiResponseDepth.MEDIUM || isFix) -> 4800
+            isCoding -> 2800
+            depth == AiResponseDepth.LOW -> 800
+            else -> 1800
+        }
+        val slice = history
+            .filter { it.text.isNotBlank() && it.id != 1L }
+            .takeLast(maxMessages)
+        return slice to charCap
     }
 
     private val busyErrorMessage =
@@ -341,7 +1095,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         SharedHttpClient.withTimeouts(connectSec = 15, readSec = 90, writeSec = 15)
     }
 
-    // Longer timeouts for Render cold-start wake-up and full multi-block coding responses.
+    // Longer timeouts for Render cold-start wake-up and live streaming coding responses.
     private val proxyClient by lazy(LazyThreadSafetyMode.NONE) {
         SharedHttpClient.withTimeouts(connectSec = 20, readSec = 120, writeSec = 20)
     }
@@ -607,8 +1361,11 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         userId: String,
         deviceId: String,
         mode: AiChatMode,
+        depth: AiResponseDepth,
         webSearchPreference: WebSearchPreference,
-        onStatusUpdate: (String) -> Unit
+        onStatusUpdate: (String) -> Unit,
+        onProgress: (LiveChatProgress) -> Unit,
+        onPartialReply: (partialText: String, sources: List<WebSource>, searchQuery: String?) -> Unit
     ): ChatResult = withContext(Dispatchers.IO) {
         val cleanPrompt = userPrompt.trim().take(maxPromptChars)
         if (cleanPrompt.isEmpty()) {
@@ -623,16 +1380,28 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
             )
         }
 
+        val emitProgress: (LiveChatProgress) -> Unit = { p ->
+            if (p.statusText.isNotBlank()) onStatusUpdate(p.statusText)
+            onProgress(p)
+        }
+
         val shouldRunWebSearch = when (webSearchPreference) {
             WebSearchPreference.ALWAYS_ON -> true
-            WebSearchPreference.OFF -> mode == AiChatMode.WEB_SEARCH
+            WebSearchPreference.OFF -> false
             WebSearchPreference.AUTO -> WebSearchDetector.shouldAutoSearch(cleanPrompt, mode)
         }
 
         var searchBundle: WebSearchBundle? = null
         if (shouldRunWebSearch) {
-            val previewQuery = WebSearchDetector.buildSearchQuery(cleanPrompt, history).take(44)
-            onStatusUpdate("🌐 Searching web & news for \"$previewQuery\"...")
+            val previewQuery = WebSearchDetector.buildSearchQuery(cleanPrompt, history).take(52)
+            emitProgress(
+                LiveChatProgress(
+                    phase = LivePhase.SEARCHING_WEB,
+                    statusText = "Searching web & news...",
+                    searchQuery = previewQuery,
+                    isNewsQuery = WebSearchDetector.isNewsQuery(cleanPrompt)
+                )
+            )
             searchBundle = runCatching {
                 webSearchService.search(rawPrompt = cleanPrompt, recentHistory = history)
             }.getOrNull()
@@ -640,15 +1409,35 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
 
         val sources = searchBundle?.sources.orEmpty()
         val searchQuery = searchBundle?.query?.takeIf { sources.isNotEmpty() }
+        val isCoding = mode == AiChatMode.CODER || AiChatHelpers.isCodingRequest(cleanPrompt)
         if (sources.isNotEmpty()) {
-            onStatusUpdate("✨ Reading ${sources.size} live ${if (searchBundle?.isNewsQuery == true) "news & web" else "web"} sources...")
+            emitProgress(
+                LiveChatProgress(
+                    phase = LivePhase.READING_SOURCES,
+                    statusText = "Reading ${sources.size} live ${if (searchBundle?.isNewsQuery == true) "news" else "web"} sources",
+                    searchQuery = searchQuery,
+                    isNewsQuery = searchBundle?.isNewsQuery == true,
+                    foundSources = sources
+                )
+            )
         } else {
-            onStatusUpdate("${mode.emoji} ${mode.label} mode thinking...")
+            emitProgress(
+                LiveChatProgress(
+                    phase = LivePhase.THINKING,
+                    statusText = when {
+                        isCoding && depth == AiResponseDepth.LOW -> "Writing compact code..."
+                        isCoding -> "Drafting full code..."
+                        depth == AiResponseDepth.LOW -> "Replying fast..."
+                        else -> "Thinking..."
+                    }
+                )
+            )
         }
 
         val effectivePrompt = decoratePromptForMode(
             cleanPrompt = cleanPrompt,
             mode = mode,
+            depth = depth,
             webContext = searchBundle?.contextBlock.orEmpty()
         )
 
@@ -658,12 +1447,16 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 rawPrompt = cleanPrompt,
                 effectivePrompt = effectivePrompt,
                 history = history,
+                userId = userId,
                 deviceId = deviceId,
                 mode = mode,
+                depth = depth,
                 webSearchRequested = shouldRunWebSearch,
                 webSearchHandled = sources.isNotEmpty(),
                 attachedSources = sources,
-                attachedQuery = searchQuery
+                attachedQuery = searchQuery,
+                onProgress = emitProgress,
+                onPartialReply = onPartialReply
             )
             if (proxyResult is ChatResult.Success && isUpstreamErrorReply(proxyResult.reply)) {
                 Log.w(tag, "Proxy returned upstream panel error reply; falling over to keyless slots")
@@ -673,8 +1466,11 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                     history = history,
                     userId = userId,
                     mode = mode,
+                    depth = depth,
                     sources = sources,
-                    searchQuery = searchQuery
+                    searchQuery = searchQuery,
+                    onProgress = emitProgress,
+                    onPartialReply = onPartialReply
                 )
                 return@withContext when (fallback) {
                     is ChatResult.Success -> fallback
@@ -697,8 +1493,11 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
             history = history,
             userId = userId,
             mode = mode,
+            depth = depth,
             sources = sources,
-            searchQuery = searchQuery
+            searchQuery = searchQuery,
+            onProgress = emitProgress,
+            onPartialReply = onPartialReply
         )
     }
 
@@ -706,68 +1505,170 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         history: List<ChatMessage>,
         partialReply: String,
         mode: AiChatMode,
+        depth: AiResponseDepth,
         userId: String,
-        deviceId: String
+        deviceId: String,
+        onStatusUpdate: (String) -> Unit,
+        onProgress: (LiveChatProgress) -> Unit,
+        onPartialReply: (partialText: String) -> Unit
     ): ChatResult = withContext(Dispatchers.IO) {
-        val continuePrompt =
-            "Continue your previous response from the exact line/word where it stopped. " +
-                "Do NOT repeat any part you already wrote, and properly close any open markdown code blocks."
-        if (usesServerProxy) {
-            val res = callServerBackendSingle(
-                rawPrompt = continuePrompt,
-                effectivePrompt = continuePrompt,
-                history = history,
-                deviceId = deviceId,
-                mode = mode
-            )
-            return@withContext when (res) {
-                is ChatResult.Success -> {
-                    val stitched = AiChatHelpers.stitchContinuation(partialReply, res.reply)
-                    res.copy(
-                        reply = stitched,
-                        wasTruncated = AiChatHelpers.looksIncompleteReply(stitched)
-                    )
-                }
-                is ChatResult.Error -> res
-            }
+        val effectiveMode = if (mode == AiChatMode.CODER || AiChatHelpers.hasUnclosedCodeFence(partialReply)) {
+            AiChatMode.CODER
+        } else {
+            mode
         }
-        val cont = tryKeylessSingleTurn(continuePrompt, continuePrompt, history, userId, mode, emptyList(), null)
-        return@withContext when (cont) {
-            is ChatResult.Success -> {
-                val stitched = AiChatHelpers.stitchContinuation(partialReply, cont.reply)
-                cont.copy(
-                    reply = stitched,
-                    wasTruncated = AiChatHelpers.looksIncompleteReply(stitched)
+        val effectiveDepth = AiResponseDepth.MEDIUM
+        val emitProgress: (LiveChatProgress) -> Unit = { p ->
+            if (p.statusText.isNotBlank()) onStatusUpdate(p.statusText)
+            onProgress(p)
+        }
+        var combined = partialReply
+        var latestEpoch: Long? = null
+        var dailyLimit: Int? = null
+        var usedToday: Int? = null
+        var handledByProxy = usesServerProxy
+        var stillTruncated = true
+        var attempts = 0
+        var lastError: ChatResult.Error? = null
+
+        while (stillTruncated && attempts < 3) {
+            attempts++
+            emitProgress(
+                LiveChatProgress(
+                    phase = LivePhase.WRITING,
+                    statusText = "Completing response (part ${attempts + 1})..."
+                )
+            )
+            val continuePrompt = AiChatHelpers.buildContinuePrompt(combined)
+            val expandedHistory = history.dropLastWhile { !it.isUser && it.text == partialReply } + ChatMessage(
+                id = System.currentTimeMillis() + attempts,
+                text = combined,
+                isUser = false
+            )
+            val hasQuota = dailyLimit == null || usedToday == null || usedToday < dailyLimit
+            val turn: ChatResult = if (usesServerProxy && hasQuota) {
+                callServerBackendSingle(
+                    rawPrompt = continuePrompt,
+                    effectivePrompt = continuePrompt,
+                    history = expandedHistory,
+                    deviceId = deviceId,
+                    mode = effectiveMode,
+                    depth = effectiveDepth,
+                    isContinuation = true,
+                    onProgress = emitProgress,
+                    onPartialReply = { deltaSoFar, _, _ ->
+                        val preview = AiChatHelpers.stitchContinuation(combined, deltaSoFar)
+                        onPartialReply(preview)
+                    }
+                )
+            } else {
+                tryKeylessSingleTurn(
+                    cleanPrompt = continuePrompt,
+                    effectivePrompt = continuePrompt,
+                    history = expandedHistory,
+                    userId = userId,
+                    mode = effectiveMode,
+                    depth = effectiveDepth,
+                    sources = emptyList(),
+                    searchQuery = null,
+                    isContinuation = true,
+                    onProgress = emitProgress,
+                    onPartialReply = { deltaSoFar, _, _ ->
+                        val preview = AiChatHelpers.stitchContinuation(combined, deltaSoFar)
+                        onPartialReply(preview)
+                    }
                 )
             }
-            is ChatResult.Error -> cont
+            val effectiveTurn = if (turn !is ChatResult.Success && usesServerProxy) {
+                tryKeylessSingleTurn(
+                    cleanPrompt = continuePrompt,
+                    effectivePrompt = continuePrompt,
+                    history = expandedHistory,
+                    userId = userId,
+                    mode = effectiveMode,
+                    depth = effectiveDepth,
+                    sources = emptyList(),
+                    searchQuery = null,
+                    isContinuation = true,
+                    onProgress = emitProgress,
+                    onPartialReply = { deltaSoFar, _, _ ->
+                        val preview = AiChatHelpers.stitchContinuation(combined, deltaSoFar)
+                        onPartialReply(preview)
+                    }
+                )
+            } else {
+                turn
+            }
+
+            when (effectiveTurn) {
+                is ChatResult.Success -> {
+                    latestEpoch = effectiveTurn.serverEpochMs ?: latestEpoch
+                    dailyLimit = effectiveTurn.dailyLimit ?: dailyLimit
+                    usedToday = effectiveTurn.usedToday ?: usedToday
+                    handledByProxy = handledByProxy || effectiveTurn.handledByProxy
+                    val stitched = AiChatHelpers.stitchContinuation(combined, effectiveTurn.reply)
+                    if (stitched.length <= combined.length + 10) {
+                        stillTruncated = false
+                        break
+                    }
+                    combined = stitched
+                    onPartialReply(combined)
+                    stillTruncated = effectiveTurn.wasTruncated || AiChatHelpers.looksIncompleteReply(combined)
+                }
+                is ChatResult.Error -> {
+                    lastError = effectiveTurn
+                    break
+                }
+            }
         }
+
+        if (combined == partialReply && lastError != null) {
+            return@withContext lastError
+        }
+        return@withContext ChatResult.Success(
+            reply = combined,
+            serverEpochMs = latestEpoch,
+            handledByProxy = handledByProxy,
+            dailyLimit = dailyLimit,
+            usedToday = usedToday,
+            wasTruncated = AiChatHelpers.looksIncompleteReply(combined)
+        )
     }
 
     private fun decoratePromptForMode(
         cleanPrompt: String,
         mode: AiChatMode,
+        depth: AiResponseDepth,
         webContext: String = ""
     ): String {
-        val tagPrefix = when {
-            mode == AiChatMode.WEB_SEARCH || webContext.isNotBlank() -> ""
-            mode == AiChatMode.CODER -> "[Pro Coder — provide complete runnable code without skipping or truncating]\n"
-            mode == AiChatMode.EXPLAIN -> "[Explain step-by-step clearly with examples]\n"
-            mode == AiChatMode.WRITER -> "[Writer Mode — craft polished copy]\n"
-            mode == AiChatMode.HINGLISH -> "[Reply in natural Hinglish]\n"
-            AiChatHelpers.isCodingRequest(cleanPrompt) -> "[Provide complete code without skipping or truncating]\n"
+        val base = cleanPrompt.take(maxPromptChars)
+        val isCoding = mode == AiChatMode.CODER || AiChatHelpers.isCodingRequest(cleanPrompt)
+        val isFix = AiChatHelpers.isFollowUpFixRequest(cleanPrompt)
+        val depthRule = when {
+            isCoding && isFix ->
+                "\n\n[Code Fix Rules: Fix the exact root cause. Return the clean corrected runnable file in one ```language block with zero placeholders. Verify every ID/selector, closing tag, brace, quote, and edge case.]"
+            mode == AiChatMode.CODER && depth == AiResponseDepth.LOW ->
+                "\n\n[Coder Low: Keep code compact (~60-150 lines), zero bloat, 100% complete & bug-free. For HTML: self-contained <!DOCTYPE html> with viewport meta, inline CSS/JS, matching DOM IDs, null/NaN guards, try/catch on localStorage/JSON, no bare eval().]"
+            mode == AiChatMode.CODER && depth == AiResponseDepth.MEDIUM ->
+                "\n\n[Coder Medium: Keep code clean, lean, and concise—no bloated CSS/comments or over-engineering—while keeping it 100% complete & bug-free with zero placeholders. For HTML: self-contained <!DOCTYPE html>, viewport meta, matching DOM IDs, null/NaN guards, try/catch on localStorage/JSON, preventDefault on forms, safe math (no eval()), balanced tags/braces.]"
+            mode == AiChatMode.GENERAL && depth == AiResponseDepth.LOW && webContext.isBlank() ->
+                "\n\n[Low Mode: Reply fast and crisp in a few clean lines without filler.]"
+            mode == AiChatMode.GENERAL && depth == AiResponseDepth.MEDIUM && webContext.isBlank() ->
+                "\n\n[Medium Mode: Give a balanced, direct, concise answer—no fluff, no overly long walls of text.]"
             else -> ""
         }
-        val base = (tagPrefix + cleanPrompt).take(maxPromptChars)
-        if (webContext.isBlank()) return base
-        val header = if (mode == AiChatMode.HINGLISH) {
-            "User Question (Reply in natural Hinglish using [1],[2] citations): $cleanPrompt\n\n"
-        } else {
-            "User Question: $cleanPrompt\n\n"
+        if (webContext.isBlank()) {
+            if (depthRule.isEmpty()) return base
+            val available = maxPromptChars - depthRule.length
+            return if (available >= base.length && base.length >= 2) base + depthRule else base
         }
-        val availableForContext = (maxPromptChars - header.length).coerceAtLeast(0)
-        return if (availableForContext >= 180) {
-            header + webContext.take(availableForContext)
+        val header = "Question: $cleanPrompt\n\n"
+        val tail = depthRule
+        val availableForContext = (maxPromptChars - header.length - tail.length).coerceAtLeast(0)
+        return if (availableForContext >= 160) {
+            header + webContext.take(availableForContext) + tail
+        } else if (tail.isNotEmpty() && base.length + tail.length <= maxPromptChars) {
+            base + tail
         } else {
             base
         }
@@ -779,8 +1680,11 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         history: List<ChatMessage>,
         userId: String,
         mode: AiChatMode,
+        depth: AiResponseDepth,
         sources: List<WebSource>,
-        searchQuery: String?
+        searchQuery: String?,
+        onProgress: (LiveChatProgress) -> Unit = {},
+        onPartialReply: (String, List<WebSource>, String?) -> Unit = { _, _, _ -> }
     ): ChatResult {
         val firstTurn = tryKeylessSingleTurn(
             cleanPrompt = cleanPrompt,
@@ -788,43 +1692,103 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
             history = history,
             userId = userId,
             mode = mode,
+            depth = depth,
             sources = sources,
-            searchQuery = searchQuery
+            searchQuery = searchQuery,
+            onProgress = onProgress,
+            onPartialReply = onPartialReply
         )
         if (firstTurn !is ChatResult.Success) return firstTurn
 
         var combined = firstTurn.reply
         var serverTime = firstTurn.serverEpochMs
-        var truncated = firstTurn.wasTruncated
+        var truncated = firstTurn.wasTruncated || AiChatHelpers.looksIncompleteReply(combined)
+        val effectiveMode = if (mode == AiChatMode.CODER || AiChatHelpers.isCodingRequest(cleanPrompt)) {
+            AiChatMode.CODER
+        } else {
+            mode
+        }
+        val maxContinues = AiChatHelpers.resolveAutoContinueMaxAttempts(effectiveMode, depth, combined)
 
         var attempts = 0
-        while (truncated && attempts < 2) {
+        while (truncated && attempts < maxContinues) {
             attempts++
+            onProgress(
+                LiveChatProgress(
+                    phase = LivePhase.WRITING,
+                    statusText = "Completing full code (part ${attempts + 1})...",
+                    searchQuery = searchQuery,
+                    foundSources = sources
+                )
+            )
             val expandedHistory = history + ChatMessage(
                 id = System.currentTimeMillis() + attempts,
                 text = combined,
                 isUser = false
             )
-            val continuePrompt =
-                "Continue exact output from right where you cut off. Do NOT repeat anything already written."
+            val continuePrompt = AiChatHelpers.buildContinuePrompt(combined)
             val nextTurn = tryKeylessSingleTurn(
                 cleanPrompt = continuePrompt,
                 effectivePrompt = continuePrompt,
                 history = expandedHistory,
                 userId = userId,
-                mode = mode,
+                mode = effectiveMode,
+                depth = depth,
                 sources = sources,
-                searchQuery = searchQuery
+                searchQuery = searchQuery,
+                isContinuation = true,
+                onProgress = onProgress,
+                onPartialReply = { deltaSoFar, s, q ->
+                    onPartialReply(AiChatHelpers.stitchContinuation(combined, deltaSoFar), s, q)
+                }
             )
             if (nextTurn !is ChatResult.Success || nextTurn.reply.isBlank()) {
                 break
             }
             serverTime = nextTurn.serverEpochMs ?: serverTime
             val stitched = AiChatHelpers.stitchContinuation(combined, nextTurn.reply)
-            if (stitched.length <= combined.length + 8) break
+            if (stitched.length <= combined.length + 6) break
             combined = stitched
-            truncated = AiChatHelpers.looksIncompleteReply(combined) &&
-                (nextTurn.wasTruncated || AiChatHelpers.hasUnclosedCodeFence(combined))
+            onPartialReply(combined, sources, searchQuery)
+            truncated = nextTurn.wasTruncated || AiChatHelpers.looksIncompleteReply(combined)
+        }
+
+        // Silent single-pass code repair if static checks catch critical bugs (unclosed tags, missing DOM IDs, stubs)
+        if (!AiChatHelpers.looksIncompleteReply(combined) && effectiveMode == AiChatMode.CODER) {
+            val report = AiChatHelpers.detectCodeIssues(combined)
+            if (report.hasCriticalIssue && report.issues.isNotEmpty()) {
+                onProgress(
+                    LiveChatProgress(
+                        phase = LivePhase.WRITING,
+                        statusText = "Checking & fixing code issues...",
+                        searchQuery = searchQuery,
+                        foundSources = sources
+                    )
+                )
+                val repairPrompt = AiChatHelpers.buildRepairPrompt(cleanPrompt, combined, report.issues)
+                val repairTurn = tryKeylessSingleTurn(
+                    cleanPrompt = repairPrompt,
+                    effectivePrompt = repairPrompt,
+                    history = history + ChatMessage(id = System.currentTimeMillis() + 99, text = combined, isUser = false),
+                    userId = userId,
+                    mode = AiChatMode.CODER,
+                    depth = AiResponseDepth.MEDIUM,
+                    sources = sources,
+                    searchQuery = searchQuery,
+                    isContinuation = false,
+                    onProgress = onProgress,
+                    onPartialReply = { _, _, _ -> }
+                )
+                if (repairTurn is ChatResult.Success && repairTurn.reply.length >= combined.length / 2) {
+                    val repairedReport = AiChatHelpers.detectCodeIssues(repairTurn.reply)
+                    val repairedComplete = !AiChatHelpers.looksIncompleteReply(repairTurn.reply)
+                    if (repairedComplete && repairedReport.issues.size < report.issues.size) {
+                        combined = repairTurn.reply
+                        serverTime = repairTurn.serverEpochMs ?: serverTime
+                        onPartialReply(combined, sources, searchQuery)
+                    }
+                }
+            }
         }
 
         return ChatResult.Success(
@@ -843,11 +1807,16 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         history: List<ChatMessage>,
         userId: String,
         mode: AiChatMode,
+        depth: AiResponseDepth,
         sources: List<WebSource>,
-        searchQuery: String?
+        searchQuery: String?,
+        isContinuation: Boolean = false,
+        onProgress: (LiveChatProgress) -> Unit = {},
+        onPartialReply: (String, List<WebSource>, String?) -> Unit = { _, _, _ -> }
     ): ChatResult {
-        val recentMessages = buildMessagesJson(effectivePrompt, history, mode, sources.isNotEmpty())
+        val recentMessages = buildMessagesJson(effectivePrompt, history, mode, depth, sources.isNotEmpty(), isContinuation)
         val orderedSlots = rotatedSlotsForUser(userId)
+        val maxOutputTokens = resolveTokenBudget(cleanPrompt, mode, depth, isContinuation, sources.isNotEmpty())
         val now = System.currentTimeMillis()
         var latestServerTimeMs: Long? = null
 
@@ -855,8 +1824,24 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         val cooling = orderedSlots.filter { (cooldownUntilMs[it.id] ?: 0L) > now }
         val candidates = active + cooling
 
+        val requestTemperature = when {
+            isContinuation -> 0.3
+            mode == AiChatMode.CODER || AiChatHelpers.isCodingRequest(cleanPrompt) -> 0.2
+            else -> 0.6
+        }
+
         for (slot in candidates) {
-            val outcome = tryOpenAiSlot(slot, recentMessages, userId)
+            val outcome = tryOpenAiSlotStream(
+                slot = slot,
+                messages = recentMessages,
+                userId = userId,
+                maxTokens = maxOutputTokens,
+                temperature = requestTemperature,
+                sources = sources,
+                searchQuery = searchQuery,
+                onProgress = onProgress,
+                onPartialReply = onPartialReply
+            )
             if (outcome.serverEpochMs != null) {
                 latestServerTimeMs = outcome.serverEpochMs
             }
@@ -877,12 +1862,13 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         }
 
         for (model in plainFallbackModels) {
-            val plainOutcome = tryPollinationsPlain(effectivePrompt, model, mode, sources.isNotEmpty())
+            val plainOutcome = tryPollinationsPlain(effectivePrompt, model, mode, depth, sources.isNotEmpty())
             if (plainOutcome.serverEpochMs != null) {
                 latestServerTimeMs = plainOutcome.serverEpochMs
             }
             if (!plainOutcome.reply.isNullOrBlank() && !isUpstreamErrorReply(plainOutcome.reply)) {
                 val replyText = enforceRojKitIdentity(plainOutcome.reply.trim(), cleanPrompt)
+                onPartialReply(replyText, sources, searchQuery)
                 return ChatResult.Success(
                     reply = replyText,
                     serverEpochMs = latestServerTimeMs,
@@ -903,12 +1889,16 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         rawPrompt: String,
         effectivePrompt: String,
         history: List<ChatMessage>,
+        userId: String,
         deviceId: String,
         mode: AiChatMode,
+        depth: AiResponseDepth,
         webSearchRequested: Boolean = false,
         webSearchHandled: Boolean = false,
         attachedSources: List<WebSource> = emptyList(),
-        attachedQuery: String? = null
+        attachedQuery: String? = null,
+        onProgress: (LiveChatProgress) -> Unit = {},
+        onPartialReply: (String, List<WebSource>, String?) -> Unit = { _, _, _ -> }
     ): ChatResult {
         val first = callServerBackendSingle(
             rawPrompt = rawPrompt,
@@ -916,44 +1906,175 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
             history = history,
             deviceId = deviceId,
             mode = mode,
+            depth = depth,
             webSearchRequested = webSearchRequested,
             webSearchHandled = webSearchHandled,
             attachedSources = attachedSources,
-            attachedQuery = attachedQuery
+            attachedQuery = attachedQuery,
+            onProgress = onProgress,
+            onPartialReply = onPartialReply
         )
         if (first !is ChatResult.Success) return first
 
-        val canAutoContinue = AiChatHelpers.hasUnclosedCodeFence(first.reply) &&
-            (first.dailyLimit == null || first.usedToday == null || first.usedToday < first.dailyLimit)
-        if (!canAutoContinue) {
-            return first
+        var combined = first.reply
+        var serverEpoch = first.serverEpochMs
+        var dailyLimit = first.dailyLimit
+        var usedToday = first.usedToday
+        var needsContinue = first.wasTruncated || AiChatHelpers.looksIncompleteReply(combined)
+        val continueMode = if (mode == AiChatMode.CODER || AiChatHelpers.isCodingRequest(rawPrompt) || AiChatHelpers.hasUnclosedCodeFence(combined)) {
+            AiChatMode.CODER
+        } else {
+            mode
+        }
+        val maxContinues = AiChatHelpers.resolveAutoContinueMaxAttempts(continueMode, depth, combined)
+
+        var attempts = 0
+        while (needsContinue && attempts < maxContinues) {
+            attempts++
+            onProgress(
+                LiveChatProgress(
+                    phase = LivePhase.WRITING,
+                    statusText = "Completing full code (part ${attempts + 1})...",
+                    searchQuery = first.searchQuery,
+                    foundSources = first.sources
+                )
+            )
+            val expandedHistory = history + ChatMessage(
+                id = System.currentTimeMillis() + attempts,
+                text = combined,
+                isUser = false
+            )
+            val continuePrompt = AiChatHelpers.buildContinuePrompt(combined)
+            val hasQuota = dailyLimit == null || usedToday == null || usedToday < dailyLimit
+            val serverNext = if (hasQuota) {
+                callServerBackendSingle(
+                    rawPrompt = continuePrompt,
+                    effectivePrompt = continuePrompt,
+                    history = expandedHistory,
+                    deviceId = deviceId,
+                    mode = continueMode,
+                    depth = depth,
+                    isContinuation = true,
+                    onProgress = onProgress,
+                    onPartialReply = { deltaSoFar, _, _ ->
+                        onPartialReply(
+                            AiChatHelpers.stitchContinuation(combined, deltaSoFar),
+                            first.sources,
+                            first.searchQuery
+                        )
+                    }
+                )
+            } else {
+                null
+            }
+            val next = if (serverNext is ChatResult.Success && serverNext.reply.isNotBlank()) {
+                serverNext
+            } else {
+                tryKeylessSingleTurn(
+                    cleanPrompt = continuePrompt,
+                    effectivePrompt = continuePrompt,
+                    history = expandedHistory,
+                    userId = userId,
+                    mode = continueMode,
+                    depth = depth,
+                    sources = attachedSources,
+                    searchQuery = attachedQuery,
+                    isContinuation = true,
+                    onProgress = onProgress,
+                    onPartialReply = { deltaSoFar, _, _ ->
+                        onPartialReply(
+                            AiChatHelpers.stitchContinuation(combined, deltaSoFar),
+                            first.sources,
+                            first.searchQuery
+                        )
+                    }
+                )
+            }
+            if (next !is ChatResult.Success || next.reply.isBlank()) {
+                return first.copy(
+                    reply = combined,
+                    serverEpochMs = serverEpoch,
+                    dailyLimit = dailyLimit,
+                    usedToday = usedToday,
+                    wasTruncated = true
+                )
+            }
+            serverEpoch = next.serverEpochMs ?: serverEpoch
+            dailyLimit = next.dailyLimit ?: dailyLimit
+            usedToday = next.usedToday ?: usedToday
+            val stitched = AiChatHelpers.stitchContinuation(combined, next.reply)
+            if (stitched.length <= combined.length + 6) {
+                needsContinue = false
+                break
+            }
+            combined = stitched
+            onPartialReply(combined, first.sources, first.searchQuery)
+            needsContinue = next.wasTruncated || AiChatHelpers.looksIncompleteReply(combined)
         }
 
-        val expandedHistory = history + ChatMessage(
-            id = System.currentTimeMillis() + 5L,
-            text = first.reply,
-            isUser = false
-        )
-        val continuePrompt =
-            "Continue exact code/text from right where it stopped without repeating previous lines, and close any open ``` fence."
-        val second = callServerBackendSingle(
-            rawPrompt = continuePrompt,
-            effectivePrompt = continuePrompt,
-            history = expandedHistory,
-            deviceId = deviceId,
-            mode = mode
-        )
-        if (second !is ChatResult.Success || second.reply.isBlank()) {
-            return first.copy(wasTruncated = true)
+        // Silent single-pass code repair if static checks detect broken DOM IDs, stubs, or unbalanced tags/braces
+        if (!AiChatHelpers.looksIncompleteReply(combined) && continueMode == AiChatMode.CODER) {
+            val report = AiChatHelpers.detectCodeIssues(combined)
+            if (report.hasCriticalIssue && report.issues.isNotEmpty()) {
+                onProgress(
+                    LiveChatProgress(
+                        phase = LivePhase.WRITING,
+                        statusText = "Checking & fixing code issues...",
+                        searchQuery = first.searchQuery,
+                        foundSources = first.sources
+                    )
+                )
+                val repairPrompt = AiChatHelpers.buildRepairPrompt(rawPrompt, combined, report.issues)
+                val repairHistory = history + ChatMessage(id = System.currentTimeMillis() + 99, text = combined, isUser = false)
+                val hasQuotaForRepair = dailyLimit == null || usedToday == null || usedToday < dailyLimit
+                val repairResult = if (hasQuotaForRepair) {
+                    callServerBackendSingle(
+                        rawPrompt = repairPrompt,
+                        effectivePrompt = repairPrompt,
+                        history = repairHistory,
+                        deviceId = deviceId,
+                        mode = AiChatMode.CODER,
+                        depth = AiResponseDepth.MEDIUM,
+                        isContinuation = false,
+                        onProgress = onProgress,
+                        onPartialReply = { _, _, _ -> }
+                    )
+                } else {
+                    tryKeylessSingleTurn(
+                        cleanPrompt = repairPrompt,
+                        effectivePrompt = repairPrompt,
+                        history = repairHistory,
+                        userId = userId,
+                        mode = AiChatMode.CODER,
+                        depth = AiResponseDepth.MEDIUM,
+                        sources = attachedSources,
+                        searchQuery = attachedQuery,
+                        isContinuation = false,
+                        onProgress = onProgress,
+                        onPartialReply = { _, _, _ -> }
+                    )
+                }
+                if (repairResult is ChatResult.Success && repairResult.reply.length >= combined.length / 2) {
+                    serverEpoch = repairResult.serverEpochMs ?: serverEpoch
+                    dailyLimit = repairResult.dailyLimit ?: dailyLimit
+                    usedToday = repairResult.usedToday ?: usedToday
+                    val repairedReport = AiChatHelpers.detectCodeIssues(repairResult.reply)
+                    val repairedComplete = !AiChatHelpers.looksIncompleteReply(repairResult.reply)
+                    if (repairedComplete && repairedReport.issues.size < report.issues.size) {
+                        combined = repairResult.reply
+                        onPartialReply(combined, first.sources, first.searchQuery)
+                    }
+                }
+            }
         }
-        val stitched = AiChatHelpers.stitchContinuation(first.reply, second.reply)
+
         return ChatResult.Success(
-            reply = stitched,
-            serverEpochMs = second.serverEpochMs ?: first.serverEpochMs,
+            reply = combined,
+            serverEpochMs = serverEpoch,
             handledByProxy = true,
-            dailyLimit = second.dailyLimit ?: first.dailyLimit,
-            usedToday = second.usedToday ?: first.usedToday,
-            wasTruncated = AiChatHelpers.looksIncompleteReply(stitched),
+            dailyLimit = dailyLimit,
+            usedToday = usedToday,
+            wasTruncated = AiChatHelpers.looksIncompleteReply(combined),
             sources = first.sources,
             searchQuery = first.searchQuery
         )
@@ -965,10 +2086,14 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         history: List<ChatMessage>,
         deviceId: String,
         mode: AiChatMode,
+        depth: AiResponseDepth,
         webSearchRequested: Boolean = false,
         webSearchHandled: Boolean = false,
         attachedSources: List<WebSource> = emptyList(),
-        attachedQuery: String? = null
+        attachedQuery: String? = null,
+        isContinuation: Boolean = false,
+        onProgress: (LiveChatProgress) -> Unit = {},
+        onPartialReply: (String, List<WebSource>, String?) -> Unit = { _, _, _ -> }
     ): ChatResult {
         return try {
             val user = Firebase.auth.currentUser
@@ -982,23 +2107,69 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                     handledByProxy = true
                 )
 
+            val (trimmedHistory, historyCharCap) = resolveHistorySliceAndCap(
+                rawPrompt = rawPrompt,
+                history = history,
+                mode = mode,
+                depth = depth,
+                isContinuation = isContinuation
+            )
             val historyArr = JSONArray()
-            history.filter { it.text.isNotBlank() && it.id != 1L }.takeLast(12).forEach { msg ->
+            trimmedHistory.forEach { msg ->
+                val clipped = if (msg.text.length > historyCharCap) {
+                    msg.text.takeLast(historyCharCap)
+                } else {
+                    msg.text
+                }
                 historyArr.put(
                     JSONObject().apply {
-                        put("text", msg.text.take(4000))
+                        put("text", clipped)
                         put("isUser", msg.isUser)
                     }
                 )
             }
+            val tokenBudget = resolveTokenBudget(
+                rawPrompt = rawPrompt,
+                mode = mode,
+                depth = depth,
+                isContinuation = isContinuation,
+                hasWebContext = webSearchHandled || attachedSources.isNotEmpty()
+            )
             val payload = JSONObject().apply {
                 put("prompt", effectivePrompt)
                 put("history", historyArr)
                 put("mode", mode.id)
-                put("maxTokens", 4096)
+                put("depth", depth.id)
+                put("maxTokens", tokenBudget)
+                put(
+                    "simpleShort",
+                    !isContinuation &&
+                        mode == AiChatMode.GENERAL &&
+                        (depth == AiResponseDepth.LOW || AiChatHelpers.isSimpleShortPrompt(rawPrompt, mode)) &&
+                        !AiChatHelpers.isCodingRequest(rawPrompt)
+                )
                 if (webSearchRequested) put("webSearch", true)
                 if (webSearchHandled) put("webSearchHandled", true)
             }
+            val bodyStr = payload.toString()
+
+            // Try live SSE streaming endpoint when supported; cached skip avoids wasted roundtrip if backend isn't redeployed.
+            if (serverStreamSupported != false) {
+                val streamOutcome = tryServerStreamEndpoint(
+                    idToken = idToken,
+                    deviceId = deviceId,
+                    bodyStr = bodyStr,
+                    rawPrompt = rawPrompt,
+                    attachedSources = attachedSources,
+                    attachedQuery = attachedQuery,
+                    onProgress = onProgress,
+                    onPartialReply = onPartialReply
+                )
+                if (streamOutcome != null) {
+                    return streamOutcome
+                }
+            }
+
             val requestBuilder = Request.Builder()
                 .url(proxyChatUrl)
                 .header("Accept", "application/json")
@@ -1008,7 +2179,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 requestBuilder.header("X-Device-Id", deviceId)
             }
             val request = requestBuilder
-                .post(payload.toString().toRequestBody(jsonMediaType))
+                .post(bodyStr.toRequestBody(jsonMediaType))
                 .build()
 
             proxyClient.newCall(request).execute().use { response ->
@@ -1048,45 +2219,312 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                         )
                     }
                 }
-                if (response.code == 429 && json.optString("code") == "DAILY_LIMIT") {
-                    return ChatResult.Error(
-                        message = json.optString("error").ifBlank { "Daily limit reached." },
-                        serverEpochMs = serverEpoch,
-                        handledByProxy = true,
-                        dailyLimitReached = true,
-                        dailyLimit = dailyLimit,
-                        usedToday = usedToday
-                    )
-                }
-                if (response.code == 403 && json.optString("code") == "BANNED") {
-                    return ChatResult.Error(
-                        message = json.optString("error").ifBlank { "Your account has been restricted." },
-                        serverEpochMs = serverEpoch,
-                        handledByProxy = true
-                    )
-                }
-                if (response.code == 403 && json.optString("code") == "DEVICE_LOCKED") {
-                    return ChatResult.Error(
-                        message = json.optString("error").ifBlank {
-                            "This device is already linked to another Google account. Only 1 Gmail account is allowed per device."
-                        },
-                        serverEpochMs = serverEpoch,
-                        handledByProxy = true,
-                        deviceLocked = true
-                    )
-                }
-                ChatResult.Error(
-                    message = json.optString("error").ifBlank { busyErrorMessage },
-                    serverEpochMs = serverEpoch,
-                    handledByProxy = true,
-                    dailyLimit = dailyLimit,
-                    usedToday = usedToday
-                )
+                mapProxyErrorResponse(response.code, json, serverEpoch, dailyLimit, usedToday)
             }
         } catch (e: Exception) {
             Log.w(tag, "Backend request failed: ${e.javaClass.simpleName}")
             ChatResult.Error(message = busyErrorMessage, handledByProxy = true)
         }
+    }
+
+    private fun tryServerStreamEndpoint(
+        idToken: String,
+        deviceId: String,
+        bodyStr: String,
+        rawPrompt: String,
+        attachedSources: List<WebSource>,
+        attachedQuery: String?,
+        onProgress: (LiveChatProgress) -> Unit,
+        onPartialReply: (String, List<WebSource>, String?) -> Unit
+    ): ChatResult? {
+        return try {
+            val requestBuilder = Request.Builder()
+                .url(proxyChatStreamUrl)
+                .header("Accept", "text/event-stream")
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer $idToken")
+            if (deviceId.isNotBlank()) {
+                requestBuilder.header("X-Device-Id", deviceId)
+            }
+            val request = requestBuilder
+                .post(bodyStr.toRequestBody(jsonMediaType))
+                .build()
+
+            proxyClient.newCall(request).execute().use { response ->
+                val serverEpochHeader = response.headers.getDate("Date")?.time
+                if (response.code == 404 || response.code == 405 || response.code == 501) {
+                    serverStreamSupported = false
+                    return null
+                }
+                serverStreamSupported = true
+                val contentType = response.header("Content-Type").orEmpty().lowercase()
+                if (!response.isSuccessful) {
+                    val raw = response.body?.string().orEmpty()
+                    val json = runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
+                    val serverEpoch = json.optLong("serverEpochMs", 0L).takeIf { it > 0L } ?: serverEpochHeader
+                    val dailyLimit = json.optInt("dailyLimit", -1).takeIf { it > 0 }
+                    val usedToday = json.optInt("usedToday", -1).takeIf { it >= 0 }
+                    return mapProxyErrorResponse(response.code, json, serverEpoch, dailyLimit, usedToday)
+                }
+
+                if (!contentType.contains("text/event-stream")) {
+                    val raw = response.body?.string().orEmpty()
+                    val json = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+                    val reply = json.optString("reply").trim()
+                    if (reply.isBlank()) return null
+                    val safeReply = enforceRojKitIdentity(reply, rawPrompt)
+                    val serverEpoch = json.optLong("serverEpochMs", 0L).takeIf { it > 0L } ?: serverEpochHeader
+                    val dailyLimit = json.optInt("dailyLimit", -1).takeIf { it > 0 }
+                    val usedToday = json.optInt("usedToday", -1).takeIf { it >= 0 }
+                    val finalSources = if (attachedSources.isNotEmpty()) attachedSources else parseServerSources(json.optJSONArray("sources"))
+                    val finalQuery = attachedQuery ?: json.optString("searchQuery").ifBlank { null }
+                    return ChatResult.Success(
+                        reply = safeReply,
+                        serverEpochMs = serverEpoch,
+                        handledByProxy = true,
+                        dailyLimit = dailyLimit,
+                        usedToday = usedToday,
+                        wasTruncated = AiChatHelpers.looksIncompleteReply(
+                            text = safeReply,
+                            finishReason = json.optString("finishReason").ifBlank { null },
+                            serverTruncated = json.optBoolean("truncated", false)
+                        ),
+                        sources = finalSources,
+                        searchQuery = finalQuery
+                    )
+                }
+
+                val bodySource = response.body?.source() ?: return null
+                var activeSources = attachedSources
+                var activeQuery = attachedQuery
+                var activeIsNews = false
+                val rawBuffer = StringBuilder()
+                val thinkingBuffer = StringBuilder()
+                var doneResult: ChatResult? = null
+                var lastPartialDispatchMs = 0L
+
+                var currentEvent = "message"
+                val dataLines = StringBuilder()
+
+                fun processEvent(evtName: String, dataText: String) {
+                    if (dataText.isBlank()) return
+                    val obj = runCatching { JSONObject(dataText) }.getOrNull() ?: return
+                    when (evtName) {
+                        "status" -> {
+                            val phaseName = obj.optString("phase", "")
+                            val phase = when (phaseName) {
+                                "searching_web" -> LivePhase.SEARCHING_WEB
+                                "reading_sources" -> LivePhase.READING_SOURCES
+                                "writing" -> LivePhase.WRITING
+                                else -> LivePhase.THINKING
+                            }
+                            onProgress(
+                                LiveChatProgress(
+                                    phase = phase,
+                                    statusText = obj.optString("text", "").ifBlank { "Thinking..." },
+                                    searchQuery = obj.optString("query").ifBlank { activeQuery },
+                                    isNewsQuery = obj.optBoolean("isNews", activeIsNews),
+                                    foundSources = activeSources,
+                                    thinkingPreview = thinkingBuffer.toString().takeLast(140)
+                                )
+                            )
+                        }
+                        "sources" -> {
+                            val parsed = parseServerSources(obj.optJSONArray("sources"))
+                            if (attachedSources.isEmpty() && parsed.isNotEmpty()) {
+                                activeSources = parsed
+                            }
+                            activeQuery = obj.optString("query").ifBlank { activeQuery }
+                            activeIsNews = obj.optBoolean("isNews", activeIsNews)
+                            onProgress(
+                                LiveChatProgress(
+                                    phase = LivePhase.READING_SOURCES,
+                                    statusText = "Reading ${activeSources.size} live ${if (activeIsNews) "news" else "web"} sources",
+                                    searchQuery = activeQuery,
+                                    isNewsQuery = activeIsNews,
+                                    foundSources = activeSources,
+                                    thinkingPreview = thinkingBuffer.toString().takeLast(140)
+                                )
+                            )
+                        }
+                        "thinking" -> {
+                            val thoughtDelta = obj.optString("text", "")
+                            if (thoughtDelta.isNotEmpty() && thinkingBuffer.length < 320) {
+                                thinkingBuffer.append(thoughtDelta)
+                            }
+                            onProgress(
+                                LiveChatProgress(
+                                    phase = LivePhase.THINKING,
+                                    statusText = "Thinking...",
+                                    searchQuery = activeQuery,
+                                    isNewsQuery = activeIsNews,
+                                    foundSources = activeSources,
+                                    thinkingPreview = thinkingBuffer.toString().trim().takeLast(140)
+                                )
+                            )
+                        }
+                        "delta" -> {
+                            val delta = obj.optString("text", "")
+                            if (delta.isNotEmpty()) {
+                                rawBuffer.append(delta)
+                                val (visibleText, embeddedThought) = AiChatHelpers.stripThinkBlocksStreaming(rawBuffer.toString())
+                                if (embeddedThought.isNotEmpty()) {
+                                    onProgress(
+                                        LiveChatProgress(
+                                            phase = LivePhase.THINKING,
+                                            statusText = "Thinking...",
+                                            searchQuery = activeQuery,
+                                            isNewsQuery = activeIsNews,
+                                            foundSources = activeSources,
+                                            thinkingPreview = embeddedThought.takeLast(140)
+                                        )
+                                    )
+                                }
+                                if (visibleText.isNotBlank()) {
+                                    onProgress(
+                                        LiveChatProgress(
+                                            phase = LivePhase.WRITING,
+                                            statusText = "Writing...",
+                                            searchQuery = activeQuery,
+                                            isNewsQuery = activeIsNews,
+                                            foundSources = activeSources
+                                        )
+                                    )
+                                    val nowMs = System.currentTimeMillis()
+                                    if (nowMs - lastPartialDispatchMs >= 32L || delta.contains('\n')) {
+                                        lastPartialDispatchMs = nowMs
+                                        onPartialReply(enforceRojKitIdentity(visibleText, rawPrompt), activeSources, activeQuery)
+                                    }
+                                }
+                            }
+                        }
+                        "done" -> {
+                            val finalRaw = obj.optString("reply").trim().ifBlank {
+                                AiChatHelpers.stripThinkBlocksStreaming(rawBuffer.toString()).first.trim()
+                            }
+                            if (finalRaw.isNotBlank()) {
+                                val safeReply = enforceRojKitIdentity(finalRaw, rawPrompt)
+                                val serverSources = parseServerSources(obj.optJSONArray("sources"))
+                                val finalSources = if (attachedSources.isNotEmpty()) attachedSources else if (serverSources.isNotEmpty()) serverSources else activeSources
+                                val finalQuery = attachedQuery ?: obj.optString("searchQuery").ifBlank { activeQuery }
+                                onPartialReply(safeReply, finalSources, finalQuery)
+                                doneResult = ChatResult.Success(
+                                    reply = safeReply,
+                                    serverEpochMs = obj.optLong("serverEpochMs", 0L).takeIf { it > 0L } ?: serverEpochHeader,
+                                    handledByProxy = true,
+                                    dailyLimit = obj.optInt("dailyLimit", -1).takeIf { it > 0 },
+                                    usedToday = obj.optInt("usedToday", -1).takeIf { it >= 0 },
+                                    wasTruncated = AiChatHelpers.looksIncompleteReply(
+                                        text = safeReply,
+                                        finishReason = obj.optString("finishReason").ifBlank { null },
+                                        serverTruncated = obj.optBoolean("truncated", false)
+                                    ),
+                                    sources = finalSources,
+                                    searchQuery = finalQuery
+                                )
+                            }
+                        }
+                        "error" -> {
+                            val codeStr = obj.optString("code", "")
+                            val msg = obj.optString("error").ifBlank { busyErrorMessage }
+                            val serverEpoch = obj.optLong("serverEpochMs", 0L).takeIf { it > 0L } ?: serverEpochHeader
+                            val dLimit = obj.optInt("dailyLimit", -1).takeIf { it > 0 }
+                            val uToday = obj.optInt("usedToday", -1).takeIf { it >= 0 }
+                            doneResult = ChatResult.Error(
+                                message = msg,
+                                serverEpochMs = serverEpoch,
+                                handledByProxy = true,
+                                dailyLimitReached = codeStr == "DAILY_LIMIT",
+                                deviceLocked = codeStr == "DEVICE_LOCKED",
+                                dailyLimit = dLimit,
+                                usedToday = uToday
+                            )
+                        }
+                    }
+                }
+
+                while (!bodySource.exhausted()) {
+                    val line = bodySource.readUtf8Line() ?: break
+                    if (line.isEmpty()) {
+                        if (dataLines.isNotEmpty()) {
+                            processEvent(currentEvent, dataLines.toString())
+                            dataLines.clear()
+                        }
+                        currentEvent = "message"
+                        if (doneResult != null) break
+                    } else if (line.startsWith("event:")) {
+                        currentEvent = line.removePrefix("event:").trim()
+                    } else if (line.startsWith("data:")) {
+                        if (dataLines.isNotEmpty()) dataLines.append('\n')
+                        dataLines.append(line.removePrefix("data:").trimStart())
+                    }
+                }
+                if (doneResult == null && dataLines.isNotEmpty()) {
+                    processEvent(currentEvent, dataLines.toString())
+                }
+                if (doneResult != null) return doneResult
+
+                val recovered = AiChatHelpers.stripThinkBlocksStreaming(rawBuffer.toString()).first.trim()
+                if (recovered.isNotBlank()) {
+                    val safeReply = enforceRojKitIdentity(recovered, rawPrompt)
+                    return ChatResult.Success(
+                        reply = safeReply,
+                        serverEpochMs = serverEpochHeader,
+                        handledByProxy = true,
+                        wasTruncated = AiChatHelpers.looksIncompleteReply(safeReply),
+                        sources = activeSources,
+                        searchQuery = activeQuery
+                    )
+                }
+                ChatResult.Error(message = busyErrorMessage, serverEpochMs = serverEpochHeader, handledByProxy = true)
+            }
+        } catch (e: Exception) {
+            Log.w(tag, "Stream endpoint fallback: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    private fun mapProxyErrorResponse(
+        code: Int,
+        json: JSONObject,
+        serverEpoch: Long?,
+        dailyLimit: Int?,
+        usedToday: Int?
+    ): ChatResult.Error {
+        if (code == 429 && json.optString("code") == "DAILY_LIMIT") {
+            return ChatResult.Error(
+                message = json.optString("error").ifBlank { "Daily limit reached." },
+                serverEpochMs = serverEpoch,
+                handledByProxy = true,
+                dailyLimitReached = true,
+                dailyLimit = dailyLimit,
+                usedToday = usedToday
+            )
+        }
+        if (code == 403 && json.optString("code") == "BANNED") {
+            return ChatResult.Error(
+                message = json.optString("error").ifBlank { "Your account has been restricted." },
+                serverEpochMs = serverEpoch,
+                handledByProxy = true
+            )
+        }
+        if (code == 403 && json.optString("code") == "DEVICE_LOCKED") {
+            return ChatResult.Error(
+                message = json.optString("error").ifBlank {
+                    "This device is already linked to another Google account. Only 1 Gmail account is allowed per device."
+                },
+                serverEpochMs = serverEpoch,
+                handledByProxy = true,
+                deviceLocked = true
+            )
+        }
+        return ChatResult.Error(
+            message = json.optString("error").ifBlank { busyErrorMessage },
+            serverEpochMs = serverEpoch,
+            handledByProxy = true,
+            dailyLimit = dailyLimit,
+            usedToday = usedToday
+        )
     }
 
     private fun parseServerSources(arr: JSONArray?): List<WebSource> {
@@ -1120,23 +2558,30 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         latestPrompt: String,
         history: List<ChatMessage>,
         mode: AiChatMode,
-        hasWebContext: Boolean = false
+        depth: AiResponseDepth,
+        hasWebContext: Boolean = false,
+        isContinuation: Boolean = false
     ): JSONArray {
         val arr = JSONArray()
         arr.put(
             JSONObject().apply {
                 put("role", "system")
-                put("content", buildSystemPrompt(mode, latestPrompt, hasWebContext))
+                put("content", buildSystemPrompt(mode, depth, latestPrompt, hasWebContext))
             }
         )
-        val trimmedHistory = history
-            .filter { it.text.isNotBlank() && it.id != 1L }
-            .takeLast(12)
+        val (trimmedHistory, historyCharCap) = resolveHistorySliceAndCap(
+            rawPrompt = latestPrompt,
+            history = history,
+            mode = mode,
+            depth = depth,
+            isContinuation = isContinuation
+        )
         trimmedHistory.forEach { msg ->
+            val clipped = if (msg.text.length > historyCharCap) msg.text.takeLast(historyCharCap) else msg.text
             arr.put(
                 JSONObject().apply {
                     put("role", if (msg.isUser) "user" else "assistant")
-                    put("content", msg.text.take(4000))
+                    put("content", clipped)
                 }
             )
         }
@@ -1223,10 +2668,16 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         val finishReason: String? = null
     )
 
-    private fun tryOpenAiSlot(
+    private fun tryOpenAiSlotStream(
         slot: EndpointSlot,
         messages: JSONArray,
-        userId: String
+        userId: String,
+        maxTokens: Int = 1024,
+        temperature: Double = 0.6,
+        sources: List<WebSource> = emptyList(),
+        searchQuery: String? = null,
+        onProgress: (LiveChatProgress) -> Unit = {},
+        onPartialReply: (String, List<WebSource>, String?) -> Unit = { _, _, _ -> }
     ): SlotAttempt {
         return try {
             val bodyJson = JSONObject().apply {
@@ -1234,24 +2685,23 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                     put("model", slot.model)
                 }
                 put("messages", messages)
-                put("temperature", 0.7)
-                put("max_tokens", 4096)
-                put("stream", false)
+                put("temperature", temperature)
+                put("max_tokens", maxTokens)
+                put("stream", true)
                 if (userId.isNotBlank()) {
                     put("user", userId.take(24))
                 }
             }
             val request = Request.Builder()
                 .url(slot.url)
-                .header("Accept", "application/json")
+                .header("Accept", "text/event-stream, application/json")
                 .header("Content-Type", "application/json")
                 .post(bodyJson.toString().toRequestBody(jsonMediaType))
                 .build()
 
             client.newCall(request).execute().use { response ->
                 val serverEpoch = response.headers.getDate("Date")?.time
-                val raw = response.body?.string().orEmpty()
-                if (!response.isSuccessful || raw.isBlank()) {
+                if (!response.isSuccessful) {
                     val cooldownMs = when (response.code) {
                         429 -> 180_000L
                         401, 403, 404 -> 300_000L
@@ -1262,8 +2712,96 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                     Log.w(tag, "Slot ${slot.id} returned HTTP ${response.code}")
                     return SlotAttempt(reply = null, serverEpochMs = serverEpoch)
                 }
-                val (text, finishReason) = extractReplyAndFinishReason(raw)
-                SlotAttempt(reply = text, serverEpochMs = serverEpoch, finishReason = finishReason)
+
+                val ctype = response.header("Content-Type").orEmpty().lowercase()
+                if (!ctype.contains("text/event-stream")) {
+                    val raw = response.body?.string().orEmpty()
+                    if (raw.isBlank()) return SlotAttempt(reply = null, serverEpochMs = serverEpoch)
+                    val (text, finishReason) = extractReplyAndFinishReason(raw)
+                    val clean = text?.let { AiChatHelpers.stripThinkBlocksStreaming(it).first.trim() }
+                    if (!clean.isNullOrBlank()) {
+                        onPartialReply(clean, sources, searchQuery)
+                    }
+                    return SlotAttempt(reply = clean, serverEpochMs = serverEpoch, finishReason = finishReason)
+                }
+
+                val source = response.body?.source() ?: return SlotAttempt(reply = null, serverEpochMs = serverEpoch)
+                val rawContent = StringBuilder()
+                val reasoningBuf = StringBuilder()
+                var finishReason: String? = null
+                var lastPartialMs = 0L
+
+                while (!source.exhausted()) {
+                    val line = source.readUtf8Line() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val payload = line.removePrefix("data:").trim()
+                    if (payload == "[DONE]" || payload.isEmpty()) {
+                        if (payload == "[DONE]") break
+                        continue
+                    }
+                    val chunk = runCatching { JSONObject(payload) }.getOrNull() ?: continue
+                    val choices = chunk.optJSONArray("choices") ?: continue
+                    if (choices.length() == 0) continue
+                    val first = choices.optJSONObject(0) ?: continue
+                    val fr = first.optString("finish_reason").ifBlank { null }
+                    if (fr != null) finishReason = fr
+
+                    val delta = first.optJSONObject("delta") ?: first.optJSONObject("message")
+                    if (delta != null) {
+                        val rChunk = delta.optString("reasoning_content").ifBlank {
+                            delta.optString("reasoning")
+                        }
+                        if (rChunk.isNotEmpty() && reasoningBuf.length < 320) {
+                            reasoningBuf.append(rChunk)
+                            onProgress(
+                                LiveChatProgress(
+                                    phase = LivePhase.THINKING,
+                                    statusText = "Thinking...",
+                                    searchQuery = searchQuery,
+                                    foundSources = sources,
+                                    thinkingPreview = reasoningBuf.toString().trim().takeLast(140)
+                                )
+                            )
+                        }
+                        val cChunk = delta.optString("content")
+                        if (cChunk.isNotEmpty()) {
+                            rawContent.append(cChunk)
+                            val (visible, embeddedThought) = AiChatHelpers.stripThinkBlocksStreaming(rawContent.toString())
+                            if (embeddedThought.isNotEmpty() && visible.isBlank()) {
+                                onProgress(
+                                    LiveChatProgress(
+                                        phase = LivePhase.THINKING,
+                                        statusText = "Thinking...",
+                                        searchQuery = searchQuery,
+                                        foundSources = sources,
+                                        thinkingPreview = embeddedThought.takeLast(140)
+                                    )
+                                )
+                            } else if (visible.isNotBlank()) {
+                                onProgress(
+                                    LiveChatProgress(
+                                        phase = LivePhase.WRITING,
+                                        statusText = "Writing...",
+                                        searchQuery = searchQuery,
+                                        foundSources = sources
+                                    )
+                                )
+                                val nowMs = System.currentTimeMillis()
+                                if (nowMs - lastPartialMs >= 32L || cChunk.contains('\n')) {
+                                    lastPartialMs = nowMs
+                                    onPartialReply(enforceRojKitIdentity(visible), sources, searchQuery)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val (finalVisible, _) = AiChatHelpers.stripThinkBlocksStreaming(rawContent.toString())
+                val finalClean = finalVisible.trim().ifBlank { null }
+                if (!finalClean.isNullOrBlank()) {
+                    onPartialReply(enforceRojKitIdentity(finalClean), sources, searchQuery)
+                }
+                SlotAttempt(reply = finalClean, serverEpochMs = serverEpoch, finishReason = finishReason)
             }
         } catch (e: Exception) {
             cooldownUntilMs[slot.id] = System.currentTimeMillis() + 60_000L
@@ -1300,11 +2838,12 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         prompt: String,
         model: String,
         mode: AiChatMode,
+        depth: AiResponseDepth,
         hasWebContext: Boolean = false
     ): SlotAttempt {
         return try {
             val encodedPrompt = URLEncoder.encode(prompt.take(1800), "UTF-8").replace("+", "%20")
-            val encodedSystem = URLEncoder.encode(buildSystemPrompt(mode, prompt, hasWebContext), "UTF-8").replace("+", "%20")
+            val encodedSystem = URLEncoder.encode(buildSystemPrompt(mode, depth, prompt, hasWebContext), "UTF-8").replace("+", "%20")
             val url = "https://text.pollinations.ai/$encodedPrompt?model=$model&system=$encodedSystem"
             val request = Request.Builder()
                 .url(url)

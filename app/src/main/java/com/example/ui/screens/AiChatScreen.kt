@@ -3,6 +3,11 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -40,33 +45,29 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -75,84 +76,34 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.AiChatHelpers
 import com.example.data.AiChatMode
+import com.example.data.AiResponseDepth
 import com.example.data.ChatMessage
+import com.example.data.LiveChatProgress
+import com.example.data.LivePhase
+import com.example.data.ReadAloudUiState
 import com.example.data.WebSearchPreference
 import com.example.data.WebSearchService
 import com.example.data.WebSource
-import com.example.ui.components.CircleIconButton
 import com.example.ui.components.MarkdownMessageContent
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.CatAmberBg
 import com.example.ui.theme.CatAmberFg
 import com.example.ui.theme.CatRedBg
 import com.example.ui.theme.CatRedFg
+import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.RojIndigo
 import com.example.ui.theme.RojPurple
+import com.example.ui.theme.RojPurpleLight
 import com.example.ui.theme.RojPurpleSoft
 import com.example.ui.theme.softTint
-import kotlinx.coroutines.delay
 
-private val ChatAvatarBrush = Brush.linearGradient(listOf(RojPurple, RojIndigo))
-private val SendEnabledBrush = Brush.horizontalGradient(listOf(RojPurple, RojIndigo))
-private val SendDisabledBrush = Brush.horizontalGradient(listOf(Color(0xFFC8C4E0), Color(0xFFB3AECB)))
-
-private data class PromptTemplate(
-    val title: String,
-    val subtitle: String,
-    val emoji: String,
-    val mode: AiChatMode,
-    val starterText: String
-)
-
-private val PromptTemplates = listOf(
-    PromptTemplate(
-        title = "Today's Top News",
-        subtitle = "Breaking India & World headlines with sources",
-        emoji = "📰",
-        mode = AiChatMode.WEB_SEARCH,
-        starterText = "Give me today's top breaking news headlines in India & the World with key takeaways."
-    ),
-    PromptTemplate(
-        title = "Live Web Research",
-        subtitle = "Search verified web sources, prices & events",
-        emoji = "🌐",
-        mode = AiChatMode.WEB_SEARCH,
-        starterText = "Search the web for the latest verified updates on: "
-    ),
-    PromptTemplate(
-        title = "Complete Code Builder",
-        subtitle = "Generate full working code without skipped parts",
-        emoji = "💻",
-        mode = AiChatMode.CODER,
-        starterText = "Write complete, runnable code with proper error handling for: "
-    ),
-    PromptTemplate(
-        title = "Debug & Fix Error",
-        subtitle = "Paste a stacktrace or broken code to fix",
-        emoji = "🛠️",
-        mode = AiChatMode.CODER,
-        starterText = "Find the root cause of this bug and give the complete fixed code:\n\n"
-    ),
-    PromptTemplate(
-        title = "Step-by-Step Breakdown",
-        subtitle = "Learn concepts clearly with real examples",
-        emoji = "💡",
-        mode = AiChatMode.EXPLAIN,
-        starterText = "Explain step-by-step with simple examples: "
-    ),
-    PromptTemplate(
-        title = "Hinglish Guide",
-        subtitle = "Samjho simple Hindi + English mix me",
-        emoji = "🇮🇳",
-        mode = AiChatMode.HINGLISH,
-        starterText = "Isko aasaan Hinglish me detail aur example ke saath samjhao: "
-    )
-)
+private val ChatAccentBrush = Brush.linearGradient(listOf(RojPurple, RojIndigo))
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -160,6 +111,7 @@ fun AiChatScreen(
     messages: List<ChatMessage>,
     isSending: Boolean,
     chatStatusText: String? = null,
+    liveProgress: LiveChatProgress = LiveChatProgress(),
     errorMessage: String?,
     remainingToday: Int,
     dailyLimit: Int,
@@ -167,12 +119,17 @@ fun AiChatScreen(
     maxChars: Int,
     resetLabel: String,
     selectedMode: AiChatMode = AiChatMode.GENERAL,
+    selectedDepth: AiResponseDepth = AiResponseDepth.LOW,
     webSearchPreference: WebSearchPreference = WebSearchPreference.AUTO,
+    readAloudState: ReadAloudUiState = ReadAloudUiState(),
     onSelectMode: (AiChatMode) -> Unit = {},
+    onSelectDepth: (AiResponseDepth) -> Unit = {},
     onCycleWebSearch: () -> Unit = {},
+    onToggleReadAloud: (Long, String) -> Unit = { _, _ -> },
+    onCycleReadAloudVoice: () -> Unit = {},
+    onDismissReadAloudError: () -> Unit = {},
     onBack: () -> Unit,
     onSendMessage: (String) -> Unit,
-    onVerifyLastWithWeb: () -> Unit = {},
     onContinueMessage: (Long) -> Unit = {},
     onRegenerateLast: () -> Unit = {},
     onClearChat: () -> Unit,
@@ -181,6 +138,7 @@ fun AiChatScreen(
 ) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val isDark = LocalIsDarkTheme.current
     var draft by remember { mutableStateOf("") }
     var reportingMessage by remember { mutableStateOf<String?>(null) }
     var reportReason by remember { mutableStateOf("INACCURATE") }
@@ -188,25 +146,24 @@ fun AiChatScreen(
     var reportNotice by remember { mutableStateOf<String?>(null) }
     var copiedMsgId by remember { mutableStateOf<Long?>(null) }
     var showClearConfirm by remember { mutableStateOf(false) }
-    var showPromptStudio by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
-    // Track message IDs already animated so scrolling back never replays typing.
-    val completedTypingIds = remember { mutableStateMapOf<Long, Boolean>() }
-    val initialLastId = remember { messages.lastOrNull()?.id ?: 1L }
-    LaunchedEffect(Unit) {
-        messages.forEach { if (it.id <= initialLastId) completedTypingIds[it.id] = true }
+    val conversationMessages = remember(messages) {
+        messages.filter { it.id != 1L }
     }
-
-    val lastAssistantId = remember(messages) {
-        messages.lastOrNull { !it.isUser && it.id != 1L }?.id
+    val lastAssistantId = remember(conversationMessages) {
+        conversationMessages.lastOrNull { !it.isUser }?.id
     }
+    val hasActiveStreamingMsg = remember(conversationMessages) {
+        conversationMessages.any { !it.isUser && it.isStreaming }
+    }
+    val limitReached = remainingToday <= 0
 
     if (showClearConfirm) {
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
-            title = { Text("Clear Chat?") },
-            text = { Text("This clears the current conversation on screen.") },
+            title = { Text("Clear conversation?") },
+            text = { Text("This clears your current messages on screen.") },
             confirmButton = {
                 TextButton(onClick = {
                     showClearConfirm = false
@@ -217,79 +174,6 @@ fun AiChatScreen(
                 TextButton(onClick = { showClearConfirm = false }) { Text("Cancel") }
             }
         )
-    }
-
-    if (showPromptStudio) {
-        ModalBottomSheet(onDismissRequest = { showPromptStudio = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(AppIcons.AutoFixHigh, contentDescription = null, tint = RojPurple)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "Power Prompt Studio",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-                    )
-                }
-                Text(
-                    "Pick a template to auto-switch AI mode and prefill your prompt.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                PromptTemplates.forEach { tpl ->
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        onClick = {
-                            onSelectMode(tpl.mode)
-                            draft = tpl.starterText.take(maxChars)
-                            showPromptStudio = false
-                        }
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(tpl.emoji, fontSize = 22.sp)
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        tpl.title,
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = softTint(RojPurple, RojPurpleSoft)
-                                    ) {
-                                        Text(
-                                            tpl.mode.label,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = RojPurple,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                                Text(
-                                    tpl.subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 
     val reportReasons = remember {
@@ -304,7 +188,7 @@ fun AiChatScreen(
     if (reportingMessage != null) {
         AlertDialog(
             onDismissRequest = { reportingMessage = null },
-            title = { Text("Report AI Response") },
+            title = { Text("Report Response") },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -319,10 +203,7 @@ fun AiChatScreen(
                                 .clickable { reportReason = code }
                                 .padding(end = 6.dp)
                         ) {
-                            RadioButton(
-                                selected = reportReason == code,
-                                onClick = { reportReason = code }
-                            )
+                            RadioButton(selected = reportReason == code, onClick = { reportReason = code })
                             Text(label, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
@@ -343,7 +224,7 @@ fun AiChatScreen(
                     reportingMessage = null
                     reportNote = ""
                     onReportMessage(target, reason, note) { ok ->
-                        reportNotice = if (ok) "Thanks — your report was submitted." else "Could not submit report right now."
+                        reportNotice = if (ok) "Report submitted." else "Could not submit report right now."
                     }
                 }) { Text("Submit") }
             },
@@ -353,41 +234,41 @@ fun AiChatScreen(
         )
     }
 
-    LaunchedEffect(messages.size, isSending) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+    LaunchedEffect(
+        conversationMessages.size,
+        conversationMessages.lastOrNull()?.text?.length,
+        isSending,
+        liveProgress.phase,
+        liveProgress.foundSources.size
+    ) {
+        val totalItems = listState.layoutInfo.totalItemsCount
+        if (totalItems > 0) {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            if (lastVisible >= totalItems - 3 || !hasActiveStreamingMsg) {
+                if (hasActiveStreamingMsg) {
+                    listState.scrollToItem(totalItems - 1)
+                } else {
+                    listState.animateScrollToItem(totalItems - 1)
+                }
+            }
         }
     }
 
-    val quickPrompts = remember(selectedMode) {
-        when (selectedMode) {
-            AiChatMode.WEB_SEARCH -> listOf(
-                "Today's top India & world news 📰" to AiChatMode.WEB_SEARCH,
-                "Latest AI & tech news today 🌐" to AiChatMode.WEB_SEARCH,
-                "Aaj ki taaza khabar batao 🇮🇳" to AiChatMode.WEB_SEARCH,
-                "Latest cricket & sports updates 🏏" to AiChatMode.WEB_SEARCH
+    val starterPrompts = remember(selectedMode, selectedDepth) {
+        if (selectedMode == AiChatMode.CODER) {
+            listOf(
+                StarterPrompt("Compact HTML Notepad", "Build a clean notepad app in single-file HTML/CSS/JS", AiChatMode.CODER, AiResponseDepth.LOW),
+                StarterPrompt("Full HTML Calculator", "Build a modern scientific calculator in single-file HTML/CSS/JS", AiChatMode.CODER, AiResponseDepth.MEDIUM),
+                StarterPrompt("Kotlin Flow API", "Write a clean Kotlin Coroutines Flow retry example", AiChatMode.CODER, AiResponseDepth.LOW)
             )
-            AiChatMode.CODER -> listOf(
-                "Build a clean REST API in Node.js" to AiChatMode.CODER,
-                "Write Kotlin Coroutines Flow example" to AiChatMode.CODER,
-                "Create responsive Login UI in Compose" to AiChatMode.CODER,
-                "Explain SQL JOINs with query examples" to AiChatMode.CODER
-            )
-            AiChatMode.HINGLISH -> listOf(
-                "Aaj ki top news Hinglish me batao 📰" to AiChatMode.HINGLISH,
-                "DSA roadmap beginners ke liye batao" to AiChatMode.HINGLISH,
-                "Kotlin aur Java me difference samjhao" to AiChatMode.HINGLISH
-            )
-            else -> listOf(
-                "Today's top news & headlines 📰" to AiChatMode.WEB_SEARCH,
-                "Latest tech & AI updates 🌐" to AiChatMode.WEB_SEARCH,
-                "Build full Jetpack Compose screen 💻" to AiChatMode.CODER,
-                "Explain recursion step-by-step 💡" to AiChatMode.EXPLAIN,
-                "Hinglish me Android sikhao 🇮🇳" to AiChatMode.HINGLISH
+        } else {
+            listOf(
+                StarterPrompt("Today's Top News", "Today's top India & world news headlines", AiChatMode.GENERAL, AiResponseDepth.LOW),
+                StarterPrompt("Taaza Khabar Hindi", "Aaj ki taaza khabar short mein batao", AiChatMode.GENERAL, AiResponseDepth.LOW),
+                StarterPrompt("Deep Comparison", "Explain Android Compose vs XML with pros and cons in detail", AiChatMode.GENERAL, AiResponseDepth.MEDIUM)
             )
         }
     }
-    val limitReached = remainingToday <= 0
 
     Column(
         modifier = Modifier
@@ -396,538 +277,460 @@ fun AiChatScreen(
             .navigationBarsPadding()
             .imePadding()
     ) {
-        // Clean Top Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // Clean Minimal Header Bar
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp
         ) {
-            CircleIconButton(
-                icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "Back",
-                onClick = onBack,
-                testTag = "chat_back_button"
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    "RojKit Chat",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
+            Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (limitReached) softTint(CatRedFg, CatRedBg) else softTint(RojPurple, RojPurpleSoft)
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("chat_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 2.dp)
                     ) {
                         Text(
-                            "Used $usedToday/$dailyLimit • $remainingToday left",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (limitReached) CatRedFg else RojPurple,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                    if (remainingToday <= 5) {
-                        Text(
-                            resetLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-            Surface(
-                modifier = Modifier.size(48.dp),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface,
-                onClick = { if (messages.size > 1) showClearConfirm = true else onClearChat() }
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        AppIcons.DeleteOutline,
-                        contentDescription = "Clear chat",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-            }
-        }
-
-        // ChatGPT-style AI Mode Selector Strip
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(AiChatMode.entries, key = { it.id }) { mode ->
-                val isSelected = mode == selectedMode
-                FilterChip(
-                    selected = isSelected,
-                    onClick = { onSelectMode(mode) },
-                    label = {
-                        Text(
-                            "${mode.emoji} ${mode.label}",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            text = "RojKit AI",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 16.5.sp,
+                                fontWeight = FontWeight.SemiBold
                             ),
+                            color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1
                         )
-                    },
-                    shape = RoundedCornerShape(50),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = RojPurple,
-                        selectedLabelColor = Color.White
-                    ),
-                    modifier = Modifier.testTag("chat_mode_${mode.id}")
-                )
-            }
-        }
-
-        // Error / Report Notice Banner
-        AnimatedVisibility(visible = !reportNotice.isNullOrBlank()) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = softTint(RojPurple, RojPurpleSoft)
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(reportNotice.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { reportNotice = null }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = if (limitReached) "Limit reached" else "$remainingToday of $dailyLimit left today",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = if (limitReached) CatRedFg else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
                     }
-                }
-            }
-        }
-        AnimatedVisibility(visible = !errorMessage.isNullOrBlank()) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = softTint(CatRedFg, CatRedBg),
-                border = BorderStroke(1.dp, CatRedFg.copy(alpha = 0.35f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        errorMessage.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = CatRedFg,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = onDismissError) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = CatRedFg, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-        }
 
-        // Messages List
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            items(messages, key = { it.id }) { msg ->
-                val isLastAssistant = !msg.isUser && msg.id == lastAssistantId
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = if (msg.isUser) Arrangement.End else Arrangement.Start,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    if (!msg.isUser) {
-                        Box(
-                            modifier = Modifier
-                                .padding(end = 8.dp, top = 2.dp)
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(ChatAvatarBrush),
-                            contentAlignment = Alignment.Center
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        onClick = onCycleReadAloudVoice,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("chat_voice_selector")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Icon(AppIcons.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Icon(
+                                imageVector = AppIcons.RecordVoiceOver,
+                                contentDescription = "Switch voice",
+                                tint = if (isDark) RojPurpleLight else RojPurple,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = readAloudState.voice.label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
                         }
+                    }
+
+                    IconButton(
+                        onClick = { if (conversationMessages.isNotEmpty()) showClearConfirm = true else onClearChat() }
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.DeleteOutline,
+                            contentDescription = "Clear chat",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                // Clean Monochrome Segmented Switchers (No emoji clutter)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 10.dp, top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    SegmentedPillGroup(
+                        options = AiChatMode.entries,
+                        selected = selectedMode,
+                        onSelect = onSelectMode,
+                        tagPrefix = "chat_mode",
+                        labelFor = { it.label },
+                        isDark = isDark
+                    )
+                    SegmentedPillGroup(
+                        options = AiResponseDepth.entries,
+                        selected = selectedDepth,
+                        onSelect = onSelectDepth,
+                        tagPrefix = "chat_depth",
+                        labelFor = { it.label },
+                        isDark = isDark
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+        }
+
+        // Subtle status banners
+        ChatNoticeBanner(
+            text = readAloudState.errorMessage,
+            fg = CatAmberFg,
+            bg = softTint(CatAmberFg, CatAmberBg),
+            onDismiss = onDismissReadAloudError
+        )
+        ChatNoticeBanner(
+            text = reportNotice,
+            fg = MaterialTheme.colorScheme.onPrimaryContainer,
+            bg = softTint(RojPurple, RojPurpleSoft),
+            onDismiss = { reportNotice = null }
+        )
+        ChatNoticeBanner(
+            text = errorMessage,
+            fg = CatRedFg,
+            bg = softTint(CatRedFg, CatRedBg),
+            onDismiss = onDismissError
+        )
+
+        // Conversation Feed OR Clean Hero Empty State
+        if (conversationMessages.isEmpty() && !isSending) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 560.dp)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (isDark) Color(0xFF1D2233) else RojPurpleSoft),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (selectedMode == AiChatMode.CODER) AppIcons.Code else AppIcons.AutoAwesome,
+                            contentDescription = null,
+                            tint = if (isDark) RojPurpleLight else RojPurple,
+                            modifier = Modifier.size(24.dp)
+                        )
                     }
                     Column(
-                        modifier = if (msg.isUser) Modifier else Modifier.weight(1f, fill = false),
-                        horizontalAlignment = if (msg.isUser) Alignment.End else Alignment.Start
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        val shouldAnimate = !msg.isUser && msg.id > initialLastId && completedTypingIds[msg.id] != true
-                        var visibleLength by remember(msg.id) {
-                            mutableIntStateOf(if (shouldAnimate) 0 else msg.text.length)
-                        }
-                        val isTypingNow = shouldAnimate && visibleLength < msg.text.length
-
-                        LaunchedEffect(msg.id, shouldAnimate) {
-                            if (!shouldAnimate) return@LaunchedEffect
-                            val total = msg.text.length
-                            val step = when {
-                                total > 2000 -> 140
-                                total > 900 -> 64
-                                total > 450 -> 28
-                                total > 180 -> 16
-                                else -> 8
-                            }
-                            while (visibleLength < total && completedTypingIds[msg.id] != true) {
-                                visibleLength = (visibleLength + step).coerceAtMost(total)
-                                delay(24L)
-                            }
-                            visibleLength = total
-                            completedTypingIds[msg.id] = true
-                        }
-
-                        val displayText = if (isTypingNow) {
-                            var safeEnd = visibleLength.coerceIn(0, msg.text.length)
-                            if (safeEnd > 0 && safeEnd < msg.text.length && Character.isHighSurrogate(msg.text[safeEnd - 1])) {
-                                safeEnd--
-                            }
-                            msg.text.substring(0, safeEnd)
-                        } else {
-                            msg.text
-                        }
-
-                        val mayBeIncomplete = !msg.isUser && msg.id != 1L && !isTypingNow &&
-                            AiChatHelpers.looksIncompleteReply(msg.text)
-
-                        Surface(
-                            shape = RoundedCornerShape(
-                                topStart = 18.dp,
-                                topEnd = 18.dp,
-                                bottomStart = if (msg.isUser) 18.dp else 4.dp,
-                                bottomEnd = if (msg.isUser) 4.dp else 18.dp
+                        Text(
+                            text = if (selectedMode == AiChatMode.CODER) "Coder Studio" else "What can I help with?",
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.4).sp
                             ),
-                            color = if (msg.isUser) RojPurple else MaterialTheme.colorScheme.surface,
-                            border = if (msg.isUser) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            tonalElevation = 0.dp,
-                            modifier = Modifier
-                                .widthIn(max = if (msg.isUser) 300.dp else 580.dp)
-                                .then(
-                                    if (isTypingNow) {
-                                        Modifier.clickable {
-                                            visibleLength = msg.text.length
-                                            completedTypingIds[msg.id] = true
-                                        }
-                                    } else Modifier
-                                )
+                            color = MaterialTheme.colorScheme.onBackground,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "${selectedMode.label} mode  •  ${selectedDepth.label} depth",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        starterPrompts.forEach { starter ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                onClick = {
+                                    if (!limitReached) {
+                                        onSelectMode(starter.mode)
+                                        onSelectDepth(starter.depth)
+                                        onSendMessage(starter.prompt)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = starter.title,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = starter.prompt,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = starter.depth.label,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                        color = if (starter.depth == AiResponseDepth.MEDIUM) CatAmberFg else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                items(conversationMessages, key = { it.id }) { msg ->
+                    if (msg.isUser) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
                         ) {
-                            SelectionContainer {
-                                if (msg.isUser) {
+                            Surface(
+                                shape = RoundedCornerShape(
+                                    topStart = 20.dp,
+                                    topEnd = 20.dp,
+                                    bottomStart = 20.dp,
+                                    bottomEnd = 6.dp
+                                ),
+                                color = if (isDark) Color(0xFF252B3B) else Color(0xFF181C26),
+                                modifier = Modifier.widthIn(max = 310.dp)
+                            ) {
+                                SelectionContainer {
                                     Text(
                                         text = msg.text,
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
                                         color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
+                                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp)
                                     )
-                                } else {
-                                    Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp)) {
-                                        MarkdownMessageContent(
-                                            markdown = displayText,
-                                            textColor = MaterialTheme.colorScheme.onSurface
+                                }
+                            }
+                        }
+                    } else {
+                        val isLastAssistant = msg.id == lastAssistantId
+                        val isStreamingNow = msg.isStreaming
+                        val mayBeIncomplete = !isStreamingNow && AiChatHelpers.looksIncompleteReply(msg.text)
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 680.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            // Subtle editorial author header
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(ChatAccentBrush),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        AppIcons.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "RojKit AI",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (isStreamingNow) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = softTint(RojPurple, RojPurpleSoft)
+                                    ) {
+                                        Text(
+                                            text = "Writing",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = RojPurple,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                         )
-                                        if (isTypingNow) {
-                                            Spacer(Modifier.height(4.dp))
-                                            Text(
-                                                text = "▌ Typing... tap to show full reply",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = RojPurple
-                                            )
-                                        } else {
-                                            if (msg.sources.isNotEmpty()) {
-                                                Spacer(Modifier.height(10.dp))
-                                                WebSourcesSection(
-                                                    sources = msg.sources,
-                                                    searchQuery = msg.searchQuery,
-                                                    onOpenUrl = { url ->
-                                                        if (WebSearchService.isValidHttpUrl(url)) {
-                                                            runCatching {
-                                                                context.startActivity(
-                                                                    Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                                                )
-                                                            }
-                                                        }
+                                    }
+                                }
+                            }
+
+                            SelectionContainer {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    MarkdownMessageContent(
+                                        markdown = msg.text,
+                                        textColor = MaterialTheme.colorScheme.onBackground,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    if (!isStreamingNow && msg.sources.isNotEmpty()) {
+                                        WebSourcesSection(
+                                            sources = msg.sources,
+                                            searchQuery = msg.searchQuery,
+                                            onOpenUrl = { url ->
+                                                if (WebSearchService.isValidHttpUrl(url)) {
+                                                    runCatching {
+                                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                                     }
-                                                )
-                                            }
-                                            if (mayBeIncomplete) {
-                                                Spacer(Modifier.height(8.dp))
-                                                Surface(
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    color = softTint(CatAmberFg, CatAmberBg)
-                                                ) {
-                                                    Text(
-                                                        text = "Looks cut off — tap Continue below to finish",
-                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                        color = CatAmberFg,
-                                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
-                                                    )
                                                 }
                                             }
+                                        )
+                                    }
+
+                                    if (!isStreamingNow && mayBeIncomplete) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = softTint(CatAmberFg, CatAmberBg)
+                                        ) {
+                                            Text(
+                                                text = "Cut short — tap Continue below to finish",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = CatAmberFg,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            )
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        if (!msg.isUser && msg.id != 1L && !isTypingNow) {
-                            val isCopied = copiedMsgId == msg.id
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                IconButton(
-                                    onClick = {
+                            if (!isStreamingNow) {
+                                AssistantActionBar(
+                                    msg = msg,
+                                    isCopied = copiedMsgId == msg.id,
+                                    isLastAssistant = isLastAssistant,
+                                    mayBeIncomplete = mayBeIncomplete,
+                                    limitReached = limitReached,
+                                    isSending = isSending,
+                                    readAloudState = readAloudState,
+                                    onToggleReadAloud = { onToggleReadAloud(msg.id, msg.text) },
+                                    onCopy = {
                                         clipboard.setText(AnnotatedString(msg.text))
                                         copiedMsgId = msg.id
-                                    }
-                                ) {
-                                    Icon(
-                                        if (isCopied) Icons.Rounded.Check else AppIcons.ContentCopy,
-                                        contentDescription = if (isCopied) "Copied" else "Copy reply",
-                                        tint = if (isCopied) RojPurple else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
+                                    },
+                                    onShare = {
                                         runCatching {
                                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                                 type = "text/plain"
                                                 putExtra(Intent.EXTRA_TEXT, msg.text)
                                             }
-                                            context.startActivity(Intent.createChooser(sendIntent, "Share AI reply"))
+                                            context.startActivity(Intent.createChooser(sendIntent, "Share reply"))
                                         }
-                                    }
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Share,
-                                        contentDescription = "Share reply",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                                if ((mayBeIncomplete || isLastAssistant) && !limitReached && !isSending) {
-                                    AssistChip(
-                                        onClick = { onContinueMessage(msg.id) },
-                                        leadingIcon = {
-                                            Icon(
-                                                Icons.Rounded.PlayArrow,
-                                                contentDescription = null,
-                                                tint = if (mayBeIncomplete) Color.White else RojPurple,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                "Continue",
-                                                maxLines = 1,
-                                                color = if (mayBeIncomplete) Color.White else RojPurple
-                                            )
-                                        },
-                                        colors = AssistChipDefaults.assistChipColors(
-                                            containerColor = if (mayBeIncomplete) RojPurple else softTint(RojPurple, RojPurpleSoft)
-                                        ),
-                                        border = null,
-                                        shape = RoundedCornerShape(50),
-                                        modifier = Modifier.testTag("chat_continue_button")
-                                    )
-                                }
-                                if (isLastAssistant && !limitReached && !isSending) {
-                                    IconButton(
-                                        onClick = onRegenerateLast,
-                                        modifier = Modifier.testTag("chat_regenerate_button")
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.Refresh,
-                                            contentDescription = "Regenerate reply",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                    }
-                                }
-                                IconButton(
-                                    onClick = {
+                                    },
+                                    onContinue = { onContinueMessage(msg.id) },
+                                    onRegenerate = onRegenerateLast,
+                                    onReport = {
                                         reportReason = "INACCURATE"
                                         reportNote = ""
                                         reportingMessage = msg.text
-                                    },
-                                    modifier = Modifier.testTag("chat_report_button")
-                                ) {
-                                    Icon(
-                                        AppIcons.Flag,
-                                        contentDescription = "Report reply",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
+                                    }
+                                )
                             }
                         }
                     }
                 }
-            }
 
-            if (isSending) {
-                item(key = "typing_indicator") {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 38.dp, top = 4.dp)) {
-                        CircularProgressIndicator(color = RojPurple, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            chatStatusText ?: "${selectedMode.label} mode thinking...",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-
-        // Follow-up Transform Chips (after a reply) OR Starter Chips (fresh chat)
-        if (!limitReached && !isSending) {
-            if (messages.size <= 1) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(quickPrompts) { (prompt, targetMode) ->
-                        AssistChip(
-                            onClick = {
-                                onSelectMode(targetMode)
-                                onSendMessage(prompt)
-                            },
-                            label = { Text(prompt, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            shape = RoundedCornerShape(50)
-                        )
-                    }
-                }
-            } else if (lastAssistantId != null) {
-                val followUps = remember {
-                    listOf(
-                        "Make shorter ✂️" to "Summarize your previous answer concisely.",
-                        "Explain more 🔍" to "Explain your previous answer in more detail with step-by-step examples.",
-                        "Full code 💻" to "Give the complete, runnable code implementation without skipping any part.",
-                        "In Hinglish 🇮🇳" to "Explain your previous answer in easy Hinglish."
+                val showLiveActivityCard = isSending && (
+                    !hasActiveStreamingMsg ||
+                        liveProgress.phase == LivePhase.SEARCHING_WEB ||
+                        liveProgress.phase == LivePhase.READING_SOURCES ||
+                        liveProgress.phase == LivePhase.THINKING ||
+                        (liveProgress.phase == LivePhase.WRITING && liveProgress.statusText.contains("part", ignoreCase = true))
                     )
-                }
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    item(key = "verify_web") {
-                        AssistChip(
-                            onClick = onVerifyLastWithWeb,
-                            label = { Text("Verify with Web 🌐", style = MaterialTheme.typography.labelSmall) },
-                            shape = RoundedCornerShape(50),
-                            colors = AssistChipDefaults.assistChipColors(
-                                containerColor = softTint(RojPurple, RojPurpleSoft),
-                                labelColor = RojPurple
-                            ),
-                            border = null
-                        )
-                    }
-                    items(followUps) { (label, prompt) ->
-                        AssistChip(
-                            onClick = { onSendMessage(prompt) },
-                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-                            shape = RoundedCornerShape(50)
+                if (showLiveActivityCard) {
+                    item(key = "live_activity_card") {
+                        LiveAiActivityCard(
+                            progress = liveProgress,
+                            fallbackStatus = chatStatusText,
+                            mode = selectedMode,
+                            onOpenUrl = { url ->
+                                if (WebSearchService.isValidHttpUrl(url)) {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                    }
+                                }
+                            }
                         )
                     }
                 }
             }
         }
 
-        // Docked Multi-line Composer with Web Search Toggle, Prompt Studio & character limit
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            tonalElevation = 0.dp
+        // Crisp Minimal Floating Composer
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
-                Row(
+            Surface(
+                modifier = Modifier
+                    .widthIn(max = 680.dp)
+                    .fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                tonalElevation = 0.dp
+            ) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(start = 8.dp, end = 6.dp, top = 2.dp, bottom = 4.dp)
                 ) {
-                    val searchPillBg = when (webSearchPreference) {
-                        WebSearchPreference.ALWAYS_ON -> RojPurple
-                        WebSearchPreference.AUTO -> softTint(RojPurple, RojPurpleSoft)
-                        WebSearchPreference.OFF -> MaterialTheme.colorScheme.surfaceVariant
-                    }
-                    val searchPillFg = when (webSearchPreference) {
-                        WebSearchPreference.ALWAYS_ON -> Color.White
-                        WebSearchPreference.AUTO -> RojPurple
-                        WebSearchPreference.OFF -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                    val searchLabel = when (webSearchPreference) {
-                        WebSearchPreference.ALWAYS_ON -> "🌐 Web Search ON"
-                        WebSearchPreference.AUTO -> "🌐 Auto Search"
-                        WebSearchPreference.OFF -> "🌐 Search Off"
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = searchPillBg,
-                        onClick = onCycleWebSearch,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("chat_web_search_toggle")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                AppIcons.Public,
-                                contentDescription = "Toggle live web search",
-                                tint = searchPillFg,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = searchLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = searchPillFg
-                            )
-                        }
-                    }
-                    Text(
-                        text = if (draft.isNotEmpty()) "${selectedMode.label} • ${draft.length}/$maxChars" else "${selectedMode.emoji} ${selectedMode.label}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (draft.length >= maxChars) CatRedFg else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    IconButton(
-                        onClick = { showPromptStudio = true },
-                        enabled = !limitReached && !isSending,
-                        modifier = Modifier.testTag("chat_prompt_studio_button")
-                    ) {
-                        Icon(
-                            AppIcons.AutoFixHigh,
-                            contentDescription = "Prompt templates",
-                            tint = RojPurple
-                        )
-                    }
-                    OutlinedTextField(
+                    TextField(
                         value = draft,
                         onValueChange = { next ->
                             draft = if (next.length <= maxChars) next else next.take(maxChars)
@@ -935,54 +738,344 @@ fun AiChatScreen(
                         enabled = !limitReached && !isSending,
                         placeholder = {
                             Text(
-                                if (limitReached) "Daily limit reached • $resetLabel"
-                                else if (webSearchPreference == WebSearchPreference.ALWAYS_ON && selectedMode != AiChatMode.WEB_SEARCH) {
-                                    "Ask anything with live Web & News Search..."
-                                } else {
-                                    selectedMode.placeholder
+                                text = when {
+                                    limitReached -> "Daily limit reached • $resetLabel"
+                                    webSearchPreference == WebSearchPreference.ALWAYS_ON -> "Ask with live web search..."
+                                    selectedMode == AiChatMode.CODER && selectedDepth == AiResponseDepth.LOW ->
+                                        "Describe compact code to write..."
+                                    selectedMode == AiChatMode.CODER ->
+                                        "Describe full app or code to build..."
+                                    else -> "Message RojKit AI..."
                                 },
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         },
-                        maxLines = 6,
-                        shape = RoundedCornerShape(24.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = RojPurple,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                        maxLines = 4,
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            disabledContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent,
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface
                         ),
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .testTag("chat_message_input")
                     )
-                    Spacer(Modifier.width(8.dp))
-                    val canSend = draft.isNotBlank() && !limitReached && !isSending
-                    Surface(
+
+                    Row(
                         modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(if (canSend) SendEnabledBrush else SendDisabledBrush)
-                            .testTag("chat_send_button"),
-                        shape = CircleShape,
-                        color = Color.Transparent,
-                        enabled = canSend,
-                        onClick = {
-                            val toSend = draft
-                            draft = ""
-                            onSendMessage(toSend)
-                        }
+                            .fillMaxWidth()
+                            .padding(start = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Send,
-                                contentDescription = "Send",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val searchBg = when (webSearchPreference) {
+                                WebSearchPreference.ALWAYS_ON -> if (isDark) RojPurpleLight else Color(0xFF181C26)
+                                WebSearchPreference.AUTO -> MaterialTheme.colorScheme.surfaceVariant
+                                WebSearchPreference.OFF -> Color.Transparent
+                            }
+                            val searchFg = when (webSearchPreference) {
+                                WebSearchPreference.ALWAYS_ON -> if (isDark) Color(0xFF0B0D12) else Color.White
+                                WebSearchPreference.AUTO -> MaterialTheme.colorScheme.onSurface
+                                WebSearchPreference.OFF -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            val searchBorder = when (webSearchPreference) {
+                                WebSearchPreference.ALWAYS_ON -> Color.Transparent
+                                WebSearchPreference.AUTO -> MaterialTheme.colorScheme.outlineVariant
+                                WebSearchPreference.OFF -> MaterialTheme.colorScheme.outlineVariant
+                            }
+                            val searchText = when (webSearchPreference) {
+                                WebSearchPreference.ALWAYS_ON -> "Web ON"
+                                WebSearchPreference.AUTO -> "Web Auto"
+                                WebSearchPreference.OFF -> "Web Off"
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = searchBg,
+                                border = BorderStroke(1.dp, searchBorder),
+                                onClick = onCycleWebSearch,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("chat_web_search_toggle")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Public,
+                                        contentDescription = "Toggle live web search",
+                                        tint = searchFg,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = searchText,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                        color = searchFg
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (draft.isNotEmpty()) "${draft.length}/$maxChars" else "${selectedMode.label} • ${selectedDepth.label}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (draft.length >= maxChars) CatRedFg else MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+
+                        val canSend = draft.isNotBlank() && !limitReached && !isSending
+                        val sendContainerColor = when {
+                            canSend && isDark -> RojPurpleLight
+                            canSend -> Color(0xFF181C26)
+                            else -> MaterialTheme.colorScheme.surfaceVariant
+                        }
+                        val sendIconTint = when {
+                            canSend && isDark -> Color(0xFF0B0D12)
+                            canSend -> Color.White
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = canSend) {
+                                    val toSend = draft
+                                    draft = ""
+                                    onSendMessage(toSend)
+                                }
+                                .testTag("chat_send_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(sendContainerColor),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = "Send",
+                                    tint = sendIconTint,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+private data class StarterPrompt(
+    val title: String,
+    val prompt: String,
+    val mode: AiChatMode,
+    val depth: AiResponseDepth
+)
+
+@Composable
+private fun <T> SegmentedPillGroup(
+    options: List<T>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    tagPrefix: String,
+    labelFor: (T) -> String,
+    isDark: Boolean
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Row(
+            modifier = Modifier.padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            options.forEach { option ->
+                val isSelected = option == selected
+                val rawId = when (option) {
+                    is AiChatMode -> option.id
+                    is AiResponseDepth -> option.id
+                    else -> option.toString().lowercase()
+                }
+                val thumbColor = when {
+                    isSelected && isDark -> Color(0xFF282E40)
+                    isSelected -> Color.White
+                    else -> Color.Transparent
+                }
+                val textColor = if (isSelected) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = thumbColor,
+                    border = if (isSelected) BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline) else null,
+                    onClick = { onSelect(option) },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("${tagPrefix}_$rawId")
+                ) {
+                    Text(
+                        text = labelFor(option),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 12.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                        ),
+                        color = textColor,
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatNoticeBanner(
+    text: String?,
+    fg: Color,
+    bg: Color,
+    onDismiss: () -> Unit
+) {
+    AnimatedVisibility(visible = !text.isNullOrBlank()) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            shape = RoundedCornerShape(14.dp),
+            color = bg
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = text.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = fg,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = fg, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssistantActionBar(
+    msg: ChatMessage,
+    isCopied: Boolean,
+    isLastAssistant: Boolean,
+    mayBeIncomplete: Boolean,
+    limitReached: Boolean,
+    isSending: Boolean,
+    readAloudState: ReadAloudUiState,
+    onToggleReadAloud: () -> Unit,
+    onCopy: () -> Unit,
+    onShare: () -> Unit,
+    onContinue: () -> Unit,
+    onRegenerate: () -> Unit,
+    onReport: () -> Unit
+) {
+    val isReadingThis = readAloudState.activeMessageId == msg.id
+    val isLoadingVoice = isReadingThis && readAloudState.isLoading
+    val isPlayingVoice = isReadingThis && readAloudState.isPlaying
+    val iconTint = MaterialTheme.colorScheme.onSurfaceVariant
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        IconButton(
+            onClick = onToggleReadAloud,
+            modifier = Modifier.testTag("chat_read_aloud_button")
+        ) {
+            when {
+                isLoadingVoice -> {
+                    CircularProgressIndicator(
+                        color = RojPurple,
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                }
+                isPlayingVoice -> {
+                    Icon(AppIcons.Stop, contentDescription = "Stop reading", tint = RojPurple, modifier = Modifier.size(18.dp))
+                }
+                else -> {
+                    Icon(AppIcons.VolumeUp, contentDescription = "Read aloud", tint = iconTint, modifier = Modifier.size(17.dp))
+                }
+            }
+        }
+        IconButton(onClick = onCopy) {
+            Icon(
+                if (isCopied) Icons.Rounded.Check else AppIcons.ContentCopy,
+                contentDescription = if (isCopied) "Copied" else "Copy reply",
+                tint = if (isCopied) RojPurple else iconTint,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        IconButton(onClick = onShare) {
+            Icon(Icons.Rounded.Share, contentDescription = "Share reply", tint = iconTint, modifier = Modifier.size(16.dp))
+        }
+        if ((mayBeIncomplete || isLastAssistant) && !limitReached && !isSending) {
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = if (mayBeIncomplete) RojPurple else softTint(RojPurple, RojPurpleSoft),
+                onClick = onContinue,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("chat_continue_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = if (mayBeIncomplete) Color.White else RojPurple,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Continue",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (mayBeIncomplete) Color.White else RojPurple,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        if (isLastAssistant && !limitReached && !isSending) {
+            IconButton(
+                onClick = onRegenerate,
+                modifier = Modifier.testTag("chat_regenerate_button")
+            ) {
+                Icon(Icons.Rounded.Refresh, contentDescription = "Regenerate reply", tint = iconTint, modifier = Modifier.size(17.dp))
+            }
+        }
+        IconButton(
+            onClick = onReport,
+            modifier = Modifier.testTag("chat_report_button")
+        ) {
+            Icon(AppIcons.Flag, contentDescription = "Report reply", tint = iconTint, modifier = Modifier.size(16.dp))
         }
     }
 }
@@ -1002,27 +1095,16 @@ private fun WebSourcesSection(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = softTint(RojPurple, RojPurpleSoft)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        AppIcons.Public,
-                        contentDescription = null,
-                        tint = RojPurple,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = "Sources (${sources.size})",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = RojPurple
-                    )
-                }
+                Icon(AppIcons.Public, contentDescription = null, tint = RojPurple, modifier = Modifier.size(14.dp))
+                Text(
+                    text = "Sources (${sources.size})",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = RojPurple
+                )
             }
             if (!searchQuery.isNullOrBlank()) {
                 Text(
@@ -1041,11 +1123,11 @@ private fun WebSourcesSection(
             items(sources, key = { "${it.index}_${it.url}" }) { src ->
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     onClick = { onOpenUrl(src.url) },
                     modifier = Modifier
-                        .width(214.dp)
+                        .width(210.dp)
                         .testTag("web_source_card_${src.index}")
                 ) {
                     Column(
@@ -1056,31 +1138,19 @@ private fun WebSourcesSection(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = RojPurple
-                            ) {
+                            Surface(shape = CircleShape, color = RojPurple) {
                                 Text(
                                     text = "${src.index}",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
                                     color = Color.White,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                 )
                             }
                             if (src.isNews) {
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = softTint(CatAmberFg, CatAmberBg)
-                                ) {
+                                Surface(shape = RoundedCornerShape(4.dp), color = softTint(CatAmberFg, CatAmberBg)) {
                                     Text(
                                         text = "NEWS",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        ),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
                                         color = CatAmberFg,
                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                     )
@@ -1100,7 +1170,7 @@ private fun WebSourcesSection(
                         }
                         Text(
                             text = src.title,
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
@@ -1116,6 +1186,121 @@ private fun WebSourcesSection(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveAiActivityCard(
+    progress: LiveChatProgress,
+    fallbackStatus: String?,
+    mode: AiChatMode,
+    onOpenUrl: (String) -> Unit
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "live_ai_pulse")
+    val pulseAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 750),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "live_dot_alpha"
+    )
+    val isSearchPhase = progress.phase == LivePhase.SEARCHING_WEB || progress.phase == LivePhase.READING_SOURCES
+    val titleText = progress.statusText.ifBlank {
+        fallbackStatus?.takeIf { it.isNotBlank() } ?: if (mode == AiChatMode.CODER) "Writing code..." else "Thinking..."
+    }
+    val accent = if (isSearchPhase) CatAmberFg else RojPurple
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .widthIn(max = 680.dp)
+            .fillMaxWidth()
+            .testTag("live_ai_activity_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .alpha(pulseAlpha)
+                        .clip(CircleShape)
+                        .background(accent)
+                )
+                Text(
+                    text = titleText,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!progress.searchQuery.isNullOrBlank()) {
+                    Text(
+                        text = progress.searchQuery.orEmpty().take(24),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (progress.foundSources.isNotEmpty()) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(end = 2.dp)
+                ) {
+                    items(progress.foundSources, key = { "live_${it.index}_${it.url}" }) { src ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            onClick = { onOpenUrl(src.url) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    text = "[${src.index}]",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = RojPurple
+                                )
+                                Text(
+                                    text = src.domain,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (progress.thinkingPreview.isNotBlank() && progress.phase == LivePhase.THINKING) {
+                Text(
+                    text = progress.thinkingPreview,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

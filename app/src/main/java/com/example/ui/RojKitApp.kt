@@ -50,7 +50,6 @@ import com.example.ui.screens.NotificationsDialog
 import com.example.ui.screens.PdfToolsScreen
 import com.example.ui.screens.PhotoStudioScreen
 import com.example.ui.screens.PocketToolsScreen
-import com.example.ui.screens.PremiumScreen
 import com.example.ui.screens.ProductivityScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.QrToolsScreen
@@ -65,7 +64,6 @@ import com.example.ui.theme.AppIcons
 import com.example.ui.theme.CatRedFg
 import kotlinx.coroutines.delay
 
-private const val ROUTE_PREMIUM = "screen_premium"
 private const val ROUTE_AI_CHAT = "screen_ai_chat"
 
 @Composable
@@ -185,7 +183,6 @@ fun RojKitApp(vm: RojKitViewModel) {
                             vm.refreshLiveUpdates(force = true)
                         },
                         onOpenSettings = { navigateTab(MainTab.PROFILE) },
-                        onOpenPremium = { navController.navigate(ROUTE_PREMIUM) { launchSingleTop = true } },
                         onOpenChat = { navController.navigate(ROUTE_AI_CHAT) { launchSingleTop = true } },
                         onViewAllTools = { navigateTab(MainTab.CATEGORIES) },
                         onOpenCategory = openCategory
@@ -230,19 +227,9 @@ fun RojKitApp(vm: RojKitViewModel) {
                     dailyChatLimit = dailyChatLimit,
                     onToggleTheme = vm::setDarkTheme,
                     onUpdateName = vm::setDisplayName,
-                    onOpenPremium = { navController.navigate(ROUTE_PREMIUM) { launchSingleTop = true } },
                     onSignedIn = vm::onUserSignedIn,
                     onSignedOut = vm::onUserSignedOut,
                     onDeleteCloudData = vm::deleteCloudAccountData
-                )
-            }
-
-            composable(ROUTE_PREMIUM) {
-                val prefs by vm.preferences.collectAsStateWithLifecycle()
-                PremiumScreen(
-                    isProUnlocked = prefs.isProUnlocked,
-                    onToggleProPreview = vm::setProUnlocked,
-                    onBack = safePopBack
                 )
             }
 
@@ -268,8 +255,11 @@ fun RojKitApp(vm: RojKitViewModel) {
                         val maxChatChars by vm.maxChatCharsFlow.collectAsStateWithLifecycle()
                         val proxyUsedToday by vm.proxyUsedToday.collectAsStateWithLifecycle()
                         val aiChatMode by vm.aiChatMode.collectAsStateWithLifecycle()
+                        val aiResponseDepth by vm.aiResponseDepth.collectAsStateWithLifecycle()
                         val webSearchPref by vm.webSearchPreference.collectAsStateWithLifecycle()
                         val chatStatusText by vm.chatStatusText.collectAsStateWithLifecycle()
+                        val liveChatProgress by vm.liveChatProgress.collectAsStateWithLifecycle()
+                        val readAloudState by vm.readAloudState.collectAsStateWithLifecycle()
                         LaunchedEffect(user.uid) {
                             vm.refreshLiveUpdates(force = false)
                             vm.refreshChatStatus()
@@ -278,6 +268,7 @@ fun RojKitApp(vm: RojKitViewModel) {
                             messages = chatMessages,
                             isSending = chatSending,
                             chatStatusText = chatStatusText,
+                            liveProgress = liveChatProgress,
                             errorMessage = chatError,
                             remainingToday = vm.remainingChatMessages(
                                 p = prefs,
@@ -294,12 +285,17 @@ fun RojKitApp(vm: RojKitViewModel) {
                             maxChars = maxChatChars,
                             resetLabel = vm.chatResetLabel(prefs),
                             selectedMode = aiChatMode,
+                            selectedDepth = aiResponseDepth,
                             webSearchPreference = webSearchPref,
+                            readAloudState = readAloudState,
                             onSelectMode = vm::setAiChatMode,
+                            onSelectDepth = vm::setAiResponseDepth,
                             onCycleWebSearch = vm::cycleWebSearchPreference,
+                            onToggleReadAloud = vm::toggleReadAloud,
+                            onCycleReadAloudVoice = vm::cycleReadAloudVoice,
+                            onDismissReadAloudError = vm::dismissReadAloudError,
                             onBack = safePopBack,
                             onSendMessage = vm::sendChatMessage,
-                            onVerifyLastWithWeb = vm::verifyLastWithWebSearch,
                             onContinueMessage = vm::continueLastResponse,
                             onRegenerateLast = vm::regenerateLastResponse,
                             onClearChat = vm::clearChat,

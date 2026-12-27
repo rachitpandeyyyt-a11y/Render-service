@@ -43,7 +43,6 @@ class ExampleRobolectricTest {
           onSearchChange = {},
           onOpenNotifications = {},
           onOpenSettings = {},
-          onOpenPremium = {},
           onOpenChat = {},
           onViewAllTools = {},
           onOpenCategory = { _, _ -> }
@@ -70,7 +69,6 @@ class ExampleRobolectricTest {
           onSearchChange = {},
           onOpenNotifications = {},
           onOpenSettings = {},
-          onOpenPremium = {},
           onOpenChat = {},
           onViewAllTools = {},
           onOpenCategory = { _, _ -> }

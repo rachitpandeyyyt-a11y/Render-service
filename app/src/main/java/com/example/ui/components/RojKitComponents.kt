@@ -126,77 +126,87 @@ fun IconBadge3D(
     bgColor: Color,
     modifier: Modifier = Modifier,
     size: Dp = 48.dp,
-    cornerRadius: Dp = 16.dp,
-    iconSize: Dp = 24.dp,
+    cornerRadius: Dp = 14.dp,
+    iconSize: Dp = 22.dp,
     contentDescription: String? = null,
     useSolidGradient: Boolean = false
 ) {
     val isDark = LocalIsDarkTheme.current
-    val faceColors = remember(fgColor, bgColor, isDark, useSolidGradient) {
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val bgBrush = remember(fgColor, bgColor, isDark, useSolidGradient) {
         if (useSolidGradient) {
-            val top = lerp(fgColor, Color.White, 0.24f)
-            val bottom = lerp(fgColor, Color.Black, 0.16f)
-            val lip = lerp(fgColor, Color.Black, 0.36f)
-            Triple(listOf(top, fgColor, bottom), lip, Color.White)
+            Brush.linearGradient(
+                colors = listOf(lerp(fgColor, Color.White, 0.22f), fgColor, lerp(fgColor, Color.Black, 0.14f))
+            )
         } else if (isDark) {
-            val top = fgColor.copy(alpha = 0.28f)
-            val bottom = fgColor.copy(alpha = 0.14f)
-            val lip = lerp(fgColor, Color.Black, 0.55f).copy(alpha = 0.55f)
-            Triple(listOf(top, bottom), lip, fgColor)
+            Brush.verticalGradient(
+                colors = listOf(fgColor.copy(alpha = 0.28f), fgColor.copy(alpha = 0.16f))
+            )
         } else {
-            val top = lerp(bgColor, Color.White, 0.55f)
-            val bottom = lerp(bgColor, fgColor, 0.14f)
-            val lip = lerp(fgColor, bgColor, 0.62f)
-            Triple(listOf(top, bottom), lip, fgColor)
+            Brush.verticalGradient(
+                colors = listOf(lerp(bgColor, Color.White, 0.52f), bgColor, lerp(bgColor, fgColor, 0.10f))
+            )
         }
     }
-    val innerRim = when {
-        useSolidGradient -> Color.White.copy(alpha = 0.28f)
-        isDark -> Color.White.copy(alpha = 0.12f)
-        else -> Color.White.copy(alpha = 0.85f)
+    val tint = if (useSolidGradient) Color.White else fgColor
+    val bevelColor = remember(fgColor, bgColor, isDark, useSolidGradient) {
+        when {
+            useSolidGradient -> lerp(fgColor, Color.Black, 0.26f)
+            isDark -> Color.Black.copy(alpha = 0.36f)
+            else -> lerp(bgColor, fgColor, 0.22f)
+        }
     }
-    val glossAlpha = if (useSolidGradient) 0.18f else if (isDark) 0.08f else 0.45f
+    val ringColor = when {
+        useSolidGradient -> Color.White.copy(alpha = 0.28f)
+        isDark -> fgColor.copy(alpha = 0.30f)
+        else -> Color.White.copy(alpha = 0.78f)
+    }
 
     Box(
         modifier = modifier
             .size(size)
+            .clip(shape)
+            .background(bgBrush)
             .drawWithCache {
                 val r = cornerRadius.toPx()
                 val cr = CornerRadius(r, r)
-                val lipPx = 3.dp.toPx()
                 val strokePx = 1.dp.toPx()
-                val faceHeight = (this.size.height - lipPx).coerceAtLeast(0f)
-                val faceSize = Size(this.size.width, faceHeight)
-                val faceBrush = Brush.verticalGradient(
-                    colors = faceColors.first,
+                val lipPx = 2.5.dp.toPx()
+                val glossBrush = Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = if (isDark) 0.14f else 0.45f), Color.Transparent),
                     startY = 0f,
-                    endY = faceHeight
+                    endY = this.size.height * 0.48f
                 )
-                val glossRadius = (minOf(this.size.width, faceHeight)) * 0.42f
-                val glossCenter = Offset(this.size.width * 0.28f, faceHeight * 0.22f)
                 onDrawBehind {
-                    drawRoundRect(color = faceColors.second, cornerRadius = cr)
-                    drawRoundRect(brush = faceBrush, size = faceSize, cornerRadius = cr)
-                    drawCircle(
-                        color = Color.White.copy(alpha = glossAlpha),
-                        radius = glossRadius,
-                        center = glossCenter
+                    // Bottom bevel lip for tactile 3D feel
+                    drawRoundRect(
+                        color = bevelColor,
+                        topLeft = Offset(0f, this.size.height - lipPx - r * 0.25f),
+                        size = Size(this.size.width, lipPx + r * 0.25f),
+                        cornerRadius = cr
+                    )
+                    // Subtle top specular sheen
+                    drawRoundRect(
+                        brush = glossBrush,
+                        topLeft = Offset(0f, 0f),
+                        size = Size(this.size.width, this.size.height * 0.48f),
+                        cornerRadius = cr
                     )
                     drawRoundRect(
-                        color = innerRim,
-                        size = faceSize,
+                        color = ringColor,
+                        topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
+                        size = Size(this.size.width - strokePx, this.size.height - strokePx),
                         cornerRadius = cr,
                         style = Stroke(width = strokePx)
                     )
                 }
-            }
-            .padding(bottom = 3.dp),
+            },
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = faceColors.third,
+            tint = tint,
             modifier = Modifier.size(iconSize)
         )
     }
@@ -205,97 +215,75 @@ fun IconBadge3D(
 @Composable
 fun RojCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 20.dp,
+    cornerRadius: Dp = 18.dp,
     onClick: (() -> Unit)? = null,
     containerColor: Color = MaterialTheme.colorScheme.surface,
     border: BorderStroke? = null,
-    bevelDp: Dp = 2.5.dp,
+    bevelDp: Dp = 3.dp,
     content: @Composable () -> Unit
 ) {
     val isDark = LocalIsDarkTheme.current
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val resolvedBorder = border ?: BorderStroke(
+        1.dp,
+        if (isDark) MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)
+        else MaterialTheme.colorScheme.outline.copy(alpha = 0.9f)
+    )
     val lipColor = if (isDark) DefaultDarkLip else DefaultLightLip
-    val outlineColor = MaterialTheme.colorScheme.outlineVariant
-    val hasBorder = border != null
-    val strokeColor = if (border?.brush is androidx.compose.ui.graphics.SolidColor) {
-        (border.brush as androidx.compose.ui.graphics.SolidColor).value
-    } else {
-        outlineColor
-    }
-    val strokeWidthDp = border?.width ?: 1.dp
-
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (onClick != null && isPressed) 0.985f else 1f,
+        targetValue = if (onClick != null && isPressed) 0.975f else 1f,
         animationSpec = PressScaleSpring,
         label = "card_press_scale"
     )
-    val animatedBevel by animateDpAsState(
-        targetValue = if (onClick != null && isPressed) (bevelDp * 0.45f) else bevelDp,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = 600f),
-        label = "card_bevel"
-    )
-    val topHighlight = if (isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.7f)
+    val lipModifier = if (bevelDp > 0.dp) {
+        Modifier
+            .shadow(
+                elevation = if (isDark) 4.dp else 6.dp,
+                shape = shape,
+                ambientColor = lipColor.copy(alpha = if (isDark) 0.45f else 0.35f),
+                spotColor = if (isDark) Color.Black.copy(alpha = 0.6f) else RojPurple.copy(alpha = 0.14f)
+            )
+            .background(lipColor, shape)
+            .padding(bottom = if (onClick != null && isPressed) 1.dp else bevelDp)
+    } else {
+        Modifier
+    }
 
-    Box(
-        modifier = modifier
-            .graphicsLayer {
-                if (onClick != null) {
+    if (onClick != null) {
+        Box(
+            modifier = modifier
+                .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
                 }
-            }
-            .drawWithCache {
-                val r = cornerRadius.toPx()
-                val cr = CornerRadius(r, r)
-                val lipPx = animatedBevel.toPx()
-                val faceHeight = (this.size.height - lipPx).coerceAtLeast(0f)
-                val faceSize = Size(this.size.width, faceHeight)
-                val strokePx = strokeWidthDp.toPx()
-                val halfStroke = strokePx * 0.5f
-                val insetSize = Size(
-                    (this.size.width - strokePx).coerceAtLeast(0f),
-                    (faceHeight - strokePx).coerceAtLeast(0f)
-                )
-                val strokeStyle = Stroke(width = strokePx)
-                val strokeOffset = Offset(halfStroke, halfStroke)
-                val strokeColorFinal = if (hasBorder) strokeColor else outlineColor
-                val topRimBrush = Brush.verticalGradient(
-                    colors = listOf(topHighlight, Color.Transparent),
-                    startY = 0f,
-                    endY = (faceHeight * 0.16f).coerceAtLeast(1f)
-                )
-                onDrawBehind {
-                    drawRoundRect(color = lipColor, cornerRadius = cr)
-                    drawRoundRect(color = containerColor, size = faceSize, cornerRadius = cr)
-                    drawRoundRect(brush = topRimBrush, size = faceSize, cornerRadius = cr)
-                    drawRoundRect(
-                        color = strokeColorFinal,
-                        topLeft = strokeOffset,
-                        size = insetSize,
-                        cornerRadius = cr,
-                        style = strokeStyle
-                    )
-                }
-            }
-            .padding(bottom = animatedBevel)
-            .then(
-                if (onClick != null) {
-                    Modifier
-                        .clip(shape)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = ripple(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                            onClick = onClick
-                        )
-                } else {
-                    Modifier
-                }
-            ),
-        propagateMinConstraints = true
-    ) {
-        content()
+                .then(lipModifier)
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = shape,
+                color = containerColor,
+                border = resolvedBorder,
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
+                interactionSource = interactionSource,
+                onClick = onClick,
+                content = content
+            )
+        }
+    } else {
+        Box(modifier = modifier.then(lipModifier)) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = shape,
+                color = containerColor,
+                border = resolvedBorder,
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
+                content = content
+            )
+        }
     }
 }
 
@@ -319,32 +307,18 @@ fun CircleIconButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.91f else 1f,
+        targetValue = if (isPressed) 0.92f else 1f,
         animationSpec = PressScaleSpring,
         label = "circle_btn_scale"
     )
-    val pressOffsetY by animateDpAsState(
-        targetValue = if (isPressed) 1.5.dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = 620f),
-        label = "circle_btn_offset"
-    )
-
-    val lipColor = when {
-        activeGlowColor != null -> lerp(activeGlowColor, if (isDark) Color.Black else DefaultLightLip, 0.55f)
-        isDark -> DefaultDarkLip
-        else -> DefaultLightLip
-    }
     val faceColor = when {
-        activeGlowColor != null -> if (isDark) activeGlowColor.copy(alpha = 0.22f) else lerp(Color.White, activeGlowColor, 0.12f)
+        activeGlowColor != null -> activeGlowColor.copy(alpha = if (isDark) 0.18f else 0.12f)
         else -> MaterialTheme.colorScheme.surface
     }
     val borderColor = when {
-        activeGlowColor != null -> activeGlowColor.copy(alpha = if (isDark) 0.55f else 0.45f)
-        isDark -> Color.White.copy(alpha = 0.12f)
+        activeGlowColor != null -> activeGlowColor.copy(alpha = 0.35f)
         else -> MaterialTheme.colorScheme.outlineVariant
     }
-    val shadowAmbient = (activeGlowColor ?: RojPurple).copy(alpha = if (isDark) 0.35f else 0.18f)
-    val shadowSpot = (activeGlowColor ?: RojPurple).copy(alpha = if (isDark) 0.45f else 0.22f)
 
     Box(
         modifier = modifier
@@ -353,52 +327,21 @@ fun CircleIconButton(
                 scaleX = scale
                 scaleY = scale
             }
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
-                }
-            )
             .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier),
         contentAlignment = Alignment.Center
     ) {
-        // Stationary base bevel circle (44.dp true circle)
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .offset(y = 1.5.dp)
-                .shadow(
-                    elevation = if (isPressed) 1.dp else 4.dp,
-                    shape = CircleShape,
-                    ambientColor = shadowAmbient,
-                    spotColor = shadowSpot
-                )
-                .background(lipColor, CircleShape)
-        )
-        // Tactile circular face (44.dp true circle, shifts down on press)
         Surface(
-            modifier = Modifier
-                .size(44.dp)
-                .offset(y = (-1).dp + pressOffsetY),
+            modifier = Modifier.size(42.dp),
             shape = CircleShape,
             color = faceColor,
-            border = BorderStroke(1.dp, borderColor)
+            border = BorderStroke(1.dp, borderColor),
+            interactionSource = interactionSource,
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = if (isDark) 0.08f else 0.65f),
-                                Color.Transparent
-                            )
-                        )
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
+            Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = icon,
                     contentDescription = contentDescription,
@@ -410,7 +353,7 @@ fun CircleIconButton(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .offset(x = (-9).dp, y = 9.dp)
-                            .size(9.dp)
+                            .size(8.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surface)
                             .padding(1.5.dp)
@@ -485,7 +428,7 @@ fun GradientPillButton(
     modifier: Modifier = Modifier,
     leadingIcon: ImageVector? = null,
     enabled: Boolean = true,
-    accentStart: Color = RojPurpleLight,
+    accentStart: Color = RojPurple,
     accentEnd: Color = RojIndigo,
     testTag: String = ""
 ) {
@@ -495,135 +438,70 @@ fun GradientPillButton(
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (enabled && isPressed) 0.975f else 1f,
+        targetValue = if (enabled && isPressed) 0.98f else 1f,
         animationSpec = PressScaleSpring,
         label = "grad_btn_scale"
     )
-    val lipHeight by animateDpAsState(
-        targetValue = if (enabled && isPressed) 1.dp else 3.5.dp,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = 620f),
-        label = "grad_btn_lip"
-    )
-
-    val faceBrush = remember(enabled, isDark, accentStart, accentEnd) {
+    val bgBrush = remember(enabled, isDark, accentStart, accentEnd) {
         if (enabled) {
-            Brush.linearGradient(
-                colors = listOf(accentStart, lerp(accentStart, accentEnd, 0.55f), accentEnd)
-            )
+            Brush.horizontalGradient(listOf(accentStart, accentEnd))
         } else if (isDark) {
-            Brush.horizontalGradient(listOf(Color(0xFF332F4D), Color(0xFF28243E)))
+            Brush.horizontalGradient(listOf(Color(0xFF232838), Color(0xFF232838)))
         } else {
-            Brush.horizontalGradient(listOf(Color(0xFFD9D5EA), Color(0xFFCAC4E2)))
+            Brush.horizontalGradient(listOf(Color(0xFFE2E6EE), Color(0xFFE2E6EE)))
         }
-    }
-    val lipColor = when {
-        enabled -> lerp(accentEnd, Color.Black, 0.36f)
-        isDark -> Color(0xFF19162B)
-        else -> Color(0xFFB3ACC9)
     }
     val contentTint = when {
         enabled -> Color.White
-        isDark -> Color.White.copy(alpha = 0.45f)
-        else -> Color(0xFF6B6682)
+        isDark -> Color.White.copy(alpha = 0.4f)
+        else -> Color(0xFF64748B)
     }
-    val rimColor = if (enabled) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = if (isDark) 0.05f else 0.35f)
-    val glowColor = accentEnd.copy(alpha = if (enabled) (if (isDark) 0.45f else 0.28f) else 0f)
 
     Box(
         modifier = modifier
-            .height(51.5.dp)
+            .height(48.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-            },
-        contentAlignment = Alignment.BottomCenter
-    ) {
-        // Base shadow + 3D bevel lip
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .then(
-                    if (enabled) {
-                        Modifier.shadow(
-                            elevation = if (isPressed) 2.dp else 8.dp,
-                            shape = PillShape50,
-                            ambientColor = glowColor,
-                            spotColor = glowColor
-                        )
-                    } else {
-                        Modifier
-                    }
-                )
-                .background(lipColor, PillShape50)
-        )
-        // Tactile glossy pill face
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = lipHeight)
-                .height(48.dp)
-                .clip(PillShape50)
-                .background(faceBrush)
-                .drawWithCache {
-                    val glossBrush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = if (enabled) 0.26f else 0.08f),
-                            Color.Transparent
-                        ),
-                        startY = 0f,
-                        endY = size.height * 0.56f
-                    )
-                    val strokePx = 1.dp.toPx()
-                    val cr = CornerRadius(size.height * 0.5f, size.height * 0.5f)
-                    onDrawBehind {
-                        drawRoundRect(brush = glossBrush, cornerRadius = cr)
-                        drawRoundRect(
-                            color = rimColor,
-                            topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
-                            size = Size(size.width - strokePx, size.height - strokePx),
-                            cornerRadius = cr,
-                            style = Stroke(width = strokePx)
-                        )
-                    }
-                }
-                .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
-                .clickable(
-                    enabled = enabled,
-                    interactionSource = interactionSource,
-                    indication = ripple(color = Color.White.copy(alpha = 0.28f)),
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onClick()
-                    }
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                if (leadingIcon != null) {
-                    Icon(
-                        imageVector = leadingIcon,
-                        contentDescription = null,
-                        tint = contentTint,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(7.dp))
-                }
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.15.sp
-                    ),
-                    color = contentTint,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
+            .clip(RoundedCornerShape(14.dp))
+            .background(bgBrush)
+            .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = ripple(color = Color.White.copy(alpha = 0.24f)),
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = contentTint,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(7.dp))
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.1.sp
+                ),
+                color = contentTint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -640,7 +518,7 @@ fun RojOutlinedPillButton(
     leadingIcon: ImageVector? = null,
     enabled: Boolean = true,
     accentColor: Color = MaterialTheme.colorScheme.primary,
-    cornerRadius: Dp = 50.dp,
+    cornerRadius: Dp = 14.dp,
     testTag: String = ""
 ) {
     val isDark = LocalIsDarkTheme.current
@@ -648,98 +526,65 @@ fun RojOutlinedPillButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
-
     val scale by animateFloatAsState(
-        targetValue = if (enabled && isPressed) 0.975f else 1f,
+        targetValue = if (enabled && isPressed) 0.98f else 1f,
         animationSpec = PressScaleSpring,
         label = "outlined_btn_scale"
     )
-    val lipHeight by animateDpAsState(
-        targetValue = if (enabled && isPressed) 0.5.dp else 2.5.dp,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = 620f),
-        label = "outlined_btn_lip"
-    )
-    val lipColor = when {
-        enabled -> if (isDark) lerp(accentColor, Color.Black, 0.72f) else lerp(DefaultLightLip, accentColor, 0.12f)
-        isDark -> Color(0xFF171329)
-        else -> Color(0xFFDDD8EC)
-    }
     val faceColor = when {
         enabled -> if (isDark) MaterialTheme.colorScheme.surfaceVariant else Color.White
-        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
     }
     val borderColor = when {
-        enabled -> accentColor.copy(alpha = if (isDark) 0.42f else 0.34f)
+        enabled -> MaterialTheme.colorScheme.outline
         else -> MaterialTheme.colorScheme.outlineVariant
     }
-    val contentTint = if (enabled) accentColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.48f)
+    val contentTint = if (enabled) accentColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
 
-    Box(
+    Surface(
         modifier = modifier
-            .height(50.5.dp)
+            .height(48.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-            },
-        contentAlignment = Alignment.BottomCenter
+            }
+            .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier),
+        shape = shape,
+        color = faceColor,
+        border = BorderStroke(1.dp, borderColor),
+        enabled = enabled,
+        interactionSource = interactionSource,
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        }
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .background(lipColor, shape)
-        )
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = lipHeight)
-                .height(48.dp)
-                .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier),
-            shape = shape,
-            color = faceColor,
-            border = BorderStroke(1.dp, borderColor),
-            enabled = enabled,
-            interactionSource = interactionSource,
-            onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            }
+                .fillMaxSize()
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = if (isDark) 0.05f else 0.8f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                if (leadingIcon != null) {
-                    Icon(
-                        imageVector = leadingIcon,
-                        contentDescription = null,
-                        tint = contentTint,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                }
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.5.sp
-                    ),
-                    color = contentTint,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = contentTint,
+                    modifier = Modifier.size(17.dp)
                 )
+                Spacer(Modifier.width(6.dp))
             }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.5.sp
+                ),
+                color = contentTint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -756,7 +601,7 @@ fun RojIconActionButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     accentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    cornerRadius: Dp = 50.dp,
+    cornerRadius: Dp = 14.dp,
     testTag: String = ""
 ) {
     val isDark = LocalIsDarkTheme.current
@@ -764,59 +609,40 @@ fun RojIconActionButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
-
     val scale by animateFloatAsState(
-        targetValue = if (enabled && isPressed) 0.92f else 1f,
+        targetValue = if (enabled && isPressed) 0.93f else 1f,
         animationSpec = PressScaleSpring,
         label = "icon_act_scale"
     )
-    val lipHeight by animateDpAsState(
-        targetValue = if (enabled && isPressed) 0.5.dp else 2.5.dp,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = 620f),
-        label = "icon_act_lip"
-    )
-    val lipColor = if (isDark) DefaultDarkLip else lerp(DefaultLightLip, accentColor, 0.14f)
     val faceColor = if (isDark) MaterialTheme.colorScheme.surfaceVariant else Color.White
-    val borderColor = accentColor.copy(alpha = if (isDark) 0.42f else 0.32f)
+    val borderColor = MaterialTheme.colorScheme.outline
     val tint = if (enabled) accentColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
 
-    Box(
+    Surface(
         modifier = modifier
-            .size(width = 48.dp, height = 50.5.dp)
+            .size(48.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-            },
-        contentAlignment = Alignment.BottomCenter
+            }
+            .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier),
+        shape = shape,
+        color = faceColor,
+        border = BorderStroke(1.dp, borderColor),
+        enabled = enabled,
+        interactionSource = interactionSource,
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        }
     ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .background(lipColor, shape)
-        )
-        Surface(
-            modifier = Modifier
-                .padding(bottom = lipHeight)
-                .size(48.dp)
-                .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier),
-            shape = shape,
-            color = faceColor,
-            border = BorderStroke(1.dp, borderColor),
-            enabled = enabled,
-            interactionSource = interactionSource,
-            onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            }
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = contentDescription,
-                    tint = tint,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
@@ -835,23 +661,15 @@ fun RojKitBottomBar(
     val tabs = MainTab.entries
     val selectedIndex = tabs.indexOf(currentTab).coerceAtLeast(0)
 
-    val barFill = if (isDark) Color(0xFF17132B) else Color(0xFFFCFBFF)
-    val topDividerColor = if (isDark) Color(0xFF332C58) else Color(0xFFE3DDF5)
-    val activeCapsuleBrush = remember(isDark) {
-        Brush.linearGradient(
-            colors = if (isDark) {
-                listOf(RojPurple.copy(alpha = 0.42f), RojIndigo.copy(alpha = 0.28f))
-            } else {
-                listOf(Color(0xFFECE8FF), Color(0xFFE0D9FF))
-            }
-        )
-    }
-    val activeCapsuleStroke = if (isDark) RojPurpleLight.copy(alpha = 0.32f) else RojPurple.copy(alpha = 0.16f)
+    val barFill = if (isDark) Color(0xFF141126) else Color.White
+    val topDividerColor = if (isDark) Color(0xFF28224A) else Color(0xFFE6E0FA)
+    val pillFill = if (isDark) RojPurpleLight.copy(alpha = 0.20f) else RojPurple.copy(alpha = 0.13f)
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = barFill,
-        tonalElevation = 0.dp
+        tonalElevation = 0.dp,
+        shadowElevation = if (isDark) 0.dp else 8.dp
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Box(
@@ -864,68 +682,28 @@ fun RojKitBottomBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.navigationBars)
-                    .height(64.dp)
-                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                    .height(66.dp)
+                    .padding(horizontal = 8.dp)
             ) {
                 val slotWidth = maxWidth / tabs.size
-                val capsuleInset = 4.dp
-                val capsuleWidth = (slotWidth - capsuleInset * 2).coerceAtLeast(48.dp)
-                val targetX = slotWidth * selectedIndex + capsuleInset
+                val indicatorWidth = 56.dp.coerceAtMost(slotWidth - 8.dp)
+                val targetX = slotWidth * selectedIndex + (slotWidth - indicatorWidth) / 2
                 val animatedX by animateDpAsState(
                     targetValue = targetX,
                     animationSpec = PillSlideSpring,
                     label = "nav_pill_slide"
                 )
 
-                // Sliding active capsule behind the active tab
+                // Clean Material 3 pill indicator behind the active icon only
                 Box(
                     modifier = Modifier
-                        .offset(x = animatedX)
-                        .width(capsuleWidth)
-                        .fillMaxHeight()
-                        .clip(TabClip18)
-                        .background(activeCapsuleBrush)
-                        .drawWithCache {
-                            val cr = CornerRadius(18.dp.toPx(), 18.dp.toPx())
-                            val strokePx = 1.dp.toPx()
-                            val glossBrush = Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = if (isDark) 0.12f else 0.65f),
-                                    Color.Transparent
-                                ),
-                                startY = 0f,
-                                endY = size.height * 0.55f
-                            )
-                            onDrawBehind {
-                                drawRoundRect(brush = glossBrush, cornerRadius = cr)
-                                drawRoundRect(
-                                    color = activeCapsuleStroke,
-                                    topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
-                                    size = Size(size.width - strokePx, size.height - strokePx),
-                                    cornerRadius = cr,
-                                    style = Stroke(width = strokePx)
-                                )
-                            }
-                        }
-                ) {
-                    // Subtle glowing top micro-accent bar
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 3.dp)
-                            .width(18.dp)
-                            .height(2.5.dp)
-                            .clip(PillShape50)
-                            .background(
-                                Brush.horizontalGradient(
-                                    if (isDark) listOf(RojPurpleLight, RojPurple)
-                                    else listOf(RojPurple, RojIndigo)
-                                )
-                            )
-                    )
-                }
+                        .offset(x = animatedX, y = 10.dp)
+                        .width(indicatorWidth)
+                        .height(30.dp)
+                        .clip(PillShape50)
+                        .background(pillFill)
+                )
 
-                // Tab touch items row
                 Row(
                     modifier = Modifier.fillMaxSize(),
                     verticalAlignment = Alignment.CenterVertically
@@ -937,26 +715,17 @@ fun RojKitBottomBar(
 
                         val tint by animateColorAsState(
                             targetValue = when {
-                                selected && isDark -> Color(0xFFEDE9FF)
-                                selected -> RojIndigo
+                                selected && isDark -> RojPurpleLight
+                                selected -> RojPurple
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            animationSpec = tween(durationMillis = 180),
+                            animationSpec = tween(durationMillis = 160),
                             label = "nav_tab_tint"
                         )
                         val iconScale by animateFloatAsState(
-                            targetValue = when {
-                                isPressed -> 0.88f
-                                selected -> 1.1f
-                                else -> 1f
-                            },
-                            animationSpec = spring(dampingRatio = 0.58f, stiffness = 520f),
+                            targetValue = if (isPressed) 0.9f else 1f,
+                            animationSpec = spring(dampingRatio = 0.65f, stiffness = 560f),
                             label = "nav_icon_scale"
-                        )
-                        val iconOffsetY by animateDpAsState(
-                            targetValue = if (selected) 1.dp else 0.dp,
-                            animationSpec = spring(dampingRatio = 0.65f, stiffness = 460f),
-                            label = "nav_icon_y"
                         )
                         val onTabClick = remember(tab, onSelectTab) {
                             {
@@ -969,39 +738,37 @@ fun RojKitBottomBar(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .clip(TabClip18)
                                 .clickable(
                                     interactionSource = interactionSource,
-                                    indication = ripple(
-                                        bounded = true,
-                                        color = RojPurple.copy(alpha = 0.14f)
-                                    ),
+                                    indication = null,
                                     onClick = onTabClick
                                 )
-                                .padding(horizontal = 4.dp)
                                 .testTag("bottom_nav_${tab.name.lowercase()}"),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
-                            Icon(
-                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                contentDescription = tab.label,
-                                tint = tint,
-                                modifier = Modifier
-                                    .offset(y = iconOffsetY)
-                                    .graphicsLayer {
-                                        scaleX = iconScale
-                                        scaleY = iconScale
-                                    }
-                                    .size(22.dp)
-                            )
-                            Spacer(Modifier.height(3.dp))
+                            Box(
+                                modifier = Modifier.height(30.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = tab.label,
+                                    tint = tint,
+                                    modifier = Modifier
+                                        .graphicsLayer {
+                                            scaleX = iconScale
+                                            scaleY = iconScale
+                                        }
+                                        .size(21.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(2.dp))
                             Text(
                                 text = tab.label,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 11.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    letterSpacing = if (selected) 0.1.sp else 0.sp
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                                 ),
                                 color = tint,
                                 maxLines = 1,

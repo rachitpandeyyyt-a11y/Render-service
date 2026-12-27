@@ -252,7 +252,7 @@ object ToolCatalog {
         // PDF Tools
         SubToolItem("pdf_merge", "Merge PDFs", "Combine multiple PDFs into one", ToolCategoryId.PDF, 0, AppIcons.MergeType),
         SubToolItem("pdf_split", "Split PDF Pages", "Extract selected page ranges", ToolCategoryId.PDF, 1, AppIcons.Description),
-        SubToolItem("pdf_compress", "Compress PDF", "Shrink PDF size cleanly", ToolCategoryId.PDF, 2, AppIcons.Compress, isPremium = true),
+        SubToolItem("pdf_compress", "Compress PDF", "Shrink PDF size cleanly", ToolCategoryId.PDF, 2, AppIcons.Compress),
         SubToolItem("pdf_convert", "Convert PDF", "Image to PDF & PDF to images", ToolCategoryId.PDF, 3, AppIcons.Transform),
         SubToolItem("pdf_text", "PDF to Text", "Inspect metadata & extract text", ToolCategoryId.PDF, 4, AppIcons.TextSnippet),
 
@@ -280,9 +280,9 @@ object ToolCatalog {
         // Security Tools
         SubToolItem("sec_gen", "Password Generator", "Cryptographic random keys", ToolCategoryId.SECURITY, 0, AppIcons.Key),
         SubToolItem("sec_strength", "Strength Checker", "Entropy score & leak tips", ToolCategoryId.SECURITY, 1, AppIcons.Security),
-        SubToolItem("sec_vault", "PIN Vault", "Lock private credentials & IDs", ToolCategoryId.SECURITY, 2, Icons.Rounded.Lock, isPremium = true),
+        SubToolItem("sec_vault", "PIN Vault", "Lock private credentials & IDs", ToolCategoryId.SECURITY, 2, Icons.Rounded.Lock),
         SubToolItem("sec_notes", "Secure Notes", "Hidden notes inside your vault", ToolCategoryId.SECURITY, 3, AppIcons.HealthAndSafety),
-        SubToolItem("sec_file_vault", "Encrypted File Vault", "AES-256-GCM hide photos & files", ToolCategoryId.SECURITY, 4, AppIcons.FolderLock, isPremium = true),
+        SubToolItem("sec_file_vault", "Encrypted File Vault", "AES-256-GCM hide photos & files", ToolCategoryId.SECURITY, 4, AppIcons.FolderLock),
 
         // Productivity
         SubToolItem("prod_todo", "To-Do List", "Tasks with priority & reminders", ToolCategoryId.PRODUCTIVITY, 0, AppIcons.Checklist),

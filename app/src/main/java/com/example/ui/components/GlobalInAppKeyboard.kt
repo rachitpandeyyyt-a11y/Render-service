@@ -139,8 +139,8 @@ private val KeyRowS2_1 = listOf("~", "`", "|", "√", "π", "÷", "×", "¶", "�
 private val KeyRowS2_2 = listOf("£", "¢", "¥", "^", "°", "=", "{", "}", "\\", "%")
 private val KeyRowS2_3 = listOf("©", "®", "™", "✓", "[", "]", "<", ">", "—")
 
-private val KeyShape = RoundedCornerShape(10.dp)
-private val DockTopShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+private val KeyShape = RoundedCornerShape(9.dp)
+private val DockTopShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
 private val PillKeyShape = RoundedCornerShape(50)
 private val ActionButtonBrush = Brush.linearGradient(listOf(RojPurple, RojIndigo))
 
@@ -274,7 +274,7 @@ fun RojKitGlobalKeyboardHost(
     var activeSession by remember { mutableStateOf<ActiveInputSession?>(null) }
     var lastRenderedSession by remember { mutableStateOf<ActiveInputSession?>(null) }
     var selectedStyle by remember { mutableStateOf(UnicodeFontStyle.NORMAL) }
-    val defaultDockPx = remember(density) { with(density) { 290.dp.roundToPx() } }
+    val defaultDockPx = remember(density) { with(density) { 218.dp.roundToPx() } }
     var dockHeightPx by remember { mutableIntStateOf(defaultDockPx) }
 
     if (activeSession != null) {
@@ -316,7 +316,11 @@ fun RojKitGlobalKeyboardHost(
         label = "kb_bottom_inset"
     )
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -389,20 +393,20 @@ private fun GlobalKeyboardDock(
     var shiftLevel by remember { mutableIntStateOf(0) } // 0 = lower, 1 = once, 2 = caps lock
     var emojiCatIndex by remember { mutableIntStateOf(0) }
     var showUnicodeBar by remember { mutableStateOf(false) }
-    var showNumberRow by remember { mutableStateOf(true) }
+    var showNumberRow by remember { mutableStateOf(false) }
 
     val activeStyle = if (session.isPassword || isNumeric) UnicodeFontStyle.NORMAL else selectedStyle
 
-    val panelBg = if (isDark) Color(0xFF100E1C) else Color(0xFFECEAF5)
-    val toolbarBg = if (isDark) Color(0xFF161326) else Color(0xFFE3E0F0)
-    val keyBg = if (isDark) Color(0xFF26223C) else Color.White
-    val keyPressedBg = if (isDark) Color(0xFF423970) else Color(0xFFDBD5FA)
-    val keyBorder = if (isDark) Color(0xFF39325A) else Color(0xFFDAD5EB)
-    val keyLip = if (isDark) Color(0xFF07050F) else Color(0xFFC5BEDD)
-    val specialBg = if (isDark) Color(0xFF1E1A31) else Color(0xFFD7D1EA)
-    val keyFg = if (isDark) Color(0xFFF8F7FF) else Color(0xFF17132E)
-    val subtleFg = if (isDark) Color(0xFFA9A2C7) else Color(0xFF5A527A)
-    val borderColor = if (isDark) Color(0xFF2F294E) else Color(0xFFCEC7E4)
+    val panelBg = if (isDark) Color(0xFF12151D) else Color(0xFFECEFF4)
+    val toolbarBg = if (isDark) Color(0xFF171B26) else Color(0xFFF3F5F9)
+    val keyBg = if (isDark) Color(0xFF252B3B) else Color.White
+    val keyPressedBg = if (isDark) Color(0xFF39425B) else Color(0xFFE0E5EF)
+    val keyBorder = if (isDark) Color(0xFF30374A) else Color(0xFFDADFE9)
+    val keyLip = if (isDark) Color(0xFF1A1E29) else Color(0xFFC9D0DE)
+    val specialBg = if (isDark) Color(0xFF1D2230) else Color(0xFFDCE1EB)
+    val keyFg = if (isDark) Color(0xFFF1F5F9) else Color(0xFF111827)
+    val subtleFg = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
+    val borderColor = if (isDark) Color(0xFF262C3D) else Color(0xFFD6DCE7)
 
     val actionIcon = remember(session.imeAction) {
         when (session.imeAction) {
@@ -470,37 +474,35 @@ private fun GlobalKeyboardDock(
         Triple(transform(r1), transform(r2), transform(r3))
     }
 
-    Surface(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(16.dp, DockTopShape, ambientColor = Color.Black.copy(alpha = 0.25f))
+            .background(panelBg)
+            .navigationBarsPadding()
             .testTag("global_in_app_keyboard"),
-        shape = DockTopShape,
-        color = panelBg,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-        border = BorderStroke(1.dp, borderColor)
+        verticalArrangement = Arrangement.spacedBy(3.5.dp)
     ) {
+        // Clean flat edge-to-edge top hairline (no black corner shadow artifacts)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(borderColor)
+        )
+        // Compact top handle + scrollable ergonomic toolbar
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+                .background(toolbarBg)
+                .padding(top = 4.dp, bottom = 4.dp, start = 6.dp, end = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            // Refined top handle + scrollable ergonomic toolbar
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(toolbarBg)
-                    .padding(top = 5.dp, bottom = 5.dp, start = 6.dp, end = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
-                        .size(width = 34.dp, height = 3.5.dp)
+                        .size(width = 30.dp, height = 3.dp)
                         .clip(CircleShape)
-                        .background(subtleFg.copy(alpha = 0.4f))
+                        .background(subtleFg.copy(alpha = 0.38f))
                 )
 
                 Row(
@@ -620,25 +622,26 @@ private fun GlobalKeyboardDock(
                         }
                     }
 
-                    Surface(
-                        shape = CircleShape,
-                        color = keyBg,
-                        border = BorderStroke(0.75.dp, borderColor),
+                    androidx.compose.material3.IconButton(
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onDismiss()
                         },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(36.dp)
-                            .testTag("global_kb_hide_btn")
+                        modifier = Modifier.testTag("global_kb_hide_btn")
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(keyBg)
+                                .border(0.75.dp, borderColor, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,
                                 contentDescription = "Hide keyboard",
                                 tint = keyFg,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -648,8 +651,8 @@ private fun GlobalKeyboardDock(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 6.dp, end = 6.dp, bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(start = 5.dp, end = 5.dp, bottom = 5.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 // Smoothly collapsible Unicode Styles strip
                 AnimatedVisibility(
@@ -737,10 +740,10 @@ private fun GlobalKeyboardDock(
                             columns = GridCells.Fixed(8),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(164.dp),
+                                .height(132.dp),
                             contentPadding = PaddingValues(2.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             items(
                                 items = emojis,
@@ -750,13 +753,13 @@ private fun GlobalKeyboardDock(
                                 val onEmojiClick = remember(emoji, onKeyPress) { { onKeyPress(emoji) } }
                                 Box(
                                     modifier = Modifier
-                                        .height(44.dp)
+                                        .height(38.dp)
                                         .clip(KeyShape)
                                         .background(keyBg)
                                         .clickable(onClick = onEmojiClick),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(text = emoji, fontSize = 21.sp, textAlign = TextAlign.Center)
+                                    Text(text = emoji, fontSize = 19.sp, textAlign = TextAlign.Center)
                                 }
                             }
                         }
@@ -791,7 +794,7 @@ private fun GlobalKeyboardDock(
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(3.5.dp)
                             ) {
                                 KeyRowDigits.forEach { d ->
                                     TactileKey(
@@ -801,8 +804,8 @@ private fun GlobalKeyboardDock(
                                         lip = keyLip,
                                         border = keyBorder,
                                         fg = keyFg,
-                                        heightDp = 38,
-                                        fontSizeSp = 15.5f,
+                                        heightDp = 32,
+                                        fontSizeSp = 14.5f,
                                         showPreviewPopup = true,
                                         modifier = Modifier.weight(1f),
                                         onPress = onKeyPress
@@ -813,7 +816,7 @@ private fun GlobalKeyboardDock(
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(3.5.dp)
                         ) {
                             row1.forEach { out ->
                                 TactileKey(
@@ -823,7 +826,8 @@ private fun GlobalKeyboardDock(
                                     lip = keyLip,
                                     border = keyBorder,
                                     fg = keyFg,
-                                    heightDp = 46,
+                                    heightDp = 38,
+                                    fontSizeSp = 17f,
                                     showPreviewPopup = true,
                                     modifier = Modifier.weight(1f),
                                     onPress = onKeyPress
@@ -834,8 +838,8 @@ private fun GlobalKeyboardDock(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = if (isSymbols) 0.dp else 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                .padding(horizontal = if (isSymbols) 0.dp else 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.5.dp)
                         ) {
                             row2.forEach { out ->
                                 TactileKey(
@@ -845,7 +849,8 @@ private fun GlobalKeyboardDock(
                                     lip = keyLip,
                                     border = keyBorder,
                                     fg = keyFg,
-                                    heightDp = 46,
+                                    heightDp = 38,
+                                    fontSizeSp = 17f,
                                     showPreviewPopup = true,
                                     modifier = Modifier.weight(1f),
                                     onPress = onKeyPress
@@ -855,7 +860,7 @@ private fun GlobalKeyboardDock(
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(3.5.dp)
                         ) {
                             if (isSymbols) {
                                 FastActionKey(
@@ -882,7 +887,7 @@ private fun GlobalKeyboardDock(
                                 Box(
                                     modifier = Modifier
                                         .weight(1.48f)
-                                        .height(46.dp)
+                                        .height(38.dp)
                                         .background(keyLip, KeyShape)
                                         .padding(bottom = 2.dp)
                                         .clip(KeyShape)
@@ -899,7 +904,7 @@ private fun GlobalKeyboardDock(
                                             imageVector = AppIcons.KeyboardCapslock,
                                             contentDescription = if (shiftLevel == 2) "Caps Lock" else "Shift",
                                             tint = shiftFg,
-                                            modifier = Modifier.size(21.dp)
+                                            modifier = Modifier.size(19.dp)
                                         )
                                         if (shiftLevel == 2) {
                                             Box(
@@ -921,7 +926,8 @@ private fun GlobalKeyboardDock(
                                     lip = keyLip,
                                     border = keyBorder,
                                     fg = keyFg,
-                                    heightDp = 46,
+                                    heightDp = 38,
+                                    fontSizeSp = 17f,
                                     showPreviewPopup = true,
                                     modifier = Modifier.weight(1f),
                                     onPress = onKeyPress
@@ -935,7 +941,7 @@ private fun GlobalKeyboardDock(
                                 fg = keyFg,
                                 modifier = Modifier
                                     .weight(1.48f)
-                                    .height(46.dp)
+                                    .height(38.dp)
                                     .testTag("global_kb_backspace"),
                                 onBackspace = onBackspacePress
                             )
@@ -966,7 +972,6 @@ private fun GlobalKeyboardDock(
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -991,13 +996,13 @@ private fun BottomKbRow(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.5.dp)
+        horizontalArrangement = Arrangement.spacedBy(3.5.dp)
     ) {
         FastActionKey(leftLabel, specialBg, keyBorder, keyFg, Modifier.weight(1.45f), onToggleSymbols)
         Box(
             modifier = Modifier
                 .weight(0.95f)
-                .height(46.dp)
+                .height(38.dp)
                 .background(keyLip, KeyShape)
                 .padding(bottom = 2.dp)
                 .clip(KeyShape)
@@ -1008,7 +1013,7 @@ private fun BottomKbRow(
         ) {
             Text(
                 text = if (isEmojiMode) "✦" else ",",
-                fontSize = 19.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Medium,
                 color = if (isEmojiMode) RojPurple else keyFg,
                 maxLines = 1
@@ -1017,7 +1022,7 @@ private fun BottomKbRow(
         Box(
             modifier = Modifier
                 .weight(3.8f)
-                .height(46.dp)
+                .height(38.dp)
                 .background(keyLip, KeyShape)
                 .padding(bottom = 2.dp)
                 .clip(KeyShape)
@@ -1045,14 +1050,14 @@ private fun BottomKbRow(
                 fg = keyFg,
                 modifier = Modifier
                     .weight(1.1f)
-                    .height(46.dp),
+                    .height(38.dp),
                 onBackspace = onBackspace
             )
         } else {
             Box(
                 modifier = Modifier
                     .weight(0.95f)
-                    .height(46.dp)
+                    .height(38.dp)
                     .background(keyLip, KeyShape)
                     .padding(bottom = 2.dp)
                     .clip(KeyShape)
@@ -1063,7 +1068,7 @@ private fun BottomKbRow(
             ) {
                 Text(
                     text = rightLabel,
-                    fontSize = 19.sp,
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Medium,
                     color = keyFg,
                     maxLines = 1
@@ -1073,7 +1078,7 @@ private fun BottomKbRow(
         Box(
             modifier = Modifier
                 .weight(1.5f)
-                .height(46.dp)
+                .height(38.dp)
                 .clip(KeyShape)
                 .background(ActionButtonBrush)
                 .clickable(onClick = onPrimaryAction)
@@ -1084,7 +1089,7 @@ private fun BottomKbRow(
                 imageVector = actionIcon,
                 contentDescription = "Action",
                 tint = Color.White,
-                modifier = Modifier.size(21.dp)
+                modifier = Modifier.size(19.dp)
             )
         }
     }
@@ -1110,11 +1115,11 @@ private fun NumericKeypadLayout(
             listOf("7", "8", "9")
         )
     }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         rows.forEach { row ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 row.forEach { d ->
                     TactileKey(
@@ -1125,8 +1130,8 @@ private fun NumericKeypadLayout(
                         border = keyBorder,
                         fg = keyFg,
                         modifier = Modifier.weight(1f),
-                        heightDp = 48,
-                        fontSizeSp = 20f,
+                        heightDp = 39,
+                        fontSizeSp = 18f,
                         onPress = onDigit
                     )
                 }
@@ -1134,10 +1139,10 @@ private fun NumericKeypadLayout(
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            TactileKey(".", keyBg, keyPressedBg, keyLip, keyBorder, keyFg, Modifier.weight(1f), heightDp = 48, fontSizeSp = 20f, onPress = onDigit)
-            TactileKey("0", keyBg, keyPressedBg, keyLip, keyBorder, keyFg, Modifier.weight(1f), heightDp = 48, fontSizeSp = 20f, onPress = onDigit)
+            TactileKey(".", keyBg, keyPressedBg, keyLip, keyBorder, keyFg, Modifier.weight(1f), heightDp = 39, fontSizeSp = 18f, onPress = onDigit)
+            TactileKey("0", keyBg, keyPressedBg, keyLip, keyBorder, keyFg, Modifier.weight(1f), heightDp = 39, fontSizeSp = 18f, onPress = onDigit)
             RepeatableBackspaceKey(
                 bg = specialBg,
                 lip = keyLip,
@@ -1145,19 +1150,19 @@ private fun NumericKeypadLayout(
                 fg = keyFg,
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp),
+                    .height(39.dp),
                 onBackspace = onBackspace
             )
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp)
+                    .height(39.dp)
                     .clip(KeyShape)
                     .background(ActionButtonBrush)
                     .clickable(onClick = onAction),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(actionIcon, contentDescription = "Done", tint = Color.White, modifier = Modifier.size(21.dp))
+                Icon(actionIcon, contentDescription = "Done", tint = Color.White, modifier = Modifier.size(19.dp))
             }
         }
     }
@@ -1180,19 +1185,19 @@ private fun ToolbarChip(
         onClick = onClick,
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .height(34.dp)
+            .height(28.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.padding(horizontal = 11.dp)
+            modifier = Modifier.padding(horizontal = 9.dp)
         ) {
             if (leadingIcon != null) {
                 Icon(
                     imageVector = leadingIcon,
                     contentDescription = null,
                     tint = if (active) Color.White else fg,
-                    modifier = Modifier.size(14.dp)
+                    modifier = Modifier.size(13.dp)
                 )
             }
             Text(
@@ -1221,14 +1226,14 @@ private fun ToolbarIconChip(
         onClick = onClick,
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(width = 36.dp, height = 34.dp)
+            .size(width = 32.dp, height = 28.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = fg,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(16.dp)
             )
         }
     }
@@ -1290,9 +1295,10 @@ private fun TactileKey(
                 properties = PopupProperties(focusable = false, clippingEnabled = false)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = RojPurple,
-                    shadowElevation = 10.dp
+                    shadowElevation = 0.dp,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
                 ) {
                     Box(
                         modifier = Modifier
@@ -1336,7 +1342,7 @@ private fun FastActionKey(
 ) {
     Box(
         modifier = modifier
-            .height(46.dp)
+            .height(38.dp)
             .clip(KeyShape)
             .background(bg)
             .border(0.75.dp, border, KeyShape)
@@ -1345,7 +1351,7 @@ private fun FastActionKey(
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
             color = fg,
             maxLines = 1
         )

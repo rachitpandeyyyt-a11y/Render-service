@@ -316,7 +316,6 @@ fun ProfileScreen(
     isDarkTheme: Boolean = prefs.darkTheme,
     onToggleTheme: (Boolean) -> Unit,
     onUpdateName: (String) -> Unit,
-    onOpenPremium: () -> Unit,
     onSignedIn: (FirebaseUser) -> Unit,
     onSignedOut: () -> Unit,
     onDeleteCloudData: suspend (String) -> Result<Unit>
@@ -592,38 +591,6 @@ fun ProfileScreen(
             }
         }
 
-        // Upgrade to Premium Card
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(ProfilePremiumBrush)
-                    .clickable(onClick = onOpenPremium)
-                    .padding(18.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(AppIcons.WorkspacePremium, contentDescription = null, tint = RojGold, modifier = Modifier.size(34.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (prefs.isProUnlocked) "RojKit Pro Preview Active" else "Upgrade to RojKit Pro",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White
-                        )
-                        Text(
-                            text = "Explore power PDF, Image & Vault workflows",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.88f)
-                        )
-                    }
-                    IconButton(onClick = onOpenPremium) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Open premium", tint = Color.White)
-                    }
-                }
-            }
-        }
-
         // Settings Group
         item {
             RojCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 22.dp) {
@@ -653,7 +620,7 @@ fun ProfileScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Dark Theme", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                             Text(
-                                if (isDarkTheme) "Midnight lavender active" else "Soft lavender light active",
+                                if (isDarkTheme) "Dark slate mode active" else "Clean light mode active",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AiChatMode
 import com.example.data.AiChatRepository
+import com.example.data.AiResponseDepth
 import com.example.data.AlarmEntity
 import com.example.data.ApiResult
 import com.example.data.BgRemoverService
@@ -26,11 +27,14 @@ import com.example.data.FactResult
 import com.example.data.KeylessMultiProviderChatRepository
 import com.example.data.LanguageApiService
 import com.example.data.LanguageOption
+import com.example.data.LiveChatProgress
 import com.example.data.NoteEntity
 import com.example.data.PlannerItemEntity
 import com.example.data.PreferencesRepository
 import com.example.data.PublicToolsApiService
 import com.example.data.QrHistoryEntity
+import com.example.data.ReadAloudService
+import com.example.data.ReadAloudUiState
 import com.example.data.RojKitDatabase
 import com.example.data.RojKitRepository
 import com.example.data.SecureNoteEntity
@@ -100,6 +104,8 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     val publicToolsApi by lazy(LazyThreadSafetyMode.NONE) { PublicToolsApiService() }
     val chatRepo: AiChatRepository by lazy(LazyThreadSafetyMode.NONE) { KeylessMultiProviderChatRepository() }
     val bgRemoverService by lazy(LazyThreadSafetyMode.NONE) { BgRemoverService() }
+    val readAloudService by lazy(LazyThreadSafetyMode.NONE) { ReadAloudService(application) }
+    val readAloudState: StateFlow<ReadAloudUiState> by lazy(LazyThreadSafetyMode.NONE) { readAloudService.state }
     val vpnController by lazy(LazyThreadSafetyMode.NONE) { com.example.vpn.RojKitVpnController(application) }
     val vpnState: StateFlow<com.example.vpn.VpnUiModel> by lazy(LazyThreadSafetyMode.NONE) { vpnController.uiState }
 
@@ -252,6 +258,9 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     private val _aiChatMode = MutableStateFlow(AiChatMode.GENERAL)
     val aiChatMode: StateFlow<AiChatMode> = _aiChatMode.asStateFlow()
 
+    private val _aiResponseDepth = MutableStateFlow(AiResponseDepth.LOW)
+    val aiResponseDepth: StateFlow<AiResponseDepth> = _aiResponseDepth.asStateFlow()
+
     private val _webSearchPreference = MutableStateFlow(WebSearchPreference.AUTO)
     val webSearchPreference: StateFlow<WebSearchPreference> = _webSearchPreference.asStateFlow()
 
@@ -259,7 +268,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
         listOf(
             ChatMessage(
                 id = 1L,
-                text = "Hi! I'm **RojKit AI** ✨ Ask anything — switch between **Smart**, **🌐 Web Search** (live news & web), **💻 Pro Coder**, **💡 Explain**, **✍️ Writer**, or **🇮🇳 Hinglish** anytime.",
+                text = "Hi! Ask anything in **Normal** or **Coder** mode.",
                 isUser = false
             )
         )
@@ -271,6 +280,9 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _chatStatusText = MutableStateFlow<String?>(null)
     val chatStatusText: StateFlow<String?> = _chatStatusText.asStateFlow()
+
+    private val _liveChatProgress = MutableStateFlow(LiveChatProgress())
+    val liveChatProgress: StateFlow<LiveChatProgress> = _liveChatProgress.asStateFlow()
 
     private val _chatError = MutableStateFlow<String?>(null)
     val chatError: StateFlow<String?> = _chatError.asStateFlow()
@@ -379,7 +391,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                     _maxChatChars.value = remote.maxPromptChars
                     _maintenanceMode.value = remote.maintenanceMode
                     _announcementBanner.value = remote.announcementText
-                    val greetingText = "Hi! I am RojKit AI. Ask me anything — you have ${remote.dailyLimit} messages every day."
+                    val greetingText = "Hi! Ask anything in **Normal** or **Coder** mode."
                     val existingMsgs = _chatMessages.value
                     if (existingMsgs.size == 1 && existingMsgs.first().id == 1L && existingMsgs.first().text != greetingText) {
                         _chatMessages.value = listOf(
@@ -569,9 +581,26 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setAiChatMode(mode: AiChatMode) {
         _aiChatMode.value = mode
-        if (mode == AiChatMode.WEB_SEARCH) {
-            _webSearchPreference.value = WebSearchPreference.ALWAYS_ON
-        }
+    }
+
+    fun setAiResponseDepth(depth: AiResponseDepth) {
+        _aiResponseDepth.value = depth
+    }
+
+    fun toggleReadAloud(messageId: Long, text: String) {
+        readAloudService.toggleReadAloud(messageId, text)
+    }
+
+    fun stopReadAloud() {
+        readAloudService.stop()
+    }
+
+    fun cycleReadAloudVoice() {
+        readAloudService.cycleVoice()
+    }
+
+    fun dismissReadAloudError() {
+        readAloudService.dismissError()
     }
 
     fun cycleWebSearchPreference() {
@@ -638,6 +667,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
         val currentPrefs = preferences.value
         val dateKey = todayDateKey(currentPrefs)
         val mode = _aiChatMode.value
+        val depth = AiResponseDepth.MEDIUM
 
         viewModelScope.launch(Dispatchers.IO) {
             val userHash = MessageDigest.getInstance("SHA-256")
@@ -645,6 +675,11 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                 .joinToString("") { "%02x".format(Locale.US, it) }
                 .take(24)
             _chatError.value = null
+            _chatStatusText.value = "✍️ Completing response..."
+            _liveChatProgress.value = LiveChatProgress(
+                phase = com.example.data.LivePhase.WRITING,
+                statusText = "Completing response..."
+            )
             _chatSending.value = true
             var reservedLocally = false
             try {
@@ -661,15 +696,40 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                     reservedLocally = true
                 }
                 val deviceId = resolveDeviceId()
-                when (val result = chatRepo.continueMessage(historySlice, targetMsg.text, mode, userHash, deviceId)) {
+                when (
+                    val result = chatRepo.continueMessage(
+                        history = historySlice,
+                        partialReply = targetMsg.text,
+                        mode = mode,
+                        depth = depth,
+                        userId = userHash,
+                        deviceId = deviceId,
+                        onStatusUpdate = { status -> _chatStatusText.value = status },
+                        onProgress = { progress ->
+                            _liveChatProgress.value = progress
+                            if (progress.statusText.isNotBlank()) {
+                                _chatStatusText.value = progress.statusText
+                            }
+                        },
+                        onPartialReply = { partialText ->
+                            if (partialText.isNotBlank()) {
+                                _chatMessages.value = _chatMessages.value.map { msg ->
+                                    if (msg.id == targetMsg.id) msg.copy(text = partialText, isStreaming = true) else msg
+                                }
+                            }
+                        }
+                    )
+                ) {
                     is ChatResult.Success -> {
                         applySuccessQuota(result, dateKey)
-                        val updated = _chatMessages.value.map { msg ->
-                            if (msg.id == targetMsg.id) msg.copy(text = result.reply) else msg
+                        _chatMessages.value = _chatMessages.value.map { msg ->
+                            if (msg.id == targetMsg.id) msg.copy(text = result.reply, isStreaming = false) else msg
                         }
-                        _chatMessages.value = updated
                     }
                     is ChatResult.Error -> {
+                        _chatMessages.value = _chatMessages.value.map { msg ->
+                            if (msg.id == targetMsg.id && msg.isStreaming) msg.copy(isStreaming = false) else msg
+                        }
                         applyChatError(result, user.uid, dateKey, reservedLocally)
                     }
                 }
@@ -682,6 +742,11 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 _chatError.value = "Something went wrong. Please check your connection and try again."
             } finally {
+                _chatMessages.value = _chatMessages.value.map { msg ->
+                    if (msg.id == targetMsg.id && msg.isStreaming) msg.copy(isStreaming = false) else msg
+                }
+                _liveChatProgress.value = LiveChatProgress()
+                _chatStatusText.value = null
                 _chatSending.value = false
             }
         }
@@ -700,7 +765,8 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
         }
         val currentPrefs = preferences.value
         val dateKey = todayDateKey(currentPrefs)
-        val mode = if (forceWebSearch) AiChatMode.WEB_SEARCH else _aiChatMode.value
+        val mode = _aiChatMode.value
+        val depth = _aiResponseDepth.value
         val searchPref = if (forceWebSearch) WebSearchPreference.ALWAYS_ON else _webSearchPreference.value
 
         viewModelScope.launch(Dispatchers.IO) {
@@ -709,8 +775,19 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                 .joinToString("") { "%02x".format(Locale.US, it) }
                 .take(24)
             _chatError.value = null
-            _chatStatusText.value = "${mode.emoji} ${mode.label} mode thinking..."
+            _chatStatusText.value = "${mode.label} • ${depth.label}..."
+            _liveChatProgress.value = LiveChatProgress(
+                phase = com.example.data.LivePhase.THINKING,
+                statusText = when {
+                    mode == AiChatMode.CODER && depth == AiResponseDepth.LOW -> "Writing compact code..."
+                    mode == AiChatMode.CODER -> "Drafting full code..."
+                    depth == AiResponseDepth.LOW -> "Replying fast..."
+                    else -> "Thinking..."
+                }
+            )
             _chatSending.value = true
+            val streamingId = System.currentTimeMillis() + 1L
+            var insertedStreamingMsg = false
             var reservedLocally = false
             try {
                 if (!chatRepo.usesServerProxy) {
@@ -733,23 +810,79 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                         userId = userHash,
                         deviceId = deviceId,
                         mode = mode,
+                        depth = depth,
                         webSearchPreference = searchPref,
-                        onStatusUpdate = { status -> _chatStatusText.value = status }
+                        onStatusUpdate = { status -> _chatStatusText.value = status },
+                        onProgress = { progress ->
+                            _liveChatProgress.value = progress
+                            if (progress.statusText.isNotBlank()) {
+                                _chatStatusText.value = progress.statusText
+                            }
+                        },
+                        onPartialReply = { partialText, partialSources, partialQuery ->
+                            if (appendReply && partialText.isNotBlank()) {
+                                val existingIdx = _chatMessages.value.indexOfFirst { it.id == streamingId }
+                                if (existingIdx < 0) {
+                                    insertedStreamingMsg = true
+                                    _chatMessages.value = _chatMessages.value + ChatMessage(
+                                        id = streamingId,
+                                        text = partialText,
+                                        isUser = false,
+                                        sources = partialSources,
+                                        searchQuery = partialQuery,
+                                        isStreaming = true
+                                    )
+                                } else {
+                                    _chatMessages.value = _chatMessages.value.map { msg ->
+                                        if (msg.id == streamingId) {
+                                            msg.copy(
+                                                text = partialText,
+                                                sources = if (partialSources.isNotEmpty()) partialSources else msg.sources,
+                                                searchQuery = partialQuery ?: msg.searchQuery,
+                                                isStreaming = true
+                                            )
+                                        } else {
+                                            msg
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     )
                 ) {
                     is ChatResult.Success -> {
                         applySuccessQuota(result, dateKey)
                         if (appendReply) {
-                            _chatMessages.value = _chatMessages.value + ChatMessage(
-                                id = System.currentTimeMillis() + 1L,
-                                text = result.reply,
-                                isUser = false,
-                                sources = result.sources,
-                                searchQuery = result.searchQuery
-                            )
+                            if (insertedStreamingMsg && _chatMessages.value.any { it.id == streamingId }) {
+                                _chatMessages.value = _chatMessages.value.map { msg ->
+                                    if (msg.id == streamingId) {
+                                        msg.copy(
+                                            text = result.reply,
+                                            sources = if (result.sources.isNotEmpty()) result.sources else msg.sources,
+                                            searchQuery = result.searchQuery ?: msg.searchQuery,
+                                            isStreaming = false
+                                        )
+                                    } else {
+                                        msg
+                                    }
+                                }
+                            } else {
+                                _chatMessages.value = _chatMessages.value + ChatMessage(
+                                    id = streamingId,
+                                    text = result.reply,
+                                    isUser = false,
+                                    sources = result.sources,
+                                    searchQuery = result.searchQuery,
+                                    isStreaming = false
+                                )
+                            }
                         }
                     }
                     is ChatResult.Error -> {
+                        if (insertedStreamingMsg) {
+                            _chatMessages.value = _chatMessages.value.filterNot { it.id == streamingId && it.text.length < 24 }
+                                .map { msg -> if (msg.id == streamingId) msg.copy(isStreaming = false) else msg }
+                        }
                         applyChatError(result, user.uid, dateKey, reservedLocally)
                     }
                 }
@@ -762,6 +895,12 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 _chatError.value = "Something went wrong. Please check your connection and try again."
             } finally {
+                if (insertedStreamingMsg) {
+                    _chatMessages.value = _chatMessages.value.map { msg ->
+                        if (msg.id == streamingId && msg.isStreaming) msg.copy(isStreaming = false) else msg
+                    }
+                }
+                _liveChatProgress.value = LiveChatProgress()
                 _chatStatusText.value = null
                 _chatSending.value = false
             }
@@ -831,7 +970,10 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
         userCloudRepo.deleteAccountData(uid)
 
     fun clearChat() {
+        readAloudService.stop()
         _chatError.value = null
+        _chatStatusText.value = null
+        _liveChatProgress.value = LiveChatProgress()
         _chatMessages.value = listOf(
             ChatMessage(
                 id = 1L,
@@ -1071,6 +1213,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         super.onCleared()
+        readAloudService.stop()
         vpnController.shutdown()
     }
 }

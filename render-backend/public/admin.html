@@ -415,6 +415,7 @@
               <label for="newProvType">Protocol Type</label>
               <select id="newProvType">
                 <option value="openai">OpenAI-Compatible (POST JSON)</option>
+                <option value="cloudflare">Cloudflare Workers AI (POST /ai/run)</option>
                 <option value="pollinations_plain">Pollinations Plain (GET Text)</option>
               </select>
             </div>
@@ -655,6 +656,7 @@
           <label for="editProvType">Type</label>
           <select id="editProvType">
             <option value="openai">OpenAI-Compatible</option>
+            <option value="cloudflare">Cloudflare Workers AI (/ai/run)</option>
             <option value="pollinations_plain">Pollinations Plain</option>
           </select>
         </div>
@@ -715,6 +717,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/admin-assets/admin.js?v=10"></script>
+  <script src="/admin-assets/admin.js?v=11"></script>
 </body>
 </html>

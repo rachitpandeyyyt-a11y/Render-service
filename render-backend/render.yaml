@@ -15,5 +15,7 @@ services:
         generateValue: true
       - key: AIMODELAPI_KEY
         sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
       - key: DATA_DIR
         value: ./data
