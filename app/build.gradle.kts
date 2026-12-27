@@ -26,7 +26,7 @@ android {
       abiFilters += if (phoneApk || fastApk) {
         listOf("arm64-v8a")
       } else {
-        listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        listOf("arm64-v8a", "x86_64")
       }
     }
     // Public Render backend URL (no API keys stored in the APK)
@@ -62,13 +62,11 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
-      if (phoneApk) {
-        isDebuggable = false
-        isCrunchPngs = true
-        isMinifyEnabled = true
-        isShrinkResources = true
-        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      }
+      isDebuggable = false
+      isCrunchPngs = true
+      isMinifyEnabled = true
+      isShrinkResources = true
+      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
