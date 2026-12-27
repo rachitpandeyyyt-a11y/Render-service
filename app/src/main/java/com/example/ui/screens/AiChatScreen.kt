@@ -315,7 +315,7 @@ fun AiChatScreen(
                             maxLines = 1
                         )
                         Text(
-                            text = if (limitReached) "Limit reached" else "$remainingToday of $dailyLimit left today",
+                            text = if (limitReached) "Token limit reached" else "$remainingToday of $dailyLimit tokens left",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                             color = if (limitReached) CatRedFg else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1
@@ -739,7 +739,7 @@ fun AiChatScreen(
                         placeholder = {
                             Text(
                                 text = when {
-                                    limitReached -> "Daily limit reached • $resetLabel"
+                                    limitReached -> "Daily token limit reached • $resetLabel"
                                     webSearchPreference == WebSearchPreference.ALWAYS_ON -> "Ask with live web search..."
                                     selectedMode == AiChatMode.CODER && selectedDepth == AiResponseDepth.LOW ->
                                         "Describe compact code to write..."
@@ -826,8 +826,16 @@ fun AiChatScreen(
                                     )
                                 }
                             }
+                            val estimatedTok = if (draft.isNotBlank()) {
+                                AiChatHelpers.estimateChatTokenCost(
+                                    prompt = draft,
+                                    mode = selectedMode,
+                                    depth = selectedDepth,
+                                    webSearchRequested = webSearchPreference == WebSearchPreference.ALWAYS_ON
+                                )
+                            } else 0
                             Text(
-                                text = if (draft.isNotEmpty()) "${draft.length}/$maxChars" else "${selectedMode.label} • ${selectedDepth.label}",
+                                text = if (draft.isNotEmpty()) "~${estimatedTok} tok • ${draft.length}/$maxChars" else "${selectedMode.label} • ${selectedDepth.label}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (draft.length >= maxChars) CatRedFg else MaterialTheme.colorScheme.onSurfaceVariant
                             )

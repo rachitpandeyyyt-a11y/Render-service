@@ -261,7 +261,8 @@ class UserCloudRepository(
     suspend fun reserveChatMessage(
         user: FirebaseUser,
         todayDateKey: String,
-        dailyLimit: Int = 25
+        dailyLimit: Int = 100,
+        tokenCost: Int = 1
     ): Result<Boolean> {
         val uid = user.uid
         val path = "users/$uid"
@@ -274,16 +275,18 @@ class UserCloudRepository(
                 .ifEmpty { "RojKit User" }
                 .take(80)
 
+            val charge = tokenCost.coerceIn(1, 25)
             val allowed = db.runTransaction { tx ->
                 val snapshot = tx.get(docRef)
                 if (!snapshot.exists()) {
+                    val toWrite = charge.coerceAtMost(dailyLimit).toLong()
                     val payload = mapOf(
                         "userId" to uid,
                         "displayName" to safeName,
                         "email" to user.email.orEmpty().take(160),
                         "photoUrl" to user.photoUrl?.toString().orEmpty().take(500),
                         "chatDateKey" to todayDateKey,
-                        "chatCountToday" to 1L,
+                        "chatCountToday" to toWrite,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -297,11 +300,12 @@ class UserCloudRepository(
                     if (currentCount >= dailyLimit) {
                         false
                     } else {
+                        val toWrite = charge.coerceAtMost((dailyLimit - currentCount).coerceAtLeast(1))
                         tx.update(
                             docRef,
                             mapOf(
                                 "chatDateKey" to effectiveDate,
-                                "chatCountToday" to (currentCount + 1).toLong(),
+                                "chatCountToday" to (currentCount + toWrite).toLong(),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -321,8 +325,9 @@ class UserCloudRepository(
     /**
      * Refunds 1 chat message if sending failed, inside an atomic Firestore transaction.
      */
-    suspend fun refundChatMessage(userId: String, todayDateKey: String): Result<Unit> {
+    suspend fun refundChatMessage(userId: String, todayDateKey: String, tokenCost: Int = 1): Result<Unit> {
         val path = "users/$userId"
+        val refund = tokenCost.coerceIn(1, 25)
         return try {
             val activeUid = requireUserId()
             check(activeUid == userId) { "Signed-in account changed." }
@@ -337,7 +342,7 @@ class UserCloudRepository(
                             docRef,
                             mapOf(
                                 "chatDateKey" to storedDate,
-                                "chatCountToday" to (storedCount - 1).toLong(),
+                                "chatCountToday" to (storedCount - refund).coerceAtLeast(0).toLong(),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )

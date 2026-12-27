@@ -244,6 +244,41 @@ object AiChatHelpers {
     fun isFollowUpFixRequest(prompt: String): Boolean =
         followUpFixRegex.containsMatchIn(prompt)
 
+    fun estimateChatTokenCost(
+        prompt: String,
+        mode: AiChatMode,
+        depth: AiResponseDepth,
+        webSearchRequested: Boolean = false,
+        isContinuation: Boolean = false
+    ): Int {
+        if (isContinuation) return 3
+        val trimmed = prompt.trim()
+        val len = trimmed.length
+        val isCoder = mode == AiChatMode.CODER
+        if (isCoder) {
+            var cost = when {
+                len > 900 -> 16
+                depth == AiResponseDepth.LOW -> 10
+                else -> 14
+            }
+            if (webSearchRequested) cost += 2
+            return cost.coerceIn(10, 18)
+        }
+        var cost = when {
+            len <= 120 -> 2
+            len <= 500 -> 4
+            len <= 1200 -> 6
+            else -> 8
+        }
+        val simpleShort = (depth == AiResponseDepth.LOW || isSimpleShortPrompt(trimmed, mode)) && !isCodingRequest(trimmed)
+        if (webSearchRequested) {
+            cost += 2
+        } else if (simpleShort && len <= 120) {
+            cost = 2
+        }
+        return cost.coerceIn(2, 10)
+    }
+
     fun isHtmlPreviewable(language: String, code: String): Boolean {
         val trimmed = code.trim()
         if (trimmed.length < 18) return false
@@ -1138,7 +1173,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 if (!response.isSuccessful) return@withContext null
                 val raw = response.body?.string().orEmpty()
                 val json = JSONObject(raw)
-                val limit = json.optInt("dailyLimit", 25).coerceIn(1, 500)
+                val limit = json.optInt("dailyLimit", 100).coerceIn(1, 5000)
                 val imgLimit = json.optInt("imgGenLimitPerAccount", 5).coerceIn(1, 100)
                 val chars = json.optInt("maxPromptChars", 4000).coerceIn(100, 8000)
                 val maintenance = json.optBoolean("maintenanceMode", false)
@@ -1235,7 +1270,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 if (!response.isSuccessful) return@withContext null
                 val raw = response.body?.string().orEmpty()
                 val json = JSONObject(raw)
-                val limit = json.optInt("dailyLimit", 25).coerceIn(1, 500)
+                val limit = json.optInt("dailyLimit", 100).coerceIn(1, 5000)
                 val chars = json.optInt("maxPromptChars", 4000).coerceIn(100, 8000)
                 val used = json.optInt("usedToday", 0).coerceAtLeast(0)
                 val remaining = json.optInt("remainingToday", (limit - used).coerceAtLeast(0)).coerceAtLeast(0)
@@ -1945,7 +1980,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 isUser = false
             )
             val continuePrompt = AiChatHelpers.buildContinuePrompt(combined)
-            val hasQuota = dailyLimit == null || usedToday == null || usedToday < dailyLimit
+            val hasQuota = dailyLimit == null || usedToday == null || usedToday <= dailyLimit + 20
             val serverNext = if (hasQuota) {
                 callServerBackendSingle(
                     rawPrompt = continuePrompt,
@@ -1955,6 +1990,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                     mode = continueMode,
                     depth = depth,
                     isContinuation = true,
+                    isAutoContinue = true,
                     onProgress = onProgress,
                     onPartialReply = { deltaSoFar, _, _ ->
                         onPartialReply(
@@ -2026,7 +2062,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 )
                 val repairPrompt = AiChatHelpers.buildRepairPrompt(rawPrompt, combined, report.issues)
                 val repairHistory = history + ChatMessage(id = System.currentTimeMillis() + 99, text = combined, isUser = false)
-                val hasQuotaForRepair = dailyLimit == null || usedToday == null || usedToday < dailyLimit
+                val hasQuotaForRepair = dailyLimit == null || usedToday == null || usedToday <= dailyLimit + 20
                 val repairResult = if (hasQuotaForRepair) {
                     callServerBackendSingle(
                         rawPrompt = repairPrompt,
@@ -2036,6 +2072,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                         mode = AiChatMode.CODER,
                         depth = AiResponseDepth.MEDIUM,
                         isContinuation = false,
+                        isAutoContinue = true,
                         onProgress = onProgress,
                         onPartialReply = { _, _, _ -> }
                     )
@@ -2092,6 +2129,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         attachedSources: List<WebSource> = emptyList(),
         attachedQuery: String? = null,
         isContinuation: Boolean = false,
+        isAutoContinue: Boolean = false,
         onProgress: (LiveChatProgress) -> Unit = {},
         onPartialReply: (String, List<WebSource>, String?) -> Unit = { _, _, _ -> }
     ): ChatResult {
@@ -2150,6 +2188,8 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 )
                 if (webSearchRequested) put("webSearch", true)
                 if (webSearchHandled) put("webSearchHandled", true)
+                if (isContinuation) put("isContinuation", true)
+                if (isAutoContinue) put("isAutoContinue", true)
             }
             val bodyStr = payload.toString()
 
@@ -2603,7 +2643,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
     )
 
     private val modelLeakRegex = Regex(
-        """\b(deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?\d[\w.-]*|openai|qwen[-\s]?[\w.]*|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|gemma[-\s]?[\w.]*|nemotron[-\s]?[\w.]*|phi[-\s]?\d[\w.-]*|sonnet|opus|haiku|pollinations|openrouter|apisfreellm|opencode|kilo\.ai|ovhcloud)\b""",
+        """\b(deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?\d[\w.-]*|openai|qwen[-\s]?[\w.]*|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|gemma[-\s]?[\w.]*|nemotron[-\s]?[\w.]*|phi[-\s]?\d[\w.-]*|sonnet|opus|haiku|pollinations|openrouter|apisfreellm|opencode|kilo\.ai|ovhcloud|cloudflare)\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -2654,7 +2694,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
             Regex("""\bChatGPT\b""", RegexOption.IGNORE_CASE) to "RojKit AI",
             Regex("""\bOpenAI\b""", RegexOption.IGNORE_CASE) to "RojKit",
             Regex("""\b(qwen|llama|mistral|gemini|claude|gemma|nemotron)[-\s]?[\d.]+[\w.-]*\b""", RegexOption.IGNORE_CASE) to "RojKit AI",
-            Regex("""\b(pollinations|openrouter|apisfreellm|opencode|ovhcloud)\b""", RegexOption.IGNORE_CASE) to "RojKit"
+            Regex("""\b(pollinations|openrouter|apisfreellm|opencode|ovhcloud|cloudflare)\b""", RegexOption.IGNORE_CASE) to "RojKit"
         )
         for ((regex, replacement) in replacements) {
             cleaned = cleaned.replace(regex, replacement)
@@ -2740,8 +2780,30 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                         continue
                     }
                     val chunk = runCatching { JSONObject(payload) }.getOrNull() ?: continue
-                    val choices = chunk.optJSONArray("choices") ?: continue
-                    if (choices.length() == 0) continue
+                    val choices = chunk.optJSONArray("choices")
+                    if (choices == null || choices.length() == 0) {
+                        val cfChunk = chunk.optString("response")
+                        if (cfChunk.isNotEmpty()) {
+                            rawContent.append(cfChunk)
+                            val visible = AiChatHelpers.stripThinkBlocksStreaming(rawContent.toString()).first
+                            if (visible.isNotBlank()) {
+                                onProgress(
+                                    LiveChatProgress(
+                                        phase = LivePhase.WRITING,
+                                        statusText = "Writing...",
+                                        searchQuery = searchQuery,
+                                        foundSources = sources
+                                    )
+                                )
+                                val nowMs = System.currentTimeMillis()
+                                if (nowMs - lastPartialMs >= 32L || cfChunk.contains('\n')) {
+                                    lastPartialMs = nowMs
+                                    onPartialReply(visible, sources, searchQuery)
+                                }
+                            }
+                        }
+                        continue
+                    }
                     val first = choices.optJSONObject(0) ?: continue
                     val fr = first.optString("finish_reason").ifBlank { null }
                     if (fr != null) finishReason = fr

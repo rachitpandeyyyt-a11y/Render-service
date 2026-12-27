@@ -338,7 +338,7 @@ fun ProfileScreen(
             text = {
                 Text(
                     "RojKit keeps your everyday toolkit data (notes, tasks, alarms, calculator history, health logs, and PIN vault) stored locally on your device.\n\n" +
-                        "When you sign in with Google for RojKit AI, we store only your display name, email, profile photo URL, and daily chat message count in Firebase to provide and enforce the $dailyChatLimit messages/day quota.\n\n" +
+                        "When you sign in with Google for RojKit AI, we store only your display name, email, profile photo URL, and daily token usage in Firebase/backend to provide and enforce the $dailyChatLimit tokens/day quota.\n\n" +
                         "Camera is used solely on-device for QR scanning. Activity Recognition is used for the step counter. Translator, Dictionary, and RojKit AI send text online to fulfill your request.\n\n" +
                         "You can permanently delete your Google account profile and quota data anytime using \"Delete Account\" in Profile & Settings.",
                     style = MaterialTheme.typography.bodySmall
@@ -515,7 +515,7 @@ fun ProfileScreen(
                             text = if (prefs.boundEmailMasked.isNotBlank()) {
                                 "This phone is linked to ${prefs.boundEmailMasked}. Only that Google account can sign in on this device."
                             } else {
-                                "Only 1 Google account can sign up and sign in per phone. Sign in to unlock RojKit AI ($dailyChatLimit messages/day)."
+                                "Only 1 Google account can sign up and sign in per phone. Sign in to unlock RojKit AI ($dailyChatLimit tokens/day)."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant

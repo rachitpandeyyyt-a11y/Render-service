@@ -53,7 +53,7 @@ const DEFAULT_BUSY_MESSAGE =
   "AI model is busy right now. Please try again later, or turn Airplane mode on and off to refresh your connection.";
 
 const DEFAULT_LIMIT_MESSAGE =
-  "Daily limit reached. Please try again after the reset.";
+  "Daily token limit reached. Please try again after the reset.";
 
 const ADMIN_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days (HttpOnly cookie)
 const MAX_KEYS_PER_PROVIDER = 20;
@@ -371,9 +371,9 @@ function createDefaultProviders() {
 
 function createDefaultStore() {
   return {
-    version: 9,
+    version: 10,
     settings: {
-      dailyLimit: 25,
+      dailyLimit: 100,
       maxPromptChars: 4000,
       maintenanceMode: false,
       announcementEnabled: false,
@@ -486,8 +486,16 @@ function normalizeLoadedStore(parsed) {
   if (Number(safeParsed.version || 0) < 8 && mergedImgSettings.limitPerAccount === 10) {
     mergedImgSettings.limitPerAccount = 5;
   }
+  if (Number(safeParsed.version || 0) < 10) {
+    if (Number(mergedSettings.dailyLimit) === 25) {
+      mergedSettings.dailyLimit = 100;
+    }
+    if (mergedSettings.dailyLimitMessage === "Daily limit reached. Please try again after the reset.") {
+      mergedSettings.dailyLimitMessage = DEFAULT_LIMIT_MESSAGE;
+    }
+  }
   return {
-    version: 9,
+    version: 10,
     settings: mergedSettings,
     providers,
     imgGenSettings: mergedImgSettings,
@@ -3011,7 +3019,8 @@ app.get("/admin", (_req, res) => {
 app.get("/api/config", (_req, res) => {
   const latestNotif = Array.isArray(store.notifications) && store.notifications.length > 0 ? store.notifications[0] : null;
   res.set("Cache-Control", "no-store").json({
-    dailyLimit: Number(store.settings.dailyLimit) || 25,
+    dailyLimit: Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 100)),
+    quotaUnit: "tokens",
     maxPromptChars: Number(store.settings.maxPromptChars) || 4000,
     maintenanceMode: Boolean(store.settings.maintenanceMode),
     announcementEnabled: Boolean(store.settings.announcementEnabled),
@@ -3063,12 +3072,13 @@ app.post("/api/auth/bind-device", requireFirebaseUser, (req, res) => {
     });
   }
   saveStoreImmediate(store);
-  const dailyLimit = Math.max(1, Math.min(500, Number(store.settings.dailyLimit) || 25));
+  const dailyLimit = Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 100));
   return res.json({
     ok: true,
     deviceId: bind.deviceId,
     enforceOneAccountPerDevice: store.settings.enforceOneAccountPerDevice !== false,
     dailyLimit,
+    quotaUnit: "tokens",
     usedToday: getTodayUsage(userRecord),
     serverEpochMs: Date.now(),
   });
@@ -3215,11 +3225,11 @@ app.post("/api/image-gen", requireFirebaseUser, async (req, res) => {
   });
 });
 
-// --- Chat Status Route (Exact Per-Account Server Usage) ---
+// --- Chat Status Route (Exact Per-Account Server Token Usage) ---
 app.get("/api/chat/status", requireFirebaseUser, (req, res) => {
   const authUser = req.firebaseUser;
   const maxChars = Math.max(100, Math.min(8000, Number(store.settings.maxPromptChars) || 4000));
-  const dailyLimit = Math.max(1, Math.min(500, Number(store.settings.dailyLimit) || 25));
+  const dailyLimit = Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 100));
   const userRecord = getOrCreateUser(authUser);
   if (userRecord.banned) {
     return res.status(403).json({ error: "Your account has been restricted.", code: "BANNED" });
@@ -3236,6 +3246,7 @@ app.get("/api/chat/status", requireFirebaseUser, (req, res) => {
   return res.set("Cache-Control", "no-store").json({
     ok: true,
     dailyLimit,
+    quotaUnit: "tokens",
     maxPromptChars: maxChars,
     usedToday,
     remainingToday: Math.max(0, dailyLimit - usedToday),
@@ -3244,11 +3255,49 @@ app.get("/api/chat/status", requireFirebaseUser, (req, res) => {
   });
 });
 
-// --- Shared Preflight Validation & Quota Reservation ---
+function estimateRequestTokenCost({
+  prompt,
+  isCoderMode,
+  isLowDepth,
+  simpleShort,
+  webSearchRequested,
+  isContinuation,
+  isAutoContinue,
+}) {
+  if (isAutoContinue) return 0;
+  if (isContinuation) return 3;
+  const len = String(prompt || "").trim().length;
+  if (isCoderMode) {
+    let cost = len > 900 ? 16 : isLowDepth ? 10 : 14;
+    if (webSearchRequested) cost += 2;
+    return Math.max(10, Math.min(18, cost));
+  }
+  let cost = len <= 120 ? 2 : len <= 500 ? 4 : len <= 1200 ? 6 : 8;
+  if (webSearchRequested) {
+    cost += 2;
+  } else if (simpleShort && len <= 120) {
+    cost = 2;
+  }
+  return Math.max(2, Math.min(10, cost));
+}
+
+function calculateOutputExtraTokens(replyText, { isContinuation, isAutoContinue }) {
+  if (isAutoContinue) return 0;
+  const len = String(replyText || "").trim().length;
+  if (isContinuation) {
+    return len > 2500 ? 2 : 0;
+  }
+  if (len > 6000) return 6;
+  if (len > 3600) return 4;
+  if (len > 1800) return 2;
+  return 0;
+}
+
+// --- Shared Preflight Validation & Token Quota Reservation ---
 function prepareChatSession(req, res) {
   const authUser = req.firebaseUser;
   const maxChars = Math.max(100, Math.min(8000, Number(store.settings.maxPromptChars) || 4000));
-  const dailyLimit = Math.max(1, Math.min(500, Number(store.settings.dailyLimit) || 25));
+  const dailyLimit = Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 100));
   const busyMessage = store.settings.busyMessage || DEFAULT_BUSY_MESSAGE;
 
   const rawPrompt = typeof req.body?.prompt === "string" ? req.body.prompt : "";
@@ -3261,7 +3310,10 @@ function prepareChatSession(req, res) {
     res.status(503).json({ error: busyMessage, code: "MAINTENANCE" });
     return null;
   }
-  if (!checkShortBurstRateLimit(authUser.uid)) {
+
+  const isAutoContinue = Boolean(req.body?.isAutoContinue);
+  const isContinuation = Boolean(req.body?.isContinuation);
+  if (!isAutoContinue && !checkShortBurstRateLimit(authUser.uid)) {
     res.status(429).json({ error: busyMessage, code: "RATE_LIMIT" });
     return null;
   }
@@ -3284,11 +3336,13 @@ function prepareChatSession(req, res) {
 
   const today = utcDateKey();
   const usedBefore = getTodayUsage(userRecord);
-  if (usedBefore >= dailyLimit) {
+  const blockedByDailyLimit = isAutoContinue ? usedBefore > dailyLimit + 20 : usedBefore >= dailyLimit;
+  if (blockedByDailyLimit) {
     res.status(429).json({
-      error: store.settings.dailyLimitMessage || `Daily limit of ${dailyLimit} messages reached.`,
+      error: store.settings.dailyLimitMessage || `Daily limit of ${dailyLimit} tokens reached.`,
       code: "DAILY_LIMIT",
       dailyLimit,
+      quotaUnit: "tokens",
       usedToday: usedBefore,
       remainingToday: 0,
       resetsAtUtc: nextUtcMidnightIso(),
@@ -3296,19 +3350,60 @@ function prepareChatSession(req, res) {
     return null;
   }
 
+  const modeHint = typeof req.body?.mode === "string" ? req.body.mode.trim().toLowerCase() : "general";
+  const depthHint = typeof req.body?.depth === "string" ? req.body.depth.trim().toLowerCase() : "medium";
+  const isCoderMode = modeHint === "coder";
+  const isLowDepth = depthHint === "low";
+  const simpleShort = Boolean(req.body?.simpleShort) && !isCoderMode;
+  const webSearchRequested = Boolean(req.body?.webSearch);
+  const webSearchHandledByClient = Boolean(req.body?.webSearchHandled);
+
+  const estimatedCost = estimateRequestTokenCost({
+    prompt,
+    isCoderMode,
+    isLowDepth,
+    simpleShort,
+    webSearchRequested: webSearchRequested || webSearchHandledByClient,
+    isContinuation,
+    isAutoContinue,
+  });
+  const remainingBefore = Math.max(0, dailyLimit - usedBefore);
+  const reservedTokens = isAutoContinue ? 0 : Math.min(estimatedCost, remainingBefore);
+
   userRecord.chatDateKey = today;
-  userRecord.chatCountToday = usedBefore + 1;
-  userRecord.totalMessages = (Number(userRecord.totalMessages) || 0) + 1;
+  userRecord.chatCountToday = usedBefore + reservedTokens;
+  if (!isAutoContinue) {
+    userRecord.totalMessages = (Number(userRecord.totalMessages) || 0) + 1;
+  }
   store.stats.totalRequests = (Number(store.stats.totalRequests) || 0) + 1;
   scheduleSave();
 
-  const refundQuota = () => {
-    if (userRecord.chatDateKey === today && userRecord.chatCountToday > 0) {
-      userRecord.chatCountToday -= 1;
+  let chargedTokens = reservedTokens;
+  let refunded = false;
+
+  const finalizeTokensForReply = (replyText) => {
+    if (refunded || isAutoContinue || isContinuation) return chargedTokens;
+    const extraNeeded = calculateOutputExtraTokens(replyText, { isContinuation, isAutoContinue });
+    const roomLeft = Math.max(0, dailyLimit - (Number(userRecord.chatCountToday) || 0));
+    const appliedExtra = Math.min(extraNeeded, roomLeft);
+    if (appliedExtra > 0 && userRecord.chatDateKey === today) {
+      userRecord.chatCountToday = (Number(userRecord.chatCountToday) || 0) + appliedExtra;
+      chargedTokens += appliedExtra;
+      scheduleSave();
     }
-    if (userRecord.totalMessages > 0) {
+    return chargedTokens;
+  };
+
+  const refundQuota = () => {
+    if (refunded) return;
+    refunded = true;
+    if (userRecord.chatDateKey === today && chargedTokens > 0) {
+      userRecord.chatCountToday = Math.max(0, (Number(userRecord.chatCountToday) || 0) - chargedTokens);
+    }
+    if (!isAutoContinue && userRecord.totalMessages > 0) {
       userRecord.totalMessages -= 1;
     }
+    chargedTokens = 0;
     scheduleSave();
   };
 
@@ -3328,9 +3423,6 @@ function prepareChatSession(req, res) {
     return null;
   }
 
-  const modeHint = typeof req.body?.mode === "string" ? req.body.mode.trim().toLowerCase() : "general";
-  const isCoderMode = modeHint === "coder";
-  const simpleShort = Boolean(req.body?.simpleShort) && !isCoderMode;
   const defaultTokens = isCoderMode ? 2400 : simpleShort ? 560 : 1024;
   const rawMaxTok = Number(req.body?.maxTokens);
   const requestedMaxTokens = Number.isFinite(rawMaxTok) && rawMaxTok > 0
@@ -3347,10 +3439,16 @@ function prepareChatSession(req, res) {
     candidates,
     isCoderMode,
     simpleShort,
+    isContinuation,
+    isAutoContinue,
     requestedMaxTokens,
-    webSearchRequested: Boolean(req.body?.webSearch),
-    webSearchHandledByClient: Boolean(req.body?.webSearchHandled),
+    webSearchRequested,
+    webSearchHandledByClient,
     history: req.body?.history,
+    get chargedTokens() {
+      return chargedTokens;
+    },
+    finalizeTokensForReply,
     refundQuota,
   };
 }
@@ -3433,6 +3531,7 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
     });
     if (attempt.ok && attempt.reply) {
       const cleanedReply = enforceRojKitIdentity(attempt.reply, ctx.prompt);
+      const tokensCharged = ctx.finalizeTokensForReply(cleanedReply);
       const truncated = attempt.finishReason === "length";
       store.stats.totalSucceeded = (Number(store.stats.totalSucceeded) || 0) + 1;
       appendLog({
@@ -3449,6 +3548,8 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
         truncated,
         sources: serverSources,
         searchQuery: serverSearchQuery,
+        tokensCharged,
+        quotaUnit: "tokens",
         dailyLimit: ctx.dailyLimit,
         usedToday: ctx.userRecord.chatCountToday,
         remainingToday: Math.max(0, ctx.dailyLimit - ctx.userRecord.chatCountToday),
@@ -3626,6 +3727,7 @@ app.post("/api/chat/stream", requireFirebaseUser, async (req, res) => {
 
     if (attempt.ok && attempt.reply) {
       const cleanedReply = enforceRojKitIdentity(attempt.reply, ctx.prompt);
+      const tokensCharged = ctx.finalizeTokensForReply(cleanedReply);
       const truncated = attempt.finishReason === "length";
       store.stats.totalSucceeded = (Number(store.stats.totalSucceeded) || 0) + 1;
       appendLog({
@@ -3642,6 +3744,8 @@ app.post("/api/chat/stream", requireFirebaseUser, async (req, res) => {
         truncated,
         sources: serverSources,
         searchQuery: serverSearchQuery,
+        tokensCharged,
+        quotaUnit: "tokens",
         dailyLimit: ctx.dailyLimit,
         usedToday: ctx.userRecord.chatCountToday,
         remainingToday: Math.max(0, ctx.dailyLimit - ctx.userRecord.chatCountToday),
@@ -3808,8 +3912,8 @@ app.patch("/api/admin/settings", requireAdmin, (req, res) => {
   const body = req.body || {};
   if (body.dailyLimit !== undefined && String(body.dailyLimit).trim() !== "") {
     const val = Number(body.dailyLimit);
-    if (!Number.isInteger(val) || val < 1 || val > 500) {
-      return res.status(400).json({ error: "Daily limit must be a whole number between 1 and 500." });
+    if (!Number.isInteger(val) || val < 1 || val > 5000) {
+      return res.status(400).json({ error: "Daily token limit must be a whole number between 1 and 5000." });
     }
     store.settings.dailyLimit = val;
   }
@@ -4122,7 +4226,7 @@ app.get("/api/admin/users", requireAdmin, (req, res) => {
         email: u.email || "",
         name: u.name || "",
         usedToday: u.chatDateKey === today ? Number(u.chatCountToday) || 0 : 0,
-        dailyLimit: Number(store.settings.dailyLimit) || 25,
+        dailyLimit: Number(store.settings.dailyLimit) || 100,
         totalMessages: Number(u.totalMessages) || 0,
         imgUsed: img.used,
         imgLimit: img.limit,
@@ -4489,7 +4593,7 @@ app.post("/api/admin/import", requireAdmin, (req, res) => {
     if (body.settings && typeof body.settings === "object") {
       const s = body.settings;
       if (s.dailyLimit !== undefined && Number.isInteger(Number(s.dailyLimit))) {
-        store.settings.dailyLimit = Math.max(1, Math.min(500, Number(s.dailyLimit)));
+        store.settings.dailyLimit = Math.max(1, Math.min(5000, Number(s.dailyLimit)));
       }
       if (s.maxPromptChars !== undefined && Number.isInteger(Number(s.maxPromptChars))) {
         store.settings.maxPromptChars = Math.max(100, Math.min(8000, Number(s.maxPromptChars)));

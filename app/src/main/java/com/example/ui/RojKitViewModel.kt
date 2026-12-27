@@ -114,7 +114,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     private val _vaultFiles = MutableStateFlow<List<com.example.util.VaultFileEntry>>(emptyList())
     val vaultFiles: StateFlow<List<com.example.util.VaultFileEntry>> = _vaultFiles.asStateFlow()
 
-    private val _dailyChatLimit = MutableStateFlow(25)
+    private val _dailyChatLimit = MutableStateFlow(100)
     val dailyChatLimitFlow: StateFlow<Int> = _dailyChatLimit.asStateFlow()
     val dailyChatLimit: Int get() = _dailyChatLimit.value
 
@@ -228,7 +228,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
 
     private val defaultNotifications = listOf(
         AppNotification(1, "Welcome to RojKit", "All everyday tools are ready to use right away.", "Ready", false),
-        AppNotification(2, "RojKit AI", "Ask anything directly — up to 25 messages per day.", "Daily", false),
+        AppNotification(2, "RojKit AI", "100 tokens/day — chat 2–6 tok, Coder 10–18 tok.", "Daily", false),
         AppNotification(3, "Direct Language Tools", "Translator & Dictionary connect directly to public online services.", "Live", false)
     )
 
@@ -344,7 +344,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         val defaults = defaultNotifications.map { n ->
-            if (n.id == 2) n.copy(message = "Ask anything directly — up to $dailyLimit messages per day.") else n
+            if (n.id == 2) n.copy(message = "$dailyLimit tokens/day — chat 2–6 tok, Coder 10–18 tok.") else n
         }
         return remoteMapped + defaults
     }
@@ -412,7 +412,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                 } else if (remote != null) {
                     _notifications.value = _notifications.value.map { n ->
                         if (n.id == 2 && n.remoteId == null) {
-                            n.copy(message = "Ask anything directly — up to ${remote.dailyLimit} messages per day.")
+                            n.copy(message = "${remote.dailyLimit} tokens/day — chat 2–6 tok, Coder 10–18 tok.")
                         } else {
                             n
                         }
@@ -684,13 +684,13 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
             var reservedLocally = false
             try {
                 if (!chatRepo.usesServerProxy) {
-                    val reserveResult = userCloudRepo.reserveChatMessage(user, dateKey, dailyChatLimit)
+                    val reserveResult = userCloudRepo.reserveChatMessage(user, dateKey, dailyChatLimit, tokenCost = 3)
                     val allowed = reserveResult.getOrElse {
                         _chatError.value = "AI model is busy right now. Please try again later."
                         return@launch
                     }
                     if (!allowed) {
-                        _chatError.value = "Daily limit of $dailyChatLimit messages reached. ${chatResetLabel(preferences.value)}."
+                        _chatError.value = "Daily limit of $dailyChatLimit tokens reached. ${chatResetLabel(preferences.value)}."
                         return@launch
                     }
                     reservedLocally = true
@@ -730,7 +730,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                         _chatMessages.value = _chatMessages.value.map { msg ->
                             if (msg.id == targetMsg.id && msg.isStreaming) msg.copy(isStreaming = false) else msg
                         }
-                        applyChatError(result, user.uid, dateKey, reservedLocally)
+                        applyChatError(result, user.uid, dateKey, reservedLocally, tokenCost = 3)
                     }
                 }
             } catch (e: CancellationException) {
@@ -738,7 +738,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: Exception) {
                 Log.w("RojKitVM", "Unexpected continue error", e)
                 if (reservedLocally) {
-                    try { userCloudRepo.refundChatMessage(user.uid, dateKey) } catch (_: Exception) {}
+                    try { userCloudRepo.refundChatMessage(user.uid, dateKey, tokenCost = 3) } catch (_: Exception) {}
                 }
                 _chatError.value = "Something went wrong. Please check your connection and try again."
             } finally {
@@ -788,16 +788,27 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
             _chatSending.value = true
             val streamingId = System.currentTimeMillis() + 1L
             var insertedStreamingMsg = false
+            val estimatedTokenCost = com.example.data.AiChatHelpers.estimateChatTokenCost(
+                prompt = prompt,
+                mode = mode,
+                depth = depth,
+                webSearchRequested = searchPref == WebSearchPreference.ALWAYS_ON
+            )
             var reservedLocally = false
             try {
                 if (!chatRepo.usesServerProxy) {
-                    val reserveResult = userCloudRepo.reserveChatMessage(user, dateKey, dailyChatLimit)
+                    val reserveResult = userCloudRepo.reserveChatMessage(
+                        user = user,
+                        todayDateKey = dateKey,
+                        dailyLimit = dailyChatLimit,
+                        tokenCost = estimatedTokenCost
+                    )
                     val allowed = reserveResult.getOrElse {
                         _chatError.value = "AI model is busy right now. Please try again later, or turn Airplane mode on and off to refresh your connection."
                         return@launch
                     }
                     if (!allowed) {
-                        _chatError.value = "Daily limit of $dailyChatLimit messages reached. ${chatResetLabel(preferences.value)}."
+                        _chatError.value = "Daily limit of $dailyChatLimit tokens reached. ${chatResetLabel(preferences.value)}."
                         return@launch
                     }
                     reservedLocally = true
@@ -883,7 +894,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                             _chatMessages.value = _chatMessages.value.filterNot { it.id == streamingId && it.text.length < 24 }
                                 .map { msg -> if (msg.id == streamingId) msg.copy(isStreaming = false) else msg }
                         }
-                        applyChatError(result, user.uid, dateKey, reservedLocally)
+                        applyChatError(result, user.uid, dateKey, reservedLocally, estimatedTokenCost)
                     }
                 }
             } catch (e: CancellationException) {
@@ -891,7 +902,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: Exception) {
                 Log.w("RojKitVM", "Unexpected chat error", e)
                 if (reservedLocally) {
-                    try { userCloudRepo.refundChatMessage(user.uid, dateKey) } catch (_: Exception) {}
+                    try { userCloudRepo.refundChatMessage(user.uid, dateKey, estimatedTokenCost) } catch (_: Exception) {}
                 }
                 _chatError.value = "Something went wrong. Please check your connection and try again."
             } finally {
@@ -922,7 +933,8 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
         result: ChatResult.Error,
         uid: String,
         dateKey: String,
-        reservedLocally: Boolean
+        reservedLocally: Boolean,
+        tokenCost: Int = 1
     ) {
         result.serverEpochMs?.let { prefsRepo.syncServerTime(it) }
         result.dailyLimit?.let { _dailyChatLimit.value = it }
@@ -933,13 +945,13 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
             prefsRepo.syncProxyChatUsage(serverDateKey, result.usedToday)
         }
         if (reservedLocally && !result.handledByProxy) {
-            userCloudRepo.refundChatMessage(uid, dateKey)
+            userCloudRepo.refundChatMessage(uid, dateKey, tokenCost)
         }
         if (result.deviceLocked) {
             forceRejectSignIn(result.message)
         } else {
             _chatError.value = if (result.dailyLimitReached) {
-                "Daily limit of $dailyChatLimit messages reached. ${chatResetLabel(preferences.value)}."
+                "Daily limit of $dailyChatLimit tokens reached. ${chatResetLabel(preferences.value)}."
             } else {
                 result.message
             }

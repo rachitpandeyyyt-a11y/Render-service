@@ -160,7 +160,7 @@ private fun greetingForCurrentHour(): String {
 fun HomeScreen(
     searchQuery: String,
     hasUnreadNotifications: Boolean,
-    dailyChatLimit: Int = 25,
+    dailyChatLimit: Int = 100,
     announcementBanner: String = "",
     onSearchChange: (String) -> Unit,
     onOpenNotifications: () -> Unit,
@@ -177,7 +177,7 @@ fun HomeScreen(
         if (q.isEmpty()) emptyList()
         else buildList {
             if ("rojkit chat".contains(q) || "ai chat".contains(q) || "assistant".contains(q) || "chatbot".contains(q) || q == "ai") {
-                add(Triple("ai_chat", "RojKit Chat", "Smart AI assistant • $dailyChatLimit / day"))
+                add(Triple("ai_chat", "RojKit Chat", "Smart AI assistant • $dailyChatLimit tok/day"))
             }
         }
     }

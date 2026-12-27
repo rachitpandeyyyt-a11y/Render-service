@@ -99,7 +99,7 @@
 
     const storageTag = info.persistentStorage ? "Cloud Synced" : "Temporary Disk";
     $("headerSub").textContent =
-      `Active: ${s.enabledProviders}/${s.totalProviders} providers • Storage: ${storageTag} • Firebase Auth: ${info.firebaseProjectConfigured ? "Connected" : "Missing"} • Limit: ${cfg.dailyLimit}/day`;
+      `Active: ${s.enabledProviders}/${s.totalProviders} providers • Storage: ${storageTag} • Firebase Auth: ${info.firebaseProjectConfigured ? "Connected" : "Missing"} • Limit: ${cfg.dailyLimit} tok/day`;
     $("serverBadge").textContent = `UTC ${info.utcDateKey || ""}`;
 
     const banner = $("storageBanner");
@@ -119,7 +119,7 @@
     const grid = $("statsGrid");
     grid.replaceChildren();
     const cards = [
-      ["Messages Today", s.messagesToday ?? 0],
+      ["Tokens Used Today", s.messagesToday ?? 0],
       ["Active Users Today", s.activeToday ?? 0],
       ["Total Users", s.totalUsers ?? 0],
       ["Bound Devices", s.boundDevices ?? 0],
@@ -135,7 +135,7 @@
       grid.appendChild(card);
     }
 
-    $("dailyLimitInput").value = cfg.dailyLimit ?? 25;
+    $("dailyLimitInput").value = cfg.dailyLimit ?? 100;
     $("maxCharsInput").value = cfg.maxPromptChars ?? 4000;
     $("maintenanceInput").checked = Boolean(cfg.maintenanceMode);
     if ($("oneAccountPerDeviceInput")) {
@@ -445,7 +445,7 @@
         userCell.appendChild(makeEl("span", "badge", `Device: ${u.deviceId.slice(0, 10)}…`));
       }
 
-      const todayCell = makeEl("td", "", `${u.usedToday} / ${u.dailyLimit}`);
+      const todayCell = makeEl("td", "", `${u.usedToday} / ${u.dailyLimit} tok`);
       const totalCell = makeEl("td", "", String(u.totalMessages));
       const statusCell = makeEl("td");
       statusCell.appendChild(makeEl("span", u.banned ? "badge badge-err" : "badge badge-ok", u.banned ? "Banned" : "Active"));
@@ -454,12 +454,12 @@
       const actionsCell = makeEl("td");
       const wrap = makeEl("div", "provider-actions");
 
-      const resetBtn = makeEl("button", "btn btn-outline btn-sm", "Reset Chat");
+      const resetBtn = makeEl("button", "btn btn-outline btn-sm", "Reset Tokens");
       resetBtn.type = "button";
       resetBtn.addEventListener("click", async () => {
         try {
           await apiFetch(`/api/admin/users/${encodeURIComponent(u.uid)}/reset`, { method: "POST" });
-          showToast("User daily chat quota reset.", "ok");
+          showToast("User daily token quota reset.", "ok");
           await loadUsers();
           await loadOverview();
         } catch (err) {

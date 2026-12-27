@@ -231,8 +231,9 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun recordChatMessageForDate(dateKey: String, dailyLimit: Int = 25): Boolean {
+    suspend fun recordChatMessageForDate(dateKey: String, dailyLimit: Int = 100, tokenCost: Int = 1): Boolean {
         var allowed = false
+        val charge = tokenCost.coerceIn(1, 25)
         val nowElapsed = SystemClock.elapsedRealtime()
         context.rojKitDataStore.edit { prefs ->
             val storedDate = prefs[Keys.CHAT_DATE_KEY] ?: ""
@@ -250,15 +251,17 @@ class PreferencesRepository(private val context: Context) {
             }
             val nextDate = if (storedDate.isNotBlank() && effectiveDate < storedDate) storedDate else effectiveDate
             if (currentCount < dailyLimit) {
+                val applied = charge.coerceAtMost((dailyLimit - currentCount).coerceAtLeast(1))
                 prefs[Keys.CHAT_DATE_KEY] = nextDate
-                prefs[Keys.CHAT_COUNT_TODAY] = currentCount + 1
+                prefs[Keys.CHAT_COUNT_TODAY] = currentCount + applied
                 allowed = true
             }
         }
         return allowed
     }
 
-    suspend fun refundChatMessageForDate(dateKey: String) {
+    suspend fun refundChatMessageForDate(dateKey: String, tokenCost: Int = 1) {
+        val refund = tokenCost.coerceIn(1, 25)
         val nowElapsed = SystemClock.elapsedRealtime()
         context.rojKitDataStore.edit { prefs ->
             val storedDate = prefs[Keys.CHAT_DATE_KEY] ?: ""
@@ -272,7 +275,7 @@ class PreferencesRepository(private val context: Context) {
             if (storedDate == effectiveDate || (storedDate.isNotBlank() && effectiveDate < storedDate)) {
                 val currentCount = prefs[Keys.CHAT_COUNT_TODAY] ?: 0
                 if (currentCount > 0) {
-                    prefs[Keys.CHAT_COUNT_TODAY] = currentCount - 1
+                    prefs[Keys.CHAT_COUNT_TODAY] = (currentCount - refund).coerceAtLeast(0)
                 }
             }
         }
@@ -283,10 +286,8 @@ class PreferencesRepository(private val context: Context) {
         context.rojKitDataStore.edit { prefs ->
             val prevDate = prefs[Keys.PROXY_CHAT_DATE_KEY] ?: ""
             val prevUsed = prefs[Keys.PROXY_CHAT_USED_TODAY] ?: 0
-            if (dateKey > prevDate) {
+            if (dateKey > prevDate || dateKey == prevDate) {
                 prefs[Keys.PROXY_CHAT_DATE_KEY] = dateKey
-                prefs[Keys.PROXY_CHAT_USED_TODAY] = usedToday
-            } else if (dateKey == prevDate && usedToday >= prevUsed) {
                 prefs[Keys.PROXY_CHAT_USED_TODAY] = usedToday
             }
         }
