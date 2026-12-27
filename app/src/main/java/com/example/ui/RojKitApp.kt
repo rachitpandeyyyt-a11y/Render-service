@@ -296,6 +296,7 @@ fun RojKitApp(vm: RojKitViewModel) {
                             onDismissReadAloudError = vm::dismissReadAloudError,
                             onBack = safePopBack,
                             onSendMessage = vm::sendChatMessage,
+                            onStopGeneration = vm::stopChatGeneration,
                             onContinueMessage = vm::continueLastResponse,
                             onRegenerateLast = vm::regenerateLastResponse,
                             onClearChat = vm::clearChat,

@@ -160,7 +160,7 @@ private fun greetingForCurrentHour(): String {
 fun HomeScreen(
     searchQuery: String,
     hasUnreadNotifications: Boolean,
-    dailyChatLimit: Int = 100,
+    dailyChatLimit: Int = 50,
     announcementBanner: String = "",
     onSearchChange: (String) -> Unit,
     onOpenNotifications: () -> Unit,

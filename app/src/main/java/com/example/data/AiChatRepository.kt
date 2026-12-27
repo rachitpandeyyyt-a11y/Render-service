@@ -4,7 +4,11 @@ import android.util.Log
 import com.example.BuildConfig
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -251,32 +255,32 @@ object AiChatHelpers {
         webSearchRequested: Boolean = false,
         isContinuation: Boolean = false
     ): Int {
-        if (isContinuation) return 3
+        if (isContinuation) return 4
         val trimmed = prompt.trim()
         val len = trimmed.length
         val isCoder = mode == AiChatMode.CODER
         if (isCoder) {
             var cost = when {
-                len > 900 -> 16
-                depth == AiResponseDepth.LOW -> 10
-                else -> 14
+                len > 900 -> 20
+                depth == AiResponseDepth.LOW -> 12
+                else -> 16
             }
             if (webSearchRequested) cost += 2
-            return cost.coerceIn(10, 18)
+            return cost.coerceIn(12, 22)
         }
         var cost = when {
-            len <= 120 -> 2
-            len <= 500 -> 4
-            len <= 1200 -> 6
-            else -> 8
+            len <= 120 -> 3
+            len <= 500 -> 5
+            len <= 1200 -> 7
+            else -> 9
         }
         val simpleShort = (depth == AiResponseDepth.LOW || isSimpleShortPrompt(trimmed, mode)) && !isCodingRequest(trimmed)
         if (webSearchRequested) {
             cost += 2
         } else if (simpleShort && len <= 120) {
-            cost = 2
+            cost = 3
         }
-        return cost.coerceIn(2, 10)
+        return cost.coerceIn(3, 11)
     }
 
     fun isHtmlPreviewable(language: String, code: String): Boolean {
@@ -371,16 +375,16 @@ object AiChatHelpers {
     ): Int {
         val isCoding = mode == AiChatMode.CODER || isCodingRequest(prompt)
         return when {
-            isContinuation -> if (depth == AiResponseDepth.LOW) 1800 else 2400
+            isContinuation -> if (depth == AiResponseDepth.LOW) 2600 else 4096
             depth == AiResponseDepth.LOW -> when {
-                isCoding -> 1400
-                hasWebContext -> 850
-                else -> 640
+                isCoding -> 2400
+                hasWebContext -> 1600
+                else -> 1200
             }
             else -> when {
-                isCoding -> 2600
-                hasWebContext -> 1400
-                else -> 1200
+                isCoding -> 4096
+                hasWebContext -> 2400
+                else -> 2400
             }
         }
     }
@@ -392,10 +396,10 @@ object AiChatHelpers {
     ): Int {
         val hasCode = partialReply.contains("```") || hasUnclosedCodeFence(partialReply)
         return when (depth) {
-            AiResponseDepth.MEDIUM -> if (mode == AiChatMode.CODER || hasCode) 3 else 2
+            AiResponseDepth.MEDIUM -> if (mode == AiChatMode.CODER || hasCode) 5 else 4
             AiResponseDepth.LOW -> when {
-                mode == AiChatMode.CODER || hasCode -> 2
-                looksIncompleteReply(partialReply) -> 1
+                mode == AiChatMode.CODER || hasCode -> 4
+                looksIncompleteReply(partialReply) -> 2
                 else -> 0
             }
         }
@@ -684,6 +688,20 @@ object AiChatHelpers {
                 lastChar !in charArrayOf('}', ')', ']', ';', '`', '>') &&
                 !lastLine.startsWith("//") && !lastLine.startsWith("#") &&
                 !lastLine.startsWith("-") && !lastLine.startsWith("*")
+            ) {
+                return true
+            }
+            if (!trimmed.contains("```") && (trimmed.split("**").size - 1) % 2 == 1) {
+                return true
+            }
+            if (trimmed.length >= 260 &&
+                lastLine.isNotEmpty() &&
+                !lastLine.startsWith("#") &&
+                !lastLine.startsWith("|") &&
+                !lastLine.startsWith("-") &&
+                !lastLine.startsWith("*") &&
+                lastChar.isLetter() &&
+                !trimmed.endsWith("AI")
             ) {
                 return true
             }
@@ -1173,7 +1191,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 if (!response.isSuccessful) return@withContext null
                 val raw = response.body?.string().orEmpty()
                 val json = JSONObject(raw)
-                val limit = json.optInt("dailyLimit", 100).coerceIn(1, 5000)
+                val limit = json.optInt("dailyLimit", 50).coerceIn(1, 5000)
                 val imgLimit = json.optInt("imgGenLimitPerAccount", 5).coerceIn(1, 100)
                 val chars = json.optInt("maxPromptChars", 4000).coerceIn(100, 8000)
                 val maintenance = json.optBoolean("maintenanceMode", false)
@@ -1270,7 +1288,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 if (!response.isSuccessful) return@withContext null
                 val raw = response.body?.string().orEmpty()
                 val json = JSONObject(raw)
-                val limit = json.optInt("dailyLimit", 100).coerceIn(1, 5000)
+                val limit = json.optInt("dailyLimit", 50).coerceIn(1, 5000)
                 val chars = json.optInt("maxPromptChars", 4000).coerceIn(100, 8000)
                 val used = json.optInt("usedToday", 0).coerceAtLeast(0)
                 val remaining = json.optInt("remainingToday", (limit - used).coerceAtLeast(0)).coerceAtLeast(0)
@@ -1709,7 +1727,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         }
     }
 
-    private fun tryKeylessFallback(
+    private suspend fun tryKeylessFallback(
         cleanPrompt: String,
         effectivePrompt: String,
         history: List<ChatMessage>,
@@ -1836,7 +1854,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         )
     }
 
-    private fun tryKeylessSingleTurn(
+    private suspend fun tryKeylessSingleTurn(
         cleanPrompt: String,
         effectivePrompt: String,
         history: List<ChatMessage>,
@@ -2261,13 +2279,15 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 }
                 mapProxyErrorResponse(response.code, json, serverEpoch, dailyLimit, usedToday)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(tag, "Backend request failed: ${e.javaClass.simpleName}")
             ChatResult.Error(message = busyErrorMessage, handledByProxy = true)
         }
     }
 
-    private fun tryServerStreamEndpoint(
+    private suspend fun tryServerStreamEndpoint(
         idToken: String,
         deviceId: String,
         bodyStr: String,
@@ -2277,20 +2297,21 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         onProgress: (LiveChatProgress) -> Unit,
         onPartialReply: (String, List<WebSource>, String?) -> Unit
     ): ChatResult? {
+        val requestBuilder = Request.Builder()
+            .url(proxyChatStreamUrl)
+            .header("Accept", "text/event-stream")
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer $idToken")
+        if (deviceId.isNotBlank()) {
+            requestBuilder.header("X-Device-Id", deviceId)
+        }
+        val request = requestBuilder
+            .post(bodyStr.toRequestBody(jsonMediaType))
+            .build()
+        val call = proxyClient.newCall(request)
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { call.cancel() }
         return try {
-            val requestBuilder = Request.Builder()
-                .url(proxyChatStreamUrl)
-                .header("Accept", "text/event-stream")
-                .header("Content-Type", "application/json")
-                .header("Authorization", "Bearer $idToken")
-            if (deviceId.isNotBlank()) {
-                requestBuilder.header("X-Device-Id", deviceId)
-            }
-            val request = requestBuilder
-                .post(bodyStr.toRequestBody(jsonMediaType))
-                .build()
-
-            proxyClient.newCall(request).execute().use { response ->
+            call.execute().use { response ->
                 val serverEpochHeader = response.headers.getDate("Date")?.time
                 if (response.code == 404 || response.code == 405 || response.code == 501) {
                     serverStreamSupported = false
@@ -2483,21 +2504,28 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                     }
                 }
 
-                while (!bodySource.exhausted()) {
-                    val line = bodySource.readUtf8Line() ?: break
-                    if (line.isEmpty()) {
-                        if (dataLines.isNotEmpty()) {
-                            processEvent(currentEvent, dataLines.toString())
-                            dataLines.clear()
+                try {
+                    while (!bodySource.exhausted()) {
+                        currentCoroutineContext().ensureActive()
+                        val line = bodySource.readUtf8Line() ?: break
+                        if (line.isEmpty()) {
+                            if (dataLines.isNotEmpty()) {
+                                processEvent(currentEvent, dataLines.toString())
+                                dataLines.clear()
+                            }
+                            currentEvent = "message"
+                            if (doneResult != null) break
+                        } else if (line.startsWith("event:")) {
+                            currentEvent = line.removePrefix("event:").trim()
+                        } else if (line.startsWith("data:")) {
+                            if (dataLines.isNotEmpty()) dataLines.append('\n')
+                            dataLines.append(line.removePrefix("data:").trimStart())
                         }
-                        currentEvent = "message"
-                        if (doneResult != null) break
-                    } else if (line.startsWith("event:")) {
-                        currentEvent = line.removePrefix("event:").trim()
-                    } else if (line.startsWith("data:")) {
-                        if (dataLines.isNotEmpty()) dataLines.append('\n')
-                        dataLines.append(line.removePrefix("data:").trimStart())
                     }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (readErr: Exception) {
+                    Log.w(tag, "Stream read interrupted, attempting recovery: ${readErr.javaClass.simpleName}")
                 }
                 if (doneResult == null && dataLines.isNotEmpty()) {
                     processEvent(currentEvent, dataLines.toString())
@@ -2507,20 +2535,25 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 val recovered = AiChatHelpers.stripThinkBlocksStreaming(rawBuffer.toString()).first.trim()
                 if (recovered.isNotBlank()) {
                     val safeReply = enforceRojKitIdentity(recovered, rawPrompt)
+                    onPartialReply(safeReply, activeSources, activeQuery)
                     return ChatResult.Success(
                         reply = safeReply,
                         serverEpochMs = serverEpochHeader,
                         handledByProxy = true,
-                        wasTruncated = AiChatHelpers.looksIncompleteReply(safeReply),
+                        wasTruncated = true,
                         sources = activeSources,
                         searchQuery = activeQuery
                     )
                 }
-                ChatResult.Error(message = busyErrorMessage, serverEpochMs = serverEpochHeader, handledByProxy = true)
+                null
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             Log.w(tag, "Stream endpoint fallback: ${e.javaClass.simpleName}")
             null
+        } finally {
+            cancelHandle?.dispose()
         }
     }
 
@@ -2708,7 +2741,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         val finishReason: String? = null
     )
 
-    private fun tryOpenAiSlotStream(
+    private suspend fun tryOpenAiSlotStream(
         slot: EndpointSlot,
         messages: JSONArray,
         userId: String,
@@ -2719,27 +2752,29 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         onProgress: (LiveChatProgress) -> Unit = {},
         onPartialReply: (String, List<WebSource>, String?) -> Unit = { _, _, _ -> }
     ): SlotAttempt {
-        return try {
-            val bodyJson = JSONObject().apply {
-                if (slot.model != null) {
-                    put("model", slot.model)
-                }
-                put("messages", messages)
-                put("temperature", temperature)
-                put("max_tokens", maxTokens)
-                put("stream", true)
-                if (userId.isNotBlank()) {
-                    put("user", userId.take(24))
-                }
+        val bodyJson = JSONObject().apply {
+            if (slot.model != null) {
+                put("model", slot.model)
             }
-            val request = Request.Builder()
-                .url(slot.url)
-                .header("Accept", "text/event-stream, application/json")
-                .header("Content-Type", "application/json")
-                .post(bodyJson.toString().toRequestBody(jsonMediaType))
-                .build()
+            put("messages", messages)
+            put("temperature", temperature)
+            put("max_tokens", maxTokens)
+            put("stream", true)
+            if (userId.isNotBlank()) {
+                put("user", userId.take(24))
+            }
+        }
+        val request = Request.Builder()
+            .url(slot.url)
+            .header("Accept", "text/event-stream, application/json")
+            .header("Content-Type", "application/json")
+            .post(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
 
-            client.newCall(request).execute().use { response ->
+        val call = client.newCall(request)
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { call.cancel() }
+        return try {
+            call.execute().use { response ->
                 val serverEpoch = response.headers.getDate("Date")?.time
                 if (!response.isSuccessful) {
                     val cooldownMs = when (response.code) {
@@ -2771,91 +2806,99 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 var finishReason: String? = null
                 var lastPartialMs = 0L
 
-                while (!source.exhausted()) {
-                    val line = source.readUtf8Line() ?: break
-                    if (!line.startsWith("data:")) continue
-                    val payload = line.removePrefix("data:").trim()
-                    if (payload == "[DONE]" || payload.isEmpty()) {
-                        if (payload == "[DONE]") break
-                        continue
-                    }
-                    val chunk = runCatching { JSONObject(payload) }.getOrNull() ?: continue
-                    val choices = chunk.optJSONArray("choices")
-                    if (choices == null || choices.length() == 0) {
-                        val cfChunk = chunk.optString("response")
-                        if (cfChunk.isNotEmpty()) {
-                            rawContent.append(cfChunk)
-                            val visible = AiChatHelpers.stripThinkBlocksStreaming(rawContent.toString()).first
-                            if (visible.isNotBlank()) {
-                                onProgress(
-                                    LiveChatProgress(
-                                        phase = LivePhase.WRITING,
-                                        statusText = "Writing...",
-                                        searchQuery = searchQuery,
-                                        foundSources = sources
+                try {
+                    while (!source.exhausted()) {
+                        currentCoroutineContext().ensureActive()
+                        val line = source.readUtf8Line() ?: break
+                        if (!line.startsWith("data:")) continue
+                        val payload = line.removePrefix("data:").trim()
+                        if (payload == "[DONE]" || payload.isEmpty()) {
+                            if (payload == "[DONE]") break
+                            continue
+                        }
+                        val chunk = runCatching { JSONObject(payload) }.getOrNull() ?: continue
+                        val choices = chunk.optJSONArray("choices")
+                        if (choices == null || choices.length() == 0) {
+                            val cfChunk = chunk.optString("response")
+                            if (cfChunk.isNotEmpty()) {
+                                rawContent.append(cfChunk)
+                                val visible = AiChatHelpers.stripThinkBlocksStreaming(rawContent.toString()).first
+                                if (visible.isNotBlank()) {
+                                    onProgress(
+                                        LiveChatProgress(
+                                            phase = LivePhase.WRITING,
+                                            statusText = "Writing...",
+                                            searchQuery = searchQuery,
+                                            foundSources = sources
+                                        )
                                     )
-                                )
-                                val nowMs = System.currentTimeMillis()
-                                if (nowMs - lastPartialMs >= 32L || cfChunk.contains('\n')) {
-                                    lastPartialMs = nowMs
-                                    onPartialReply(visible, sources, searchQuery)
+                                    val nowMs = System.currentTimeMillis()
+                                    if (nowMs - lastPartialMs >= 32L || cfChunk.contains('\n')) {
+                                        lastPartialMs = nowMs
+                                        onPartialReply(visible, sources, searchQuery)
+                                    }
                                 }
                             }
+                            continue
                         }
-                        continue
-                    }
-                    val first = choices.optJSONObject(0) ?: continue
-                    val fr = first.optString("finish_reason").ifBlank { null }
-                    if (fr != null) finishReason = fr
+                        val first = choices.optJSONObject(0) ?: continue
+                        val fr = first.optString("finish_reason").ifBlank { null }
+                        if (fr != null) finishReason = fr
 
-                    val delta = first.optJSONObject("delta") ?: first.optJSONObject("message")
-                    if (delta != null) {
-                        val rChunk = delta.optString("reasoning_content").ifBlank {
-                            delta.optString("reasoning")
-                        }
-                        if (rChunk.isNotEmpty() && reasoningBuf.length < 320) {
-                            reasoningBuf.append(rChunk)
-                            onProgress(
-                                LiveChatProgress(
-                                    phase = LivePhase.THINKING,
-                                    statusText = "Thinking...",
-                                    searchQuery = searchQuery,
-                                    foundSources = sources,
-                                    thinkingPreview = reasoningBuf.toString().trim().takeLast(140)
-                                )
-                            )
-                        }
-                        val cChunk = delta.optString("content")
-                        if (cChunk.isNotEmpty()) {
-                            rawContent.append(cChunk)
-                            val (visible, embeddedThought) = AiChatHelpers.stripThinkBlocksStreaming(rawContent.toString())
-                            if (embeddedThought.isNotEmpty() && visible.isBlank()) {
+                        val delta = first.optJSONObject("delta") ?: first.optJSONObject("message")
+                        if (delta != null) {
+                            val rChunk = delta.optString("reasoning_content").ifBlank {
+                                delta.optString("reasoning")
+                            }
+                            if (rChunk.isNotEmpty() && reasoningBuf.length < 320) {
+                                reasoningBuf.append(rChunk)
                                 onProgress(
                                     LiveChatProgress(
                                         phase = LivePhase.THINKING,
                                         statusText = "Thinking...",
                                         searchQuery = searchQuery,
                                         foundSources = sources,
-                                        thinkingPreview = embeddedThought.takeLast(140)
+                                        thinkingPreview = reasoningBuf.toString().trim().takeLast(140)
                                     )
                                 )
-                            } else if (visible.isNotBlank()) {
-                                onProgress(
-                                    LiveChatProgress(
-                                        phase = LivePhase.WRITING,
-                                        statusText = "Writing...",
-                                        searchQuery = searchQuery,
-                                        foundSources = sources
+                            }
+                            val cChunk = delta.optString("content")
+                            if (cChunk.isNotEmpty()) {
+                                rawContent.append(cChunk)
+                                val (visible, embeddedThought) = AiChatHelpers.stripThinkBlocksStreaming(rawContent.toString())
+                                if (embeddedThought.isNotEmpty() && visible.isBlank()) {
+                                    onProgress(
+                                        LiveChatProgress(
+                                            phase = LivePhase.THINKING,
+                                            statusText = "Thinking...",
+                                            searchQuery = searchQuery,
+                                            foundSources = sources,
+                                            thinkingPreview = embeddedThought.takeLast(140)
+                                        )
                                     )
-                                )
-                                val nowMs = System.currentTimeMillis()
-                                if (nowMs - lastPartialMs >= 32L || cChunk.contains('\n')) {
-                                    lastPartialMs = nowMs
-                                    onPartialReply(enforceRojKitIdentity(visible), sources, searchQuery)
+                                } else if (visible.isNotBlank()) {
+                                    onProgress(
+                                        LiveChatProgress(
+                                            phase = LivePhase.WRITING,
+                                            statusText = "Writing...",
+                                            searchQuery = searchQuery,
+                                            foundSources = sources
+                                        )
+                                    )
+                                    val nowMs = System.currentTimeMillis()
+                                    if (nowMs - lastPartialMs >= 32L || cChunk.contains('\n')) {
+                                        lastPartialMs = nowMs
+                                        onPartialReply(enforceRojKitIdentity(visible), sources, searchQuery)
+                                    }
                                 }
                             }
                         }
                     }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (readErr: Exception) {
+                    Log.w(tag, "Slot ${slot.id} stream interrupted: ${readErr.javaClass.simpleName}")
+                    if (finishReason == null) finishReason = "length"
                 }
 
                 val (finalVisible, _) = AiChatHelpers.stripThinkBlocksStreaming(rawContent.toString())
@@ -2865,10 +2908,14 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 }
                 SlotAttempt(reply = finalClean, serverEpochMs = serverEpoch, finishReason = finishReason)
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             cooldownUntilMs[slot.id] = System.currentTimeMillis() + 60_000L
             Log.w(tag, "Slot ${slot.id} failed: ${e.javaClass.simpleName}")
             SlotAttempt()
+        } finally {
+            cancelHandle?.dispose()
         }
     }
 

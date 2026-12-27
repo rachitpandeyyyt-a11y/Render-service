@@ -68,6 +68,7 @@ import com.example.data.RemoteNotification
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -114,7 +115,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     private val _vaultFiles = MutableStateFlow<List<com.example.util.VaultFileEntry>>(emptyList())
     val vaultFiles: StateFlow<List<com.example.util.VaultFileEntry>> = _vaultFiles.asStateFlow()
 
-    private val _dailyChatLimit = MutableStateFlow(100)
+    private val _dailyChatLimit = MutableStateFlow(50)
     val dailyChatLimitFlow: StateFlow<Int> = _dailyChatLimit.asStateFlow()
     val dailyChatLimit: Int get() = _dailyChatLimit.value
 
@@ -228,7 +229,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
 
     private val defaultNotifications = listOf(
         AppNotification(1, "Welcome to RojKit", "All everyday tools are ready to use right away.", "Ready", false),
-        AppNotification(2, "RojKit AI", "100 tokens/day — chat 2–6 tok, Coder 10–18 tok.", "Daily", false),
+        AppNotification(2, "RojKit AI", "50 tokens/day — chat 3–7 tok, Coder 12–22 tok.", "Daily", false),
         AppNotification(3, "Direct Language Tools", "Translator & Dictionary connect directly to public online services.", "Live", false)
     )
 
@@ -287,6 +288,8 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
     private val _chatError = MutableStateFlow<String?>(null)
     val chatError: StateFlow<String?> = _chatError.asStateFlow()
 
+    private var activeChatJob: Job? = null
+
     private suspend fun resolveDeviceId(): String {
         cachedDeviceId?.let { return it }
         val androidId = Settings.Secure.getString(
@@ -344,7 +347,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         val defaults = defaultNotifications.map { n ->
-            if (n.id == 2) n.copy(message = "$dailyLimit tokens/day — chat 2–6 tok, Coder 10–18 tok.") else n
+            if (n.id == 2) n.copy(message = "$dailyLimit tokens/day — chat 3–7 tok, Coder 12–22 tok.") else n
         }
         return remoteMapped + defaults
     }
@@ -412,7 +415,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                 } else if (remote != null) {
                     _notifications.value = _notifications.value.map { n ->
                         if (n.id == 2 && n.remoteId == null) {
-                            n.copy(message = "${remote.dailyLimit} tokens/day — chat 2–6 tok, Coder 10–18 tok.")
+                            n.copy(message = "${remote.dailyLimit} tokens/day — chat 3–7 tok, Coder 12–22 tok.")
                         } else {
                             n
                         }
@@ -669,13 +672,14 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
         val mode = _aiChatMode.value
         val depth = AiResponseDepth.MEDIUM
 
-        viewModelScope.launch(Dispatchers.IO) {
+        activeChatJob?.cancel()
+        activeChatJob = viewModelScope.launch(Dispatchers.IO) {
             val userHash = MessageDigest.getInstance("SHA-256")
                 .digest("rojkit:${user.uid}".toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(Locale.US, it) }
                 .take(24)
             _chatError.value = null
-            _chatStatusText.value = "✍️ Completing response..."
+            _chatStatusText.value = "Completing response..."
             _liveChatProgress.value = LiveChatProgress(
                 phase = com.example.data.LivePhase.WRITING,
                 statusText = "Completing response..."
@@ -684,7 +688,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
             var reservedLocally = false
             try {
                 if (!chatRepo.usesServerProxy) {
-                    val reserveResult = userCloudRepo.reserveChatMessage(user, dateKey, dailyChatLimit, tokenCost = 3)
+                    val reserveResult = userCloudRepo.reserveChatMessage(user, dateKey, dailyChatLimit, tokenCost = 4)
                     val allowed = reserveResult.getOrElse {
                         _chatError.value = "AI model is busy right now. Please try again later."
                         return@launch
@@ -730,7 +734,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                         _chatMessages.value = _chatMessages.value.map { msg ->
                             if (msg.id == targetMsg.id && msg.isStreaming) msg.copy(isStreaming = false) else msg
                         }
-                        applyChatError(result, user.uid, dateKey, reservedLocally, tokenCost = 3)
+                        applyChatError(result, user.uid, dateKey, reservedLocally, tokenCost = 4)
                     }
                 }
             } catch (e: CancellationException) {
@@ -738,7 +742,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: Exception) {
                 Log.w("RojKitVM", "Unexpected continue error", e)
                 if (reservedLocally) {
-                    try { userCloudRepo.refundChatMessage(user.uid, dateKey, tokenCost = 3) } catch (_: Exception) {}
+                    try { userCloudRepo.refundChatMessage(user.uid, dateKey, tokenCost = 4) } catch (_: Exception) {}
                 }
                 _chatError.value = "Something went wrong. Please check your connection and try again."
             } finally {
@@ -750,6 +754,17 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
                 _chatSending.value = false
             }
         }
+    }
+
+    fun stopChatGeneration() {
+        activeChatJob?.cancel()
+        activeChatJob = null
+        _chatMessages.value = _chatMessages.value.map { msg ->
+            if (msg.isStreaming) msg.copy(isStreaming = false) else msg
+        }
+        _liveChatProgress.value = LiveChatProgress()
+        _chatStatusText.value = null
+        _chatSending.value = false
     }
 
     private fun executeChatTurn(
@@ -769,7 +784,8 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
         val depth = _aiResponseDepth.value
         val searchPref = if (forceWebSearch) WebSearchPreference.ALWAYS_ON else _webSearchPreference.value
 
-        viewModelScope.launch(Dispatchers.IO) {
+        activeChatJob?.cancel()
+        activeChatJob = viewModelScope.launch(Dispatchers.IO) {
             val userHash = MessageDigest.getInstance("SHA-256")
                 .digest("rojkit:${user.uid}".toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(Locale.US, it) }
@@ -982,6 +998,7 @@ class RojKitViewModel(application: Application) : AndroidViewModel(application) 
         userCloudRepo.deleteAccountData(uid)
 
     fun clearChat() {
+        stopChatGeneration()
         readAloudService.stop()
         _chatError.value = null
         _chatStatusText.value = null

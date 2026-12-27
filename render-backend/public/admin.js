@@ -135,7 +135,7 @@
       grid.appendChild(card);
     }
 
-    $("dailyLimitInput").value = cfg.dailyLimit ?? 100;
+    $("dailyLimitInput").value = cfg.dailyLimit ?? 50;
     $("maxCharsInput").value = cfg.maxPromptChars ?? 4000;
     $("maintenanceInput").checked = Boolean(cfg.maintenanceMode);
     if ($("oneAccountPerDeviceInput")) {

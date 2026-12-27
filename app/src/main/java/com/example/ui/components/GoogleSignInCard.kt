@@ -187,7 +187,7 @@ fun GoogleSignInButton(
 
 @Composable
 fun ChatAuthGateScreen(
-    dailyChatLimit: Int = 100,
+    dailyChatLimit: Int = 50,
     boundEmailMasked: String = "",
     onBack: () -> Unit,
     onSignedIn: (FirebaseUser) -> Unit
@@ -265,7 +265,7 @@ fun ChatAuthGateScreen(
                 modifier = Modifier.padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                BenefitRow(icon = Icons.Rounded.CheckCircle, text = "$dailyChatLimit tokens/day (2–8 tok chat • 10–18 tok Coder)")
+                BenefitRow(icon = Icons.Rounded.CheckCircle, text = "$dailyChatLimit tokens/day (3–9 tok chat • 12–22 tok Coder)")
                 BenefitRow(
                     icon = Icons.Rounded.CheckCircle,
                     text = if (boundEmailMasked.isNotBlank()) {

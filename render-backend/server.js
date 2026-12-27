@@ -371,9 +371,9 @@ function createDefaultProviders() {
 
 function createDefaultStore() {
   return {
-    version: 10,
+    version: 11,
     settings: {
-      dailyLimit: 100,
+      dailyLimit: 50,
       maxPromptChars: 4000,
       maintenanceMode: false,
       announcementEnabled: false,
@@ -487,15 +487,23 @@ function normalizeLoadedStore(parsed) {
     mergedImgSettings.limitPerAccount = 5;
   }
   if (Number(safeParsed.version || 0) < 10) {
-    if (Number(mergedSettings.dailyLimit) === 25) {
-      mergedSettings.dailyLimit = 100;
-    }
     if (mergedSettings.dailyLimitMessage === "Daily limit reached. Please try again after the reset.") {
       mergedSettings.dailyLimitMessage = DEFAULT_LIMIT_MESSAGE;
     }
   }
+  if (Number(safeParsed.version || 0) < 11) {
+    if (Number(mergedSettings.dailyLimit) === 25 || Number(mergedSettings.dailyLimit) === 100) {
+      mergedSettings.dailyLimit = 50;
+    }
+    providers = providers.map((p) => {
+      if (p && p.id === "cloudflare-workers-ai" && (Number(p.maxTokens) || 0) < 2400) {
+        return { ...p, maxTokens: 2400 };
+      }
+      return p;
+    });
+  }
   return {
-    version: 10,
+    version: 11,
     settings: mergedSettings,
     providers,
     imgGenSettings: mergedImgSettings,
@@ -1946,8 +1954,8 @@ async function callProviderStreamWithKey(provider, apiKey, context, callbacks = 
   }
 
   const startedAt = Date.now();
-  const totalBudget = Math.max(6000, Math.min(90000, Number(timeoutOverrideMs) || Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS));
-  const ttfbTimeoutMs = Math.min(18000, totalBudget);
+  const totalBudget = Math.max(6000, Math.min(95000, Number(timeoutOverrideMs) || Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS));
+  const ttfbTimeoutMs = Math.min(12000, totalBudget);
   const controller = new AbortController();
   let gotFirstChunk = false;
   let idleTimer = setTimeout(() => controller.abort(), ttfbTimeoutMs);
@@ -1961,7 +1969,7 @@ async function callProviderStreamWithKey(provider, apiKey, context, callbacks = 
   const bumpIdleTimer = () => {
     gotFirstChunk = true;
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => controller.abort(), 25000);
+    idleTimer = setTimeout(() => controller.abort(), 30000);
   };
 
   try {
@@ -2052,6 +2060,21 @@ async function callProviderStreamWithKey(provider, apiKey, context, callbacks = 
     let visibleAccum = "";
     let finishReason = null;
 
+    const finalizeStreamChunkLoop = () => {
+      sseBuffer += decoder.decode();
+      if (sseBuffer.trim().startsWith("data:")) {
+        const trailing = sseBuffer.trim().slice(5).trim();
+        if (trailing && trailing !== "[DONE]") {
+          try {
+            const parsed = JSON.parse(trailing);
+            const firstChoice = Array.isArray(parsed.choices) ? parsed.choices[0] : null;
+            const c = firstChoice?.delta?.content || firstChoice?.text || parsed.response || parsed?.result?.response || "";
+            if (c) processContentChunk(c);
+          } catch {}
+        }
+      }
+    };
+
     // Stateful splitter that routes <think>...</think> to onThinking and answer text to onDelta.
     let inThinkTag = false;
     const processContentChunk = (chunk) => {
@@ -2091,87 +2114,105 @@ async function callProviderStreamWithKey(provider, apiKey, context, callbacks = 
       }
     };
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      bumpIdleTimer();
-      sseBuffer += decoder.decode(value, { stream: true });
-      const lines = sseBuffer.split(/\r?\n/);
-      sseBuffer = lines.pop() || "";
-      for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line || !line.startsWith("data:")) continue;
-        const payload = line.slice(5).trim();
-        if (!payload || payload === "[DONE]") continue;
-        try {
-          const parsed = JSON.parse(payload);
-          const firstChoice = Array.isArray(parsed.choices) ? parsed.choices[0] : null;
-          if (firstChoice) {
-            if (typeof firstChoice.finish_reason === "string" && firstChoice.finish_reason) {
-              finishReason = firstChoice.finish_reason;
-            }
-            const deltaObj = firstChoice.delta || {};
-            const reasoningDelta =
-              (typeof deltaObj.reasoning_content === "string" && deltaObj.reasoning_content) ||
-              (typeof deltaObj.reasoning === "string" && deltaObj.reasoning) ||
-              "";
-            if (reasoningDelta) {
-              onThinking(reasoningDelta);
-            }
-            const contentDelta =
-              (typeof deltaObj.content === "string" && deltaObj.content) ||
-              (typeof firstChoice.text === "string" && firstChoice.text) ||
-              "";
-            if (contentDelta) {
-              processContentChunk(contentDelta);
-            }
-          } else {
-            const cfDelta =
-              (typeof parsed.response === "string" && parsed.response) ||
-              (typeof parsed?.result?.response === "string" && parsed.result.response) ||
-              "";
-            if (cfDelta) {
-              processContentChunk(cfDelta);
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) {
+            finalizeStreamChunkLoop();
+            break;
+          }
+          bumpIdleTimer();
+          sseBuffer += decoder.decode(value, { stream: true });
+          const lines = sseBuffer.split(/\r?\n/);
+          sseBuffer = lines.pop() || "";
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line || !line.startsWith("data:")) continue;
+            const payload = line.slice(5).trim();
+            if (!payload || payload === "[DONE]") continue;
+            try {
+              const parsed = JSON.parse(payload);
+              const firstChoice = Array.isArray(parsed.choices) ? parsed.choices[0] : null;
+              if (firstChoice) {
+                if (typeof firstChoice.finish_reason === "string" && firstChoice.finish_reason) {
+                  finishReason = firstChoice.finish_reason;
+                }
+                const deltaObj = firstChoice.delta || {};
+                const reasoningDelta =
+                  (typeof deltaObj.reasoning_content === "string" && deltaObj.reasoning_content) ||
+                  (typeof deltaObj.reasoning === "string" && deltaObj.reasoning) ||
+                  "";
+                if (reasoningDelta) {
+                  onThinking(reasoningDelta);
+                }
+                const contentDelta =
+                  (typeof deltaObj.content === "string" && deltaObj.content) ||
+                  (typeof firstChoice.text === "string" && firstChoice.text) ||
+                  "";
+                if (contentDelta) {
+                  processContentChunk(contentDelta);
+                }
+              } else {
+                const cfDelta =
+                  (typeof parsed.response === "string" && parsed.response) ||
+                  (typeof parsed?.result?.response === "string" && parsed.result.response) ||
+                  "";
+                if (cfDelta) {
+                  processContentChunk(cfDelta);
+                }
+              }
+            } catch {
+              // Ignore malformed keep-alive/partial SSE frames
             }
           }
-        } catch {
-          // Ignore malformed keep-alive/partial SSE frames
         }
+      } catch (readErr) {
+        const partial = visibleAccum.trim() || stripThinkTags(rawAccum.join(""));
+        if (partial && partial.length >= 1 && !(externalSignal && externalSignal.aborted) && !isUpstreamErrorReply(partial)) {
+          return {
+            ok: true,
+            status: 200,
+            latencyMs: Date.now() - startedAt,
+            reply: partial,
+            finishReason: "length",
+            partialRecovered: true,
+          };
+        }
+        throw readErr;
+      }
+
+      const latencyMs = Date.now() - startedAt;
+      const finalReply = visibleAccum.trim() || stripThinkTags(rawAccum.join(""));
+      if (!finalReply) {
+        return { ok: false, status: 200, latencyMs, error: "Empty stream response" };
+      }
+      if (isUpstreamErrorReply(finalReply)) {
+        return {
+          ok: false,
+          status: 502,
+          panelError: true,
+          latencyMs,
+          error: `Upstream panel error: ${finalReply.slice(0, 90)}`,
+        };
+      }
+      return {
+        ok: true,
+        status: response.status,
+        latencyMs,
+        reply: finalReply,
+        finishReason,
+      };
+    } catch (err) {
+      const latencyMs = Date.now() - startedAt;
+      const reason = err.name === "AbortError" ? (gotFirstChunk ? "Stream timeout" : "Slow response timeout") : err.message || "Network error";
+      return { ok: false, status: 0, latencyMs, error: String(reason).slice(0, 140), streamedAny: false };
+    } finally {
+      clearTimeout(idleTimer);
+      clearTimeout(maxWallTimer);
+      if (externalSignal) {
+        externalSignal.removeEventListener("abort", onExternalAbort);
       }
     }
-
-    const latencyMs = Date.now() - startedAt;
-    const finalReply = visibleAccum.trim() || stripThinkTags(rawAccum.join(""));
-    if (!finalReply) {
-      return { ok: false, status: 200, latencyMs, error: "Empty stream response" };
-    }
-    if (isUpstreamErrorReply(finalReply)) {
-      return {
-        ok: false,
-        status: 502,
-        panelError: true,
-        latencyMs,
-        error: `Upstream panel error: ${finalReply.slice(0, 90)}`,
-      };
-    }
-    return {
-      ok: true,
-      status: response.status,
-      latencyMs,
-      reply: finalReply,
-      finishReason,
-    };
-  } catch (err) {
-    const latencyMs = Date.now() - startedAt;
-    const reason = err.name === "AbortError" ? (gotFirstChunk ? "Stream timeout" : "Slow response timeout") : err.message || "Network error";
-    return { ok: false, status: 0, latencyMs, error: String(reason).slice(0, 140), streamedAny: false };
-  } finally {
-    clearTimeout(idleTimer);
-    clearTimeout(maxWallTimer);
-    if (externalSignal) {
-      externalSignal.removeEventListener("abort", onExternalAbort);
-    }
-  }
 }
 
 async function callProvider(provider, context, streamCallbacks = null) {
@@ -3019,7 +3060,7 @@ app.get("/admin", (_req, res) => {
 app.get("/api/config", (_req, res) => {
   const latestNotif = Array.isArray(store.notifications) && store.notifications.length > 0 ? store.notifications[0] : null;
   res.set("Cache-Control", "no-store").json({
-    dailyLimit: Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 100)),
+    dailyLimit: Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 50)),
     quotaUnit: "tokens",
     maxPromptChars: Number(store.settings.maxPromptChars) || 4000,
     maintenanceMode: Boolean(store.settings.maintenanceMode),
@@ -3072,7 +3113,7 @@ app.post("/api/auth/bind-device", requireFirebaseUser, (req, res) => {
     });
   }
   saveStoreImmediate(store);
-  const dailyLimit = Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 100));
+  const dailyLimit = Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 50));
   return res.json({
     ok: true,
     deviceId: bind.deviceId,
@@ -3229,7 +3270,7 @@ app.post("/api/image-gen", requireFirebaseUser, async (req, res) => {
 app.get("/api/chat/status", requireFirebaseUser, (req, res) => {
   const authUser = req.firebaseUser;
   const maxChars = Math.max(100, Math.min(8000, Number(store.settings.maxPromptChars) || 4000));
-  const dailyLimit = Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 100));
+  const dailyLimit = Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 50));
   const userRecord = getOrCreateUser(authUser);
   if (userRecord.banned) {
     return res.status(403).json({ error: "Your account has been restricted.", code: "BANNED" });
@@ -3265,20 +3306,20 @@ function estimateRequestTokenCost({
   isAutoContinue,
 }) {
   if (isAutoContinue) return 0;
-  if (isContinuation) return 3;
+  if (isContinuation) return 4;
   const len = String(prompt || "").trim().length;
   if (isCoderMode) {
-    let cost = len > 900 ? 16 : isLowDepth ? 10 : 14;
+    let cost = len > 900 ? 20 : isLowDepth ? 12 : 16;
     if (webSearchRequested) cost += 2;
-    return Math.max(10, Math.min(18, cost));
+    return Math.max(12, Math.min(22, cost));
   }
-  let cost = len <= 120 ? 2 : len <= 500 ? 4 : len <= 1200 ? 6 : 8;
+  let cost = len <= 120 ? 3 : len <= 500 ? 5 : len <= 1200 ? 7 : 9;
   if (webSearchRequested) {
     cost += 2;
   } else if (simpleShort && len <= 120) {
-    cost = 2;
+    cost = 3;
   }
-  return Math.max(2, Math.min(10, cost));
+  return Math.max(3, Math.min(11, cost));
 }
 
 function calculateOutputExtraTokens(replyText, { isContinuation, isAutoContinue }) {
@@ -3297,7 +3338,7 @@ function calculateOutputExtraTokens(replyText, { isContinuation, isAutoContinue 
 function prepareChatSession(req, res) {
   const authUser = req.firebaseUser;
   const maxChars = Math.max(100, Math.min(8000, Number(store.settings.maxPromptChars) || 4000));
-  const dailyLimit = Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 100));
+  const dailyLimit = Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 50));
   const busyMessage = store.settings.busyMessage || DEFAULT_BUSY_MESSAGE;
 
   const rawPrompt = typeof req.body?.prompt === "string" ? req.body.prompt : "";
@@ -3423,10 +3464,10 @@ function prepareChatSession(req, res) {
     return null;
   }
 
-  const defaultTokens = isCoderMode ? 2400 : simpleShort ? 560 : 1024;
+  const defaultTokens = isCoderMode ? 3200 : simpleShort ? 900 : 1800;
   const rawMaxTok = Number(req.body?.maxTokens);
   const requestedMaxTokens = Number.isFinite(rawMaxTok) && rawMaxTok > 0
-    ? Math.min(4096, Math.max(128, rawMaxTok))
+    ? Math.min(8192, Math.max(256, rawMaxTok))
     : defaultTokens;
 
   return {
@@ -3586,9 +3627,30 @@ app.post("/api/chat/stream", requireFirebaseUser, async (req, res) => {
   let streamFinished = false;
   let clientClosed = false;
   const clientAbortController = new AbortController();
+  let heartbeatTimer = null;
+  const stopHeartbeat = () => {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+  };
+  heartbeatTimer = setInterval(() => {
+    if (clientClosed || streamFinished || res.writableEnded) {
+      stopHeartbeat();
+      return;
+    }
+    try {
+      res.write(`: keepalive\n\n`);
+      if (typeof res.flush === "function") res.flush();
+    } catch {
+      clientClosed = true;
+      stopHeartbeat();
+    }
+  }, 5000);
   res.on("close", () => {
     if (!streamFinished) {
       clientClosed = true;
+      stopHeartbeat();
       clientAbortController.abort();
     }
   });
@@ -3600,6 +3662,7 @@ app.post("/api/chat/stream", requireFirebaseUser, async (req, res) => {
       if (typeof res.flush === "function") res.flush();
     } catch {
       clientClosed = true;
+      stopHeartbeat();
     }
   };
 
@@ -3628,6 +3691,7 @@ app.post("/api/chat/stream", requireFirebaseUser, async (req, res) => {
       resetsAtUtc: nextUtcMidnightIso(),
     });
     streamFinished = true;
+    stopHeartbeat();
     return res.end();
   }
 
@@ -3753,6 +3817,7 @@ app.post("/api/chat/stream", requireFirebaseUser, async (req, res) => {
         resetsAtUtc: nextUtcMidnightIso(),
       });
       streamFinished = true;
+      stopHeartbeat();
       return res.end();
     }
 
@@ -3781,6 +3846,7 @@ app.post("/api/chat/stream", requireFirebaseUser, async (req, res) => {
     serverEpochMs: Date.now(),
   });
   streamFinished = true;
+  stopHeartbeat();
   return res.end();
 });
 
@@ -4226,7 +4292,7 @@ app.get("/api/admin/users", requireAdmin, (req, res) => {
         email: u.email || "",
         name: u.name || "",
         usedToday: u.chatDateKey === today ? Number(u.chatCountToday) || 0 : 0,
-        dailyLimit: Number(store.settings.dailyLimit) || 100,
+        dailyLimit: Number(store.settings.dailyLimit) || 50,
         totalMessages: Number(u.totalMessages) || 0,
         imgUsed: img.used,
         imgLimit: img.limit,

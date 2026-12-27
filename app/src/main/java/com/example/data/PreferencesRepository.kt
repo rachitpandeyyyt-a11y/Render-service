@@ -231,7 +231,7 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun recordChatMessageForDate(dateKey: String, dailyLimit: Int = 100, tokenCost: Int = 1): Boolean {
+    suspend fun recordChatMessageForDate(dateKey: String, dailyLimit: Int = 50, tokenCost: Int = 1): Boolean {
         var allowed = false
         val charge = tokenCost.coerceIn(1, 25)
         val nowElapsed = SystemClock.elapsedRealtime()

@@ -261,7 +261,7 @@ class UserCloudRepository(
     suspend fun reserveChatMessage(
         user: FirebaseUser,
         todayDateKey: String,
-        dailyLimit: Int = 100,
+        dailyLimit: Int = 50,
         tokenCost: Int = 1
     ): Result<Boolean> {
         val uid = user.uid

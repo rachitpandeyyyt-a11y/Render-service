@@ -97,13 +97,21 @@ import com.example.ui.theme.CatAmberFg
 import com.example.ui.theme.CatRedBg
 import com.example.ui.theme.CatRedFg
 import com.example.ui.theme.LocalIsDarkTheme
-import com.example.ui.theme.RojIndigo
 import com.example.ui.theme.RojPurple
 import com.example.ui.theme.RojPurpleLight
 import com.example.ui.theme.RojPurpleSoft
 import com.example.ui.theme.softTint
+import kotlin.math.roundToInt
 
-private val ChatAccentBrush = Brush.linearGradient(listOf(RojPurple, RojIndigo))
+private val ChatGptEmerald = Color(0xFF10A37F)
+private val ChatGptEmeraldDeep = Color(0xFF0D8A6B)
+private val ChatGptBadgeBrush = Brush.linearGradient(listOf(ChatGptEmerald, ChatGptEmeraldDeep))
+
+private fun estimateLiveOutputTokens(text: String): Int {
+    val clean = text.trim()
+    if (clean.isEmpty()) return 0
+    return (clean.length / 3.8).roundToInt().coerceAtLeast(1)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -130,6 +138,7 @@ fun AiChatScreen(
     onDismissReadAloudError: () -> Unit = {},
     onBack: () -> Unit,
     onSendMessage: (String) -> Unit,
+    onStopGeneration: () -> Unit = {},
     onContinueMessage: (Long) -> Unit = {},
     onRegenerateLast: () -> Unit = {},
     onClearChat: () -> Unit,
@@ -148,27 +157,40 @@ fun AiChatScreen(
     var showClearConfirm by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
+    val canvasColor = if (isDark) Color(0xFF141518) else Color(0xFFFFFFFF)
+    val composerColor = if (isDark) Color(0xFF212328) else Color(0xFFF4F4F5)
+    val userBubbleColor = if (isDark) Color(0xFF2B2E35) else Color(0xFFF4F4F5)
+    val userBubbleText = if (isDark) Color(0xFFF3F4F6) else Color(0xFF111827)
+    val surfaceBorder = if (isDark) Color(0xFF31343D) else Color(0xFFE5E7EB)
+    val pillBg = if (isDark) Color(0xFF1E2025) else Color(0xFFF7F7F8)
+    val primaryActionBg = if (isDark) Color(0xFFF9FAFB) else Color(0xFF111827)
+    val primaryActionFg = if (isDark) Color(0xFF111827) else Color(0xFFFFFFFF)
+
     val conversationMessages = remember(messages) {
         messages.filter { it.id != 1L }
     }
     val lastAssistantId = remember(conversationMessages) {
         conversationMessages.lastOrNull { !it.isUser }?.id
     }
-    val hasActiveStreamingMsg = remember(conversationMessages) {
-        conversationMessages.any { !it.isUser && it.isStreaming }
+    val streamingMsg = remember(conversationMessages) {
+        conversationMessages.lastOrNull { !it.isUser && it.isStreaming }
+    }
+    val hasActiveStreamingMsg = streamingMsg != null
+    val liveStreamingTokens = remember(streamingMsg?.text) {
+        streamingMsg?.text?.let { estimateLiveOutputTokens(it) } ?: 0
     }
     val limitReached = remainingToday <= 0
 
     if (showClearConfirm) {
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
-            title = { Text("Clear conversation?") },
-            text = { Text("This clears your current messages on screen.") },
+            title = { Text("Start a new chat?") },
+            text = { Text("This clears the current messages on your screen.") },
             confirmButton = {
                 TextButton(onClick = {
                     showClearConfirm = false
                     onClearChat()
-                }) { Text("Clear", color = CatRedFg) }
+                }) { Text("New Chat", color = CatRedFg) }
             },
             dismissButton = {
                 TextButton(onClick = { showClearConfirm = false }) { Text("Cancel") }
@@ -258,14 +280,14 @@ fun AiChatScreen(
         if (selectedMode == AiChatMode.CODER) {
             listOf(
                 StarterPrompt("Compact HTML Notepad", "Build a clean notepad app in single-file HTML/CSS/JS", AiChatMode.CODER, AiResponseDepth.LOW),
-                StarterPrompt("Full HTML Calculator", "Build a modern scientific calculator in single-file HTML/CSS/JS", AiChatMode.CODER, AiResponseDepth.MEDIUM),
-                StarterPrompt("Kotlin Flow API", "Write a clean Kotlin Coroutines Flow retry example", AiChatMode.CODER, AiResponseDepth.LOW)
+                StarterPrompt("Scientific Calculator", "Build a modern scientific calculator in single-file HTML/CSS/JS", AiChatMode.CODER, AiResponseDepth.MEDIUM),
+                StarterPrompt("Kotlin Flow Retry", "Write a clean Kotlin Coroutines Flow retry example", AiChatMode.CODER, AiResponseDepth.LOW)
             )
         } else {
             listOf(
                 StarterPrompt("Today's Top News", "Today's top India & world news headlines", AiChatMode.GENERAL, AiResponseDepth.LOW),
                 StarterPrompt("Taaza Khabar Hindi", "Aaj ki taaza khabar short mein batao", AiChatMode.GENERAL, AiResponseDepth.LOW),
-                StarterPrompt("Deep Comparison", "Explain Android Compose vs XML with pros and cons in detail", AiChatMode.GENERAL, AiResponseDepth.MEDIUM)
+                StarterPrompt("Compose vs XML", "Explain Android Compose vs XML with pros and cons in detail", AiChatMode.GENERAL, AiResponseDepth.MEDIUM)
             )
         }
     }
@@ -273,13 +295,13 @@ fun AiChatScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(canvasColor)
             .navigationBarsPadding()
             .imePadding()
     ) {
-        // Clean Minimal Header Bar
+        // ChatGPT-style Clean Header
         Surface(
-            color = MaterialTheme.colorScheme.background,
+            color = canvasColor,
             tonalElevation = 0.dp
         ) {
             Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
@@ -305,27 +327,70 @@ fun AiChatScreen(
                             .weight(1f)
                             .padding(start = 2.dp)
                     ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "RojKit",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (selectedMode == AiChatMode.CODER) {
+                                    softTint(RojPurple, RojPurpleSoft)
+                                } else {
+                                    ChatGptEmerald.copy(alpha = 0.14f)
+                                }
+                            ) {
+                                Text(
+                                    text = if (selectedMode == AiChatMode.CODER) "Coder" else "Chat",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = if (selectedMode == AiChatMode.CODER) {
+                                        if (isDark) RojPurpleLight else RojPurple
+                                    } else {
+                                        ChatGptEmerald
+                                    },
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
+                        // Live daily token meter
+                        val tokenMeterText = when {
+                            isSending && liveStreamingTokens > 0 ->
+                                "Live • ~$liveStreamingTokens gen • $remainingToday/$dailyLimit tok left"
+                            limitReached -> "Limit reached ($usedToday/$dailyLimit tok) • $resetLabel"
+                            else -> "$remainingToday / $dailyLimit tokens left • $usedToday used"
+                        }
                         Text(
-                            text = "RojKit AI",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 16.5.sp,
-                                fontWeight = FontWeight.SemiBold
+                            text = tokenMeterText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                fontWeight = if (isSending) FontWeight.SemiBold else FontWeight.Normal
                             ),
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = if (limitReached) "Token limit reached" else "$remainingToday of $dailyLimit tokens left",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                            color = if (limitReached) CatRedFg else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
+                            color = when {
+                                limitReached -> CatRedFg
+                                isSending -> ChatGptEmerald
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        color = pillBg,
+                        border = BorderStroke(1.dp, surfaceBorder),
                         onClick = onCycleReadAloudVoice,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
@@ -334,12 +399,12 @@ fun AiChatScreen(
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = AppIcons.RecordVoiceOver,
                                 contentDescription = "Switch voice",
-                                tint = if (isDark) RojPurpleLight else RojPurple,
+                                tint = ChatGptEmerald,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
@@ -356,14 +421,14 @@ fun AiChatScreen(
                     ) {
                         Icon(
                             imageVector = AppIcons.DeleteOutline,
-                            contentDescription = "Clear chat",
+                            contentDescription = "New chat",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                 }
 
-                // Clean Monochrome Segmented Switchers (No emoji clutter)
+                // Sleek Mode & Depth Switchers
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -377,6 +442,8 @@ fun AiChatScreen(
                         onSelect = onSelectMode,
                         tagPrefix = "chat_mode",
                         labelFor = { it.label },
+                        pillBg = pillBg,
+                        borderColor = surfaceBorder,
                         isDark = isDark
                     )
                     SegmentedPillGroup(
@@ -385,14 +452,16 @@ fun AiChatScreen(
                         onSelect = onSelectDepth,
                         tagPrefix = "chat_depth",
                         labelFor = { it.label },
+                        pillBg = pillBg,
+                        borderColor = surfaceBorder,
                         isDark = isDark
                     )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(color = surfaceBorder)
             }
         }
 
-        // Subtle status banners
+        // Status / error banners
         ChatNoticeBanner(
             text = readAloudState.errorMessage,
             fg = CatAmberFg,
@@ -412,7 +481,7 @@ fun AiChatScreen(
             onDismiss = onDismissError
         )
 
-        // Conversation Feed OR Clean Hero Empty State
+        // ChatGPT Home Empty State OR Message Stream
         if (conversationMessages.isEmpty() && !isSending) {
             Box(
                 modifier = Modifier
@@ -431,51 +500,58 @@ fun AiChatScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(50.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (isDark) Color(0xFF1D2233) else RojPurpleSoft),
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(ChatGptBadgeBrush),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = if (selectedMode == AiChatMode.CODER) AppIcons.Code else AppIcons.AutoAwesome,
                             contentDescription = null,
-                            tint = if (isDark) RojPurpleLight else RojPurple,
-                            modifier = Modifier.size(24.dp)
+                            tint = Color.White,
+                            modifier = Modifier.size(25.dp)
                         )
                     }
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Text(
-                            text = if (selectedMode == AiChatMode.CODER) "Coder Studio" else "What can I help with?",
+                            text = if (selectedMode == AiChatMode.CODER) "What are we building?" else "What can I help with?",
                             style = MaterialTheme.typography.headlineSmall.copy(
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 23.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 letterSpacing = (-0.4).sp
                             ),
                             color = MaterialTheme.colorScheme.onBackground,
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "${selectedMode.label} mode  •  ${selectedDepth.label} depth",
+                            text = "$remainingToday/$dailyLimit tokens today  •  Chat 3–9 tok  •  Coder 12–22 tok",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
                     }
 
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(2.dp))
 
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         starterPrompts.forEach { starter ->
+                            val starterCost = remember(starter) {
+                                AiChatHelpers.estimateChatTokenCost(
+                                    prompt = starter.prompt,
+                                    mode = starter.mode,
+                                    depth = starter.depth
+                                )
+                            }
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shape = RoundedCornerShape(16.dp),
+                                color = pillBg,
+                                border = BorderStroke(1.dp, surfaceBorder),
                                 onClick = {
                                     if (!limitReached) {
                                         onSelectMode(starter.mode)
@@ -510,11 +586,17 @@ fun AiChatScreen(
                                         )
                                     }
                                     Spacer(Modifier.width(10.dp))
-                                    Text(
-                                        text = starter.depth.label,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                        color = if (starter.depth == AiResponseDepth.MEDIUM) CatAmberFg else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = ChatGptEmerald.copy(alpha = 0.12f)
+                                    ) {
+                                        Text(
+                                            text = "~$starterCost tok",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = ChatGptEmerald,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -528,10 +610,11 @@ fun AiChatScreen(
                     .weight(1f)
                     .fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
                 items(conversationMessages, key = { it.id }) { msg ->
                     if (msg.isUser) {
+                        // ChatGPT-style clean soft right-aligned user pill
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End
@@ -543,14 +626,15 @@ fun AiChatScreen(
                                     bottomStart = 20.dp,
                                     bottomEnd = 6.dp
                                 ),
-                                color = if (isDark) Color(0xFF252B3B) else Color(0xFF181C26),
+                                color = userBubbleColor,
+                                border = BorderStroke(0.5.dp, surfaceBorder),
                                 modifier = Modifier.widthIn(max = 310.dp)
                             ) {
                                 SelectionContainer {
                                     Text(
                                         text = msg.text,
                                         style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
-                                        color = Color.White,
+                                        color = userBubbleText,
                                         modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp)
                                     )
                                 }
@@ -560,6 +644,7 @@ fun AiChatScreen(
                         val isLastAssistant = msg.id == lastAssistantId
                         val isStreamingNow = msg.isStreaming
                         val mayBeIncomplete = !isStreamingNow && AiChatHelpers.looksIncompleteReply(msg.text)
+                        val msgOutTokens = remember(msg.text) { estimateLiveOutputTokens(msg.text) }
 
                         Column(
                             modifier = Modifier
@@ -567,23 +652,23 @@ fun AiChatScreen(
                                 .widthIn(max = 680.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            // Subtle editorial author header
+                            // ChatGPT assistant header with live token counter
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(20.dp)
+                                        .size(22.dp)
                                         .clip(CircleShape)
-                                        .background(ChatAccentBrush),
+                                        .background(ChatGptBadgeBrush),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         AppIcons.AutoAwesome,
                                         contentDescription = null,
                                         tint = Color.White,
-                                        modifier = Modifier.size(11.dp)
+                                        modifier = Modifier.size(12.dp)
                                     )
                                 }
                                 Text(
@@ -592,27 +677,22 @@ fun AiChatScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 if (isStreamingNow) {
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = softTint(RojPurple, RojPurpleSoft)
-                                    ) {
-                                        Text(
-                                            text = "Writing",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            ),
-                                            color = RojPurple,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                        )
-                                    }
+                                    LiveTokenBadge(
+                                        tokensCount = msgOutTokens,
+                                        isLive = true
+                                    )
+                                } else if (msgOutTokens > 0) {
+                                    LiveTokenBadge(
+                                        tokensCount = msgOutTokens,
+                                        isLive = false
+                                    )
                                 }
                             }
 
                             SelectionContainer {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     MarkdownMessageContent(
-                                        markdown = msg.text,
+                                        markdown = if (isStreamingNow) "${msg.text} ▋" else msg.text,
                                         textColor = MaterialTheme.colorScheme.onBackground,
                                         modifier = Modifier.fillMaxWidth()
                                     )
@@ -637,7 +717,7 @@ fun AiChatScreen(
                                             color = softTint(CatAmberFg, CatAmberBg)
                                         ) {
                                             Text(
-                                                text = "Cut short — tap Continue below to finish",
+                                                text = "Cut short — tap Continue below to finish seamlessly",
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                                 color = CatAmberFg,
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -709,7 +789,7 @@ fun AiChatScreen(
             }
         }
 
-        // Crisp Minimal Floating Composer
+        // ChatGPT Floating Bottom Composer Pill with Live Token Counter + Send / Stop
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -720,9 +800,9 @@ fun AiChatScreen(
                 modifier = Modifier
                     .widthIn(max = 680.dp)
                     .fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                shape = RoundedCornerShape(26.dp),
+                color = composerColor,
+                border = BorderStroke(1.dp, surfaceBorder),
                 tonalElevation = 0.dp
             ) {
                 Column(
@@ -740,9 +820,10 @@ fun AiChatScreen(
                             Text(
                                 text = when {
                                     limitReached -> "Daily token limit reached • $resetLabel"
+                                    isSending -> "Generating response..."
                                     webSearchPreference == WebSearchPreference.ALWAYS_ON -> "Ask with live web search..."
                                     selectedMode == AiChatMode.CODER && selectedDepth == AiResponseDepth.LOW ->
-                                        "Describe compact code to write..."
+                                        "Describe code to write..."
                                     selectedMode == AiChatMode.CODER ->
                                         "Describe full app or code to build..."
                                     else -> "Message RojKit AI..."
@@ -752,7 +833,7 @@ fun AiChatScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         },
-                        maxLines = 4,
+                        maxLines = 5,
                         colors = TextFieldDefaults.colors(
                             focusedContainerColor = Color.Transparent,
                             unfocusedContainerColor = Color.Transparent,
@@ -776,27 +857,28 @@ fun AiChatScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
+                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             val searchBg = when (webSearchPreference) {
-                                WebSearchPreference.ALWAYS_ON -> if (isDark) RojPurpleLight else Color(0xFF181C26)
-                                WebSearchPreference.AUTO -> MaterialTheme.colorScheme.surfaceVariant
+                                WebSearchPreference.ALWAYS_ON -> ChatGptEmerald
+                                WebSearchPreference.AUTO -> Color.Transparent
                                 WebSearchPreference.OFF -> Color.Transparent
                             }
                             val searchFg = when (webSearchPreference) {
-                                WebSearchPreference.ALWAYS_ON -> if (isDark) Color(0xFF0B0D12) else Color.White
+                                WebSearchPreference.ALWAYS_ON -> Color.White
                                 WebSearchPreference.AUTO -> MaterialTheme.colorScheme.onSurface
                                 WebSearchPreference.OFF -> MaterialTheme.colorScheme.onSurfaceVariant
                             }
                             val searchBorder = when (webSearchPreference) {
                                 WebSearchPreference.ALWAYS_ON -> Color.Transparent
-                                WebSearchPreference.AUTO -> MaterialTheme.colorScheme.outlineVariant
-                                WebSearchPreference.OFF -> MaterialTheme.colorScheme.outlineVariant
+                                WebSearchPreference.AUTO -> surfaceBorder
+                                WebSearchPreference.OFF -> surfaceBorder
                             }
                             val searchText = when (webSearchPreference) {
                                 WebSearchPreference.ALWAYS_ON -> "Web ON"
-                                WebSearchPreference.AUTO -> "Web Auto"
+                                WebSearchPreference.AUTO -> "Web"
                                 WebSearchPreference.OFF -> "Web Off"
                             }
                             Surface(
@@ -826,6 +908,7 @@ fun AiChatScreen(
                                     )
                                 }
                             }
+
                             val estimatedTok = if (draft.isNotBlank()) {
                                 AiChatHelpers.estimateChatTokenCost(
                                     prompt = draft,
@@ -834,32 +917,53 @@ fun AiChatScreen(
                                     webSearchRequested = webSearchPreference == WebSearchPreference.ALWAYS_ON
                                 )
                             } else 0
+                            val overQuota = estimatedTok > remainingToday && draft.isNotBlank()
+                            val liveFooterText = when {
+                                isSending && liveStreamingTokens > 0 ->
+                                    "Live ~$liveStreamingTokens tok • $remainingToday/$dailyLimit"
+                                isSending -> "Thinking • $remainingToday/$dailyLimit tok"
+                                draft.isNotEmpty() -> "~$estimatedTok tok • $remainingToday/$dailyLimit left"
+                                else -> "$remainingToday/$dailyLimit tok left"
+                            }
                             Text(
-                                text = if (draft.isNotEmpty()) "~${estimatedTok} tok • ${draft.length}/$maxChars" else "${selectedMode.label} • ${selectedDepth.label}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (draft.length >= maxChars) CatRedFg else MaterialTheme.colorScheme.onSurfaceVariant
+                                text = liveFooterText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (isSending || draft.isNotEmpty()) FontWeight.SemiBold else FontWeight.Normal
+                                ),
+                                color = when {
+                                    overQuota || draft.length >= maxChars || limitReached -> CatRedFg
+                                    isSending -> ChatGptEmerald
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
                         val canSend = draft.isNotBlank() && !limitReached && !isSending
+                        val actionEnabled = isSending || canSend
                         val sendContainerColor = when {
-                            canSend && isDark -> RojPurpleLight
-                            canSend -> Color(0xFF181C26)
-                            else -> MaterialTheme.colorScheme.surfaceVariant
+                            isSending -> primaryActionBg
+                            canSend -> primaryActionBg
+                            else -> surfaceBorder
                         }
                         val sendIconTint = when {
-                            canSend && isDark -> Color(0xFF0B0D12)
-                            canSend -> Color.White
+                            isSending -> primaryActionFg
+                            canSend -> primaryActionFg
                             else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                         }
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .clickable(enabled = canSend) {
-                                    val toSend = draft
-                                    draft = ""
-                                    onSendMessage(toSend)
+                                .clickable(enabled = actionEnabled) {
+                                    if (isSending) {
+                                        onStopGeneration()
+                                    } else {
+                                        val toSend = draft
+                                        draft = ""
+                                        onSendMessage(toSend)
+                                    }
                                 }
                                 .testTag("chat_send_button"),
                             contentAlignment = Alignment.Center
@@ -872,8 +976,8 @@ fun AiChatScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Send,
-                                    contentDescription = "Send",
+                                    imageVector = if (isSending) AppIcons.Stop else Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = if (isSending) "Stop generating" else "Send",
                                     tint = sendIconTint,
                                     modifier = Modifier.size(17.dp)
                                 )
@@ -882,6 +986,51 @@ fun AiChatScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LiveTokenBadge(
+    tokensCount: Int,
+    isLive: Boolean
+) {
+    val transition = rememberInfiniteTransition(label = "live_tok_pulse")
+    val dotAlpha by transition.animateFloat(
+        initialValue = 0.3f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 650),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "tok_dot_alpha"
+    )
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = if (isLive) ChatGptEmerald.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (isLive) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .alpha(dotAlpha)
+                        .clip(CircleShape)
+                        .background(ChatGptEmerald)
+                )
+            }
+            Text(
+                text = if (isLive) "Live • ~$tokensCount tok" else "~$tokensCount tok",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = if (isLive) ChatGptEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -900,11 +1049,14 @@ private fun <T> SegmentedPillGroup(
     onSelect: (T) -> Unit,
     tagPrefix: String,
     labelFor: (T) -> String,
+    pillBg: Color,
+    borderColor: Color,
     isDark: Boolean
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant
+        color = pillBg,
+        border = BorderStroke(0.5.dp, borderColor)
     ) {
         Row(
             modifier = Modifier.padding(3.dp),
@@ -919,7 +1071,7 @@ private fun <T> SegmentedPillGroup(
                     else -> option.toString().lowercase()
                 }
                 val thumbColor = when {
-                    isSelected && isDark -> Color(0xFF282E40)
+                    isSelected && isDark -> Color(0xFF2D3039)
                     isSelected -> Color.White
                     else -> Color.Transparent
                 }
@@ -931,7 +1083,7 @@ private fun <T> SegmentedPillGroup(
                 Surface(
                     shape = RoundedCornerShape(9.dp),
                     color = thumbColor,
-                    border = if (isSelected) BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline) else null,
+                    border = if (isSelected) BorderStroke(0.5.dp, borderColor) else null,
                     onClick = { onSelect(option) },
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -1018,13 +1170,13 @@ private fun AssistantActionBar(
             when {
                 isLoadingVoice -> {
                     CircularProgressIndicator(
-                        color = RojPurple,
+                        color = ChatGptEmerald,
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp
                     )
                 }
                 isPlayingVoice -> {
-                    Icon(AppIcons.Stop, contentDescription = "Stop reading", tint = RojPurple, modifier = Modifier.size(18.dp))
+                    Icon(AppIcons.Stop, contentDescription = "Stop reading", tint = ChatGptEmerald, modifier = Modifier.size(18.dp))
                 }
                 else -> {
                     Icon(AppIcons.VolumeUp, contentDescription = "Read aloud", tint = iconTint, modifier = Modifier.size(17.dp))
@@ -1035,7 +1187,7 @@ private fun AssistantActionBar(
             Icon(
                 if (isCopied) Icons.Rounded.Check else AppIcons.ContentCopy,
                 contentDescription = if (isCopied) "Copied" else "Copy reply",
-                tint = if (isCopied) RojPurple else iconTint,
+                tint = if (isCopied) ChatGptEmerald else iconTint,
                 modifier = Modifier.size(16.dp)
             )
         }
@@ -1045,7 +1197,7 @@ private fun AssistantActionBar(
         if ((mayBeIncomplete || isLastAssistant) && !limitReached && !isSending) {
             Surface(
                 shape = RoundedCornerShape(50),
-                color = if (mayBeIncomplete) RojPurple else softTint(RojPurple, RojPurpleSoft),
+                color = if (mayBeIncomplete) ChatGptEmerald else ChatGptEmerald.copy(alpha = 0.14f),
                 onClick = onContinue,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
@@ -1059,13 +1211,13 @@ private fun AssistantActionBar(
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
-                        tint = if (mayBeIncomplete) Color.White else RojPurple,
+                        tint = if (mayBeIncomplete) Color.White else ChatGptEmerald,
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
                         text = "Continue",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (mayBeIncomplete) Color.White else RojPurple,
+                        color = if (mayBeIncomplete) Color.White else ChatGptEmerald,
                         maxLines = 1
                     )
                 }
@@ -1107,11 +1259,11 @@ private fun WebSourcesSection(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Icon(AppIcons.Public, contentDescription = null, tint = RojPurple, modifier = Modifier.size(14.dp))
+                Icon(AppIcons.Public, contentDescription = null, tint = ChatGptEmerald, modifier = Modifier.size(14.dp))
                 Text(
                     text = "Sources (${sources.size})",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = RojPurple
+                    color = ChatGptEmerald
                 )
             }
             if (!searchQuery.isNullOrBlank()) {
@@ -1146,7 +1298,7 @@ private fun WebSourcesSection(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Surface(shape = CircleShape, color = RojPurple) {
+                            Surface(shape = CircleShape, color = ChatGptEmerald) {
                                 Text(
                                     text = "${src.index}",
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
@@ -1220,11 +1372,11 @@ private fun LiveAiActivityCard(
     val titleText = progress.statusText.ifBlank {
         fallbackStatus?.takeIf { it.isNotBlank() } ?: if (mode == AiChatMode.CODER) "Writing code..." else "Thinking..."
     }
-    val accent = if (isSearchPhase) CatAmberFg else RojPurple
+    val accent = if (isSearchPhase) CatAmberFg else ChatGptEmerald
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .widthIn(max = 680.dp)
@@ -1286,7 +1438,7 @@ private fun LiveAiActivityCard(
                                 Text(
                                     text = "[${src.index}]",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = RojPurple
+                                    color = ChatGptEmerald
                                 )
                                 Text(
                                     text = src.domain,
