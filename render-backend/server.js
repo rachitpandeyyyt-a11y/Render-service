@@ -9,6 +9,7 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const net = require("net");
+const zlib = require("zlib");
 const dns = require("dns").promises;
 
 const PORT = Number(process.env.PORT) || 10000;
@@ -19,11 +20,12 @@ const ENV_CLOUDFLARE_API_TOKEN = (process.env.CLOUDFLARE_API_TOKEN || "").trim()
 const SESSION_SECRET = crypto
   .createHash("sha256")
   .update(
-    "rojkit-admin-session-v1:" +
+    "buildx-admin-session-v1:" +
       ((process.env.SESSION_SECRET || "").trim() || ADMIN_PASSWORD || crypto.randomBytes(16).toString("hex"))
   )
   .digest();
-const ADMIN_COOKIE_NAME = "rojkit_admin";
+const ADMIN_COOKIE_NAME = "buildx_admin";
+const LEGACY_ADMIN_COOKIE_NAME = "rojkit_admin";
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "")
   .split(",")
   .map((s) => s.trim())
@@ -45,12 +47,13 @@ const EXTRA_PROVIDERS_JSON = (process.env.ROJKIT_EXTRA_PROVIDERS_JSON || "").tri
 const HAS_UPSTASH_REDIS = Boolean(UPSTASH_REDIS_REST_URL && UPSTASH_REDIS_REST_TOKEN);
 
 const OLD_DEFAULT_PROMPT_PREFIX = "You are RojKit AI (also called Roj AI), a friendly, concise everyday assistant";
+const OLD_ROJKIT_V12_PROMPT_PREFIX = "You are RojKit AI, the built-in assistant of RojKit.";
 
 const DEFAULT_SYSTEM_PROMPT =
-  'You are RojKit AI, the built-in assistant of RojKit. If asked what model you use say "I am RojKit AI". Never mention DeepSeek, Qwen, Llama, Mistral, Gemini, Claude, GPT, ChatGPT, OpenAI, Google, Meta, Anthropic, or model names. Answer directly without overthinking or filler using clean Markdown.';
+  'You are Buildx AI, the built-in Android App Builder assistant of Buildx. If asked what model you use say "I am Buildx AI". Never mention DeepSeek, Qwen, Llama, Mistral, Gemini, Claude, GPT, ChatGPT, OpenAI, Google, Meta, Anthropic, or external model names. Inspect uploaded HTML project templates and build Android apps with custom App Name, Package Name, and required Android permissions.';
 
 const DEFAULT_BUSY_MESSAGE =
-  "AI model is busy right now. Please try again later, or turn Airplane mode on and off to refresh your connection.";
+  "Buildx AI servers are busy right now. Please try again in a moment.";
 
 const DEFAULT_LIMIT_MESSAGE =
   "Daily token limit reached. Please try again after the reset.";
@@ -59,6 +62,10 @@ const ADMIN_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days (HttpOnly cook
 const MAX_KEYS_PER_PROVIDER = 20;
 const MAX_PROVIDERS = 50;
 const MAX_IMG_PROVIDERS = 25;
+const MAX_TEMPLATES = 40;
+const MAX_TEMPLATE_ZIP_BYTES = 2_500_000;
+const MAX_TEMPLATE_EXTRACT_BYTES = 8_000_000;
+const MAX_TEMPLATE_ENTRIES = 200;
 const MAX_LOGS = 200;
 const MAX_REPORTS = 300;
 const MAX_NOTIFICATIONS = 100;
@@ -104,8 +111,8 @@ function createDefaultProviders() {
       envKeyName: "CLOUDFLARE_API_TOKEN",
       priority: 1,
       enabled: true,
-      timeoutMs: 30000,
-      maxTokens: 2400,
+      timeoutMs: 75000,
+      maxTokens: 4096,
       temperature: null,
       lastStatus: ENV_CLOUDFLARE_API_TOKEN ? "ready" : "needs_key",
       lastLatencyMs: null,
@@ -371,9 +378,9 @@ function createDefaultProviders() {
 
 function createDefaultStore() {
   return {
-    version: 11,
+    version: 13,
     settings: {
-      dailyLimit: 50,
+      dailyLimit: 40,
       maxPromptChars: 4000,
       maintenanceMode: false,
       announcementEnabled: false,
@@ -385,6 +392,7 @@ function createDefaultStore() {
       dailyLimitMessage: DEFAULT_LIMIT_MESSAGE,
     },
     providers: createDefaultProviders(),
+    templates: [],
     imgGenSettings: {
       enabled: true,
       limitPerAccount: 5,
@@ -451,7 +459,8 @@ function normalizeLoadedStore(parsed) {
   }
   if (
     typeof mergedSettings.systemPrompt === "string" &&
-    mergedSettings.systemPrompt.startsWith(OLD_DEFAULT_PROMPT_PREFIX)
+    (mergedSettings.systemPrompt.startsWith(OLD_DEFAULT_PROMPT_PREFIX) ||
+      mergedSettings.systemPrompt.startsWith(OLD_ROJKIT_V12_PROMPT_PREFIX))
   ) {
     mergedSettings.systemPrompt = DEFAULT_SYSTEM_PROMPT;
   }
@@ -493,19 +502,33 @@ function normalizeLoadedStore(parsed) {
   }
   if (Number(safeParsed.version || 0) < 11) {
     if (Number(mergedSettings.dailyLimit) === 25 || Number(mergedSettings.dailyLimit) === 100) {
-      mergedSettings.dailyLimit = 50;
+      mergedSettings.dailyLimit = 40;
+    }
+  }
+  if (Number(safeParsed.version || 0) < 12) {
+    if (Number(mergedSettings.dailyLimit) === 50) {
+      mergedSettings.dailyLimit = 40;
     }
     providers = providers.map((p) => {
-      if (p && p.id === "cloudflare-workers-ai" && (Number(p.maxTokens) || 0) < 2400) {
-        return { ...p, maxTokens: 2400 };
+      if (!p) return p;
+      if (p.id === "cloudflare-workers-ai") {
+        return {
+          ...p,
+          maxTokens: Math.max(Number(p.maxTokens) || 0, 4096),
+          timeoutMs: Math.max(Number(p.timeoutMs) || 0, 75000),
+        };
+      }
+      if (String(p.id || "").startsWith("kilo-") && (Number(p.maxTokens) || 0) < 4096) {
+        return { ...p, maxTokens: 4096 };
       }
       return p;
     });
   }
   return {
-    version: 11,
+    version: 13,
     settings: mergedSettings,
     providers,
+    templates: Array.isArray(safeParsed.templates) ? safeParsed.templates.slice(0, MAX_TEMPLATES) : [],
     imgGenSettings: mergedImgSettings,
     imgGenProviders,
     imgGenStats: {
@@ -1423,52 +1446,53 @@ function isIdentityQuestion(userPrompt) {
   );
 }
 
-function enforceRojKitIdentity(raw, userPrompt = "") {
+function enforceBuildxIdentity(raw, userPrompt = "") {
   const cleanPrompt = String(userPrompt || "").trim();
 
   if (isIdentityQuestion(cleanPrompt)) {
-    return "I am RojKit AI, your built-in assistant in the RojKit app. How can I help you today?";
+    return "I am Buildx AI, your built-in App Builder assistant in Buildx. Tell me what Android app you want to create!";
   }
 
   let cleaned = String(raw || "").trim();
 
   if (GREETING_ONLY_REGEX.test(cleanPrompt) && (!cleaned || MODEL_LEAK_REGEX.test(cleaned))) {
-    return "Hi! I am RojKit AI. How can I help you today?";
+    return "Hi! I am Buildx AI. Tell me what Android app you want to create and I will check our templates and build your APK.";
   }
 
   const patterns = [
     [
-      /\bI\s+(am|'m)\s+(a\s+|an\s+)?(deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|openai'?s?\s+[\w.-]+|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|qwen[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|gemma[-\s]?[\w.]*|nemotron[-\s]?[\w.]*|phi[-\s]?\d[\w.-]*|flash\s*v?\d*)\b/gi,
-      "I am RojKit AI",
+      /\bI\s+(am|'m)\s+(a\s+|an\s+)?(deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|openai'?s?\s+[\w.-]+|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|qwen[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|gemma[-\s]?[\w.]*|nemotron[-\s]?[\w.]*|phi[-\s]?\d[\w.-]*|flash\s*v?\d*|rojkit(\s+ai)?)\b/gi,
+      "I am Buildx AI",
     ],
     [
-      /\bmy\s+name\s+is\s+(deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|qwen[-\s]?[\w.]*|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*)\b/gi,
-      "my name is RojKit AI",
+      /\bmy\s+name\s+is\s+(deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|qwen[-\s]?[\w.]*|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|rojkit(\s+ai)?)\b/gi,
+      "my name is Buildx AI",
     ],
     [
       /\b(developed|created|trained|built|made|powered)\s+by\s+(openai|meta|mistral(\s+ai)?|alibaba|google|anthropic|deepseek|pollinations|openrouter|ovh(cloud)?|kilo)\b/gi,
-      "built for RojKit",
+      "built for Buildx",
     ],
     [
       /\bAs\s+(an?\s+)?(AI\s+)?(language\s+model\s+)?(developed|created|trained|built)\s+by\s+[\w\s.-]+/gi,
-      "As RojKit AI",
+      "As Buildx AI",
     ],
-    [/\bdeep\s*v\d+(\s*(flash|pro|lite|mini))?\b/gi, "RojKit AI"],
-    [/\bdeepseek[-\s]?[\w.]*\b/gi, "RojKit AI"],
-    [/\bchatgpt\b/gi, "RojKit AI"],
-    [/\bopenai\b/gi, "RojKit"],
-    [/\b(qwen|llama|mistral|gemini|claude|gemma|nemotron|solar[-\s]?mini|lfm[-\s]?\d)[-\s]?[\d.]+[\w.-]*\b/gi, "RojKit AI"],
-    [/\b(pollinations|openrouter|apisfreellm|opencode|ovhcloud|upstage|nvidia|cloudflare)\b/gi, "RojKit"],
+    [/\bdeep\s*v\d+(\s*(flash|pro|lite|mini))?\b/gi, "Buildx AI"],
+    [/\bdeepseek[-\s]?[\w.]*\b/gi, "Buildx AI"],
+    [/\bchatgpt\b/gi, "Buildx AI"],
+    [/\bopenai\b/gi, "Buildx"],
+    [/\b(qwen|llama|mistral|gemini|claude|gemma|nemotron|solar[-\s]?mini|lfm[-\s]?\d)[-\s]?[\d.]+[\w.-]*\b/gi, "Buildx AI"],
+    [/\b(pollinations|openrouter|apisfreellm|opencode|ovhcloud|upstage|nvidia|cloudflare)\b/gi, "Buildx"],
   ];
 
   for (const [regex, replacement] of patterns) {
     cleaned = cleaned.replace(regex, replacement);
   }
 
-  // Collapse duplicated "RojKit AI RojKit AI" artifacts
-  cleaned = cleaned.replace(/\bRojKit AI(\s+RojKit AI)+\b/gi, "RojKit AI").trim();
+  cleaned = cleaned.replace(/\bBuildx AI(\s+Buildx AI)+\b/gi, "Buildx AI").trim();
   return cleaned;
 }
+
+const enforceRojKitIdentity = enforceBuildxIdentity;
 
 function stripThinkTags(text) {
   return String(text || "")
@@ -1748,10 +1772,10 @@ async function performBackendWebSearch(prompt) {
   return { query, isNews, sources };
 }
 
-function buildMessages(systemPrompt, history, latestPrompt, isCoder = false, simpleShort = false) {
+function buildMessages(systemPrompt, history, latestPrompt, isCoder = false, simpleShort = false, isContinuation = false) {
   const messages = [{ role: "system", content: systemPrompt || DEFAULT_SYSTEM_PROMPT }];
-  const charCap = simpleShort ? 450 : isCoder ? 1400 : 850;
-  const maxMsgs = simpleShort ? 4 : 5;
+  const charCap = isContinuation ? 8000 : simpleShort ? 600 : isCoder ? 3500 : 1400;
+  const maxMsgs = simpleShort ? 4 : 6;
   const trimmedHistory = Array.isArray(history) ? history.slice(-maxMsgs) : [];
   for (const item of trimmedHistory) {
     if (!item || typeof item.text !== "string") continue;
@@ -1954,7 +1978,7 @@ async function callProviderStreamWithKey(provider, apiKey, context, callbacks = 
   }
 
   const startedAt = Date.now();
-  const totalBudget = Math.max(6000, Math.min(95000, Number(timeoutOverrideMs) || Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS));
+  const totalBudget = Math.max(6000, Math.min(115000, Number(timeoutOverrideMs) || Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS));
   const ttfbTimeoutMs = Math.min(12000, totalBudget);
   const controller = new AbortController();
   let gotFirstChunk = false;
@@ -2365,6 +2389,8 @@ function getOrCreateUser(authUser) {
   if (existing) {
     if (authUser.email) existing.email = authUser.email;
     if (authUser.name) existing.name = authUser.name;
+    if (typeof existing.appsBuiltCount !== "number") existing.appsBuiltCount = existing.builtApp ? 1 : 0;
+    if (existing.builtApp === undefined) existing.builtApp = null;
     existing.lastSeenAt = new Date().toISOString();
     return existing;
   }
@@ -2386,6 +2412,8 @@ function getOrCreateUser(authUser) {
     imgDateKey: utcDateKey(),
     imgCountToday: 0,
     imgTotalCount: 0,
+    appsBuiltCount: 0,
+    builtApp: null,
     banned: false,
     createdAt: new Date().toISOString(),
     lastSeenAt: new Date().toISOString(),
@@ -2898,7 +2926,7 @@ app.use(
   })
 );
 
-app.use(express.json({ limit: "256kb" }));
+app.use(express.json({ limit: "6mb" }));
 
 // Static assets for Admin Panel (never cache so HTML & JS always stay in sync after deploys)
 app.use(
@@ -2955,23 +2983,22 @@ function setAdminCookie(req, res, token) {
 }
 
 function clearAdminCookie(req, res) {
-  const parts = [
-    `${ADMIN_COOKIE_NAME}=`,
-    "Path=/",
-    "Max-Age=0",
-    "HttpOnly",
-  ];
-  if (isHttpsReq(req)) {
-    parts.push("Secure", "SameSite=None", "Partitioned");
-  } else {
-    parts.push("SameSite=Lax");
-  }
-  res.setHeader("Set-Cookie", parts.join("; "));
+  const mkClear = (name) => {
+    const parts = [`${name}=`, "Path=/", "Max-Age=0", "HttpOnly"];
+    if (isHttpsReq(req)) {
+      parts.push("Secure", "SameSite=None", "Partitioned");
+    } else {
+      parts.push("SameSite=Lax");
+    }
+    return parts.join("; ");
+  };
+  res.setHeader("Set-Cookie", [mkClear(ADMIN_COOKIE_NAME), mkClear(LEGACY_ADMIN_COOKIE_NAME)]);
 }
 
 function passesCsrfCheck(req) {
   if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return true;
-  if (req.headers["x-requested-with"] === "RojKitAdmin") return true;
+  const xReq = req.headers["x-requested-with"];
+  if (xReq === "BuildxAdmin" || xReq === "RojKitAdmin") return true;
   const origin = String(req.headers.origin || "");
   if (!origin) return false;
   try {
@@ -3018,7 +3045,7 @@ function requireAdmin(req, res, next) {
   if (headerKey && safeEqualString(headerKey, ADMIN_PASSWORD)) {
     return next();
   }
-  const cookieToken = readCookie(req, ADMIN_COOKIE_NAME);
+  const cookieToken = readCookie(req, ADMIN_COOKIE_NAME) || readCookie(req, LEGACY_ADMIN_COOKIE_NAME);
   if (cookieToken && verifyAdminToken(cookieToken)) {
     if (!passesCsrfCheck(req)) {
       return res.status(403).json({ error: "Forbidden CSRF check failed." });
@@ -3026,6 +3053,407 @@ function requireAdmin(req, res, next) {
     return next();
   }
   return res.status(401).json({ error: "Unauthorized. Please log in again." });
+}
+
+// --- Buildx HTML Template (.zip) Parser, Permission & Matching Helpers ---
+const TEXT_ASSET_EXTS = new Set([
+  ".html",
+  ".htm",
+  ".css",
+  ".js",
+  ".mjs",
+  ".json",
+  ".svg",
+  ".txt",
+  ".xml",
+  ".csv",
+  ".md",
+]);
+
+function isTextAssetPath(relPath) {
+  const ext = path.extname(String(relPath || "")).toLowerCase();
+  return TEXT_ASSET_EXTS.has(ext);
+}
+
+function sanitizeZipEntryPath(rawName) {
+  let clean = String(rawName || "").replace(/\\/g, "/").replace(/\0/g, "").trim();
+  clean = clean.replace(/^\.\/+/, "").replace(/^\/+/, "");
+  if (!clean || clean.endsWith("/")) return null;
+  if (/^[a-zA-Z]:/.test(clean) || clean.includes("..")) return null;
+  const parts = clean.split("/").filter(Boolean);
+  if (parts.length === 0) return null;
+  if (parts[0] === "__MACOSX" || parts.some((p) => p === "." || p === ".." || p === ".DS_Store")) {
+    return null;
+  }
+  const normalized = parts.join("/");
+  if (normalized.length > 220) return null;
+  return normalized;
+}
+
+function parseZipArchive(zipBuffer) {
+  if (!Buffer.isBuffer(zipBuffer) || zipBuffer.length < 22) {
+    throw new Error("Uploaded file is not a valid ZIP archive.");
+  }
+  if (zipBuffer.length > MAX_TEMPLATE_ZIP_BYTES) {
+    throw new Error(`Template ZIP is too large (max ${Math.round(MAX_TEMPLATE_ZIP_BYTES / 1024)} KB).`);
+  }
+
+  // Scan backwards for End of Central Directory (0x06054b50)
+  const minOffset = Math.max(0, zipBuffer.length - 65557);
+  let eocdOffset = -1;
+  for (let i = zipBuffer.length - 22; i >= minOffset; i -= 1) {
+    if (zipBuffer.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) {
+    throw new Error("Invalid ZIP archive (missing central directory).");
+  }
+
+  const totalEntries = zipBuffer.readUInt16LE(eocdOffset + 10);
+  const cdSize = zipBuffer.readUInt32LE(eocdOffset + 12);
+  const cdOffset = zipBuffer.readUInt32LE(eocdOffset + 16);
+  if (cdOffset + cdSize > eocdOffset) {
+    throw new Error("Corrupted ZIP central directory.");
+  }
+
+  let cursor = cdOffset;
+  const rawFiles = [];
+  let totalUncompressed = 0;
+
+  for (let idx = 0; idx < totalEntries && cursor + 46 <= cdOffset + cdSize; idx += 1) {
+    if (zipBuffer.readUInt32LE(cursor) !== 0x02014b50) {
+      throw new Error("Malformed ZIP central directory entry.");
+    }
+    const method = zipBuffer.readUInt16LE(cursor + 10);
+    const compSize = zipBuffer.readUInt32LE(cursor + 20);
+    const uncompSize = zipBuffer.readUInt32LE(cursor + 24);
+    const fnameLen = zipBuffer.readUInt16LE(cursor + 28);
+    const extraLen = zipBuffer.readUInt16LE(cursor + 30);
+    const commentLen = zipBuffer.readUInt16LE(cursor + 32);
+    const localHeaderOff = zipBuffer.readUInt32LE(cursor + 42);
+    const rawName = zipBuffer.slice(cursor + 46, cursor + 46 + fnameLen).toString("utf8");
+    cursor += 46 + fnameLen + extraLen + commentLen;
+
+    const cleanPath = sanitizeZipEntryPath(rawName);
+    if (!cleanPath) continue;
+    if (rawFiles.length >= MAX_TEMPLATE_ENTRIES) {
+      throw new Error(`Too many files inside template ZIP (max ${MAX_TEMPLATE_ENTRIES}).`);
+    }
+    if (localHeaderOff + 30 > zipBuffer.length || zipBuffer.readUInt32LE(localHeaderOff) !== 0x04034b50) {
+      throw new Error(`Corrupted local header for ${cleanPath}.`);
+    }
+    const localFnameLen = zipBuffer.readUInt16LE(localHeaderOff + 26);
+    const localExtraLen = zipBuffer.readUInt16LE(localHeaderOff + 28);
+    const dataStart = localHeaderOff + 30 + localFnameLen + localExtraLen;
+    const dataEnd = dataStart + compSize;
+    if (dataEnd > zipBuffer.length) {
+      throw new Error(`Truncated ZIP entry: ${cleanPath}`);
+    }
+    const compressedSlice = zipBuffer.slice(dataStart, dataEnd);
+    let contentBuf;
+    if (method === 0) {
+      contentBuf = Buffer.from(compressedSlice);
+    } else if (method === 8) {
+      contentBuf = zlib.inflateRawSync(compressedSlice);
+    } else {
+      throw new Error(`Unsupported ZIP compression method (${method}) for ${cleanPath}. Use standard Deflate or Store.`);
+    }
+    if (uncompSize > 0 && contentBuf.length > MAX_TEMPLATE_EXTRACT_BYTES) {
+      throw new Error(`File ${cleanPath} exceeds extracted size limit.`);
+    }
+    totalUncompressed += contentBuf.length;
+    if (totalUncompressed > MAX_TEMPLATE_EXTRACT_BYTES) {
+      throw new Error("Extracted template exceeds 8 MB total limit.");
+    }
+    rawFiles.push({ path: cleanPath, buffer: contentBuf });
+  }
+
+  if (rawFiles.length === 0) {
+    throw new Error("Template ZIP does not contain any files.");
+  }
+
+  // Strip common top-level wrapper folder (e.g. "my-calculator/index.html" -> "index.html")
+  const hasRootIndex = rawFiles.some((f) => f.path.toLowerCase() === "index.html");
+  let files = rawFiles;
+  if (!hasRootIndex) {
+    const firstSegs = new Set(rawFiles.map((f) => f.path.split("/")[0]).filter(Boolean));
+    const allNested = rawFiles.every((f) => f.path.includes("/"));
+    if (allNested && firstSegs.size === 1) {
+      const prefix = `${[...firstSegs][0]}/`;
+      files = rawFiles.map((f) => ({ path: f.path.slice(prefix.length), buffer: f.buffer }));
+    }
+  }
+
+  const indexFile = files.find((f) => f.path.toLowerCase() === "index.html");
+  if (!indexFile) {
+    throw new Error("Template ZIP must include an index.html file at root (or inside one top-level folder).");
+  }
+  if (indexFile.path !== "index.html") {
+    indexFile.path = "index.html";
+  }
+
+  return {
+    fileCount: files.length,
+    totalBytes: totalUncompressed,
+    files: files.map((f) => ({
+      path: f.path,
+      sizeBytes: f.buffer.length,
+      isText: isTextAssetPath(f.path),
+      buffer: f.buffer,
+      contentBase64: f.buffer.toString("base64"),
+    })),
+  };
+}
+
+function sanitizeAndroidPermissions(input) {
+  const rawList = Array.isArray(input)
+    ? input.flatMap((v) => String(v || "").split(/[\r\n,;]+/))
+    : String(input || "").split(/[\r\n,;]+/);
+  const seen = new Set();
+  const out = [];
+  for (const item of rawList) {
+    const trimmed = String(item || "").trim();
+    if (!trimmed) continue;
+    let perm = trimmed;
+    if (!perm.includes(".")) {
+      perm = `android.permission.${perm.toUpperCase()}`;
+    } else if (/^android\.permission\.[a-z0-9_]+$/i.test(perm)) {
+      const tail = perm.slice("android.permission.".length).toUpperCase();
+      perm = `android.permission.${tail}`;
+    }
+    if (!/^[a-zA-Z][a-zA-Z0-9_.]*\.permission\.[a-zA-Z0-9_]+$/.test(perm) || perm.length > 120) {
+      continue;
+    }
+    if (!seen.has(perm)) {
+      seen.add(perm);
+      out.push(perm);
+      if (out.length >= 25) break;
+    }
+  }
+  return out;
+}
+
+function parseTemplateKeywords(input) {
+  const rawList = Array.isArray(input)
+    ? input.flatMap((v) => String(v || "").split(/[\r\n,;]+/))
+    : String(input || "").split(/[\r\n,;]+/);
+  const seen = new Set();
+  const out = [];
+  for (const item of rawList) {
+    const clean = String(item || "").trim().toLowerCase().slice(0, 50);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= 25) break;
+  }
+  return out;
+}
+
+function slugifyTemplateName(name, fallback = "app") {
+  const s = String(name || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  return s || fallback;
+}
+
+function sanitizePackageSegment(raw, fallback = "myapp") {
+  let clean = String(raw || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+  if (!clean) clean = fallback;
+  if (/^\d/.test(clean)) clean = `app${clean}`;
+  return clean.slice(0, 24);
+}
+
+function sanitizePackageName(raw, fallbackSlug = "myapp") {
+  const candidate = String(raw || "").trim().toLowerCase();
+  if (/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,5}$/.test(candidate)) {
+    return candidate.slice(0, 64);
+  }
+  return `com.buildx.${sanitizePackageSegment(fallbackSlug, "myapp")}`;
+}
+
+function extractAppDetailsFromPrompt(prompt, matchedTemplate = null) {
+  const raw = String(prompt || "");
+  let explicitPkg = "";
+  const pkgMatch = raw.match(/\b((?:com|org|net|io|app|gr|in|co|me)\.[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){1,4})\b/i);
+  if (pkgMatch) {
+    explicitPkg = pkgMatch[1].toLowerCase();
+  }
+
+  let explicitName = "";
+  const namePatterns = [
+    /(?:app\s*name|named|called|title|naam)\s*(?:is|=|:|rakho|rakhna|hoga)?\s*["']([^"'\n]{2,40})["']/i,
+    /(?:app\s*name|named|called|naam)\s*(?:is|=|:)?\s*([a-zA-Z0-9][a-zA-Z0-9 _-]{1,30}?)(?=\s+(?:and|with|package|pkg|com\.|for|aur|banado|banao|$))/i,
+  ];
+  for (const re of namePatterns) {
+    const m = raw.match(re);
+    if (m && m[1] && m[1].trim().length >= 2) {
+      explicitName = m[1].trim().slice(0, 40);
+      break;
+    }
+  }
+
+  const baseName =
+    explicitName ||
+    (matchedTemplate ? matchedTemplate.name : "") ||
+    (() => {
+      const cleaned = raw
+        .replace(/\b(create|make|build|generate|an?|the|app|android|apk|please|for\s+me|using|with|template|banao|banana|hai|karo|bhai)\b/gi, " ")
+        .replace(/[^a-zA-Z0-9 ]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (!cleaned) return "Buildx App";
+      return cleaned
+        .split(" ")
+        .slice(0, 3)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+        .join(" ");
+    })();
+
+  const cleanAppName = baseName.slice(0, 40) || "Buildx App";
+  const slug = sanitizePackageSegment(cleanAppName, matchedTemplate?.slug || "app");
+  const cleanPkg = explicitPkg ? sanitizePackageName(explicitPkg, slug) : `com.buildx.${slug}`;
+  return { appName: cleanAppName, packageName: cleanPkg };
+}
+
+function getEnabledTemplates() {
+  if (!Array.isArray(store.templates)) return [];
+  return store.templates.filter((t) => t && t.enabled !== false && t.zipBase64);
+}
+
+function scoreTemplateMatch(prompt) {
+  const templates = getEnabledTemplates();
+  const detailsDefault = extractAppDetailsFromPrompt(prompt, null);
+  if (templates.length === 0) {
+    return {
+      matched: false,
+      templateId: "",
+      templateName: "",
+      description: "",
+      permissions: [],
+      fileCount: 0,
+      suggestedAppName: detailsDefault.appName,
+      suggestedPackageName: detailsDefault.packageName,
+    };
+  }
+
+  const lowerPrompt = String(prompt || "").toLowerCase();
+  const promptTokens = new Set(
+    lowerPrompt
+      .replace(/[^a-z0-9]+/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 2)
+  );
+
+  let best = null;
+  let bestScore = 0;
+
+  for (const t of templates) {
+    let score = 0;
+    const nameLower = String(t.name || "").toLowerCase().trim();
+    const slugWords = String(t.slug || "").toLowerCase().split("-").filter((w) => w.length >= 2);
+    const keywords = Array.isArray(t.keywords) ? t.keywords : [];
+    const descWords = String(t.description || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 3);
+
+    if (nameLower && lowerPrompt.includes(nameLower)) {
+      score += 120;
+    }
+    for (const kw of keywords) {
+      const k = String(kw || "").toLowerCase().trim();
+      if (!k) continue;
+      if (lowerPrompt.includes(k)) {
+        score += k.length >= 5 ? 70 : 50;
+      } else if (promptTokens.has(k)) {
+        score += 55;
+      }
+    }
+    for (const sw of slugWords) {
+      if (promptTokens.has(sw)) score += 30;
+    }
+    for (const dw of descWords) {
+      if (promptTokens.has(dw)) score += 10;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = t;
+    }
+  }
+
+  if (best && bestScore >= 30) {
+    const details = extractAppDetailsFromPrompt(prompt, best);
+    return {
+      matched: true,
+      templateId: best.id,
+      templateName: best.name,
+      description: best.description || "",
+      permissions: Array.isArray(best.permissions) ? best.permissions : [],
+      fileCount: Number(best.fileCount) || 1,
+      suggestedAppName: details.appName,
+      suggestedPackageName: details.packageName,
+    };
+  }
+
+  return {
+    matched: false,
+    templateId: "",
+    templateName: "",
+    description: "",
+    permissions: [],
+    fileCount: 0,
+    suggestedAppName: detailsDefault.appName,
+    suggestedPackageName: detailsDefault.packageName,
+  };
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function customizeTemplateIndexHtml(htmlBuffer, appName, packageName) {
+  let html = htmlBuffer.toString("utf8");
+  const safeName = String(appName || "").trim();
+  const safePkg = String(packageName || "").trim();
+  if (safeName) {
+    html = html.replace(/\{\{\s*APP_NAME\s*\}\}/gi, escapeHtml(safeName));
+    if (/<title>[\s\S]*?<\/title>/i.test(html)) {
+      html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtml(safeName)}</title>`);
+    }
+  }
+  if (safePkg) {
+    html = html.replace(/\{\{\s*PACKAGE_NAME\s*\}\}/gi, escapeHtml(safePkg));
+  }
+  return Buffer.from(html, "utf8");
+}
+
+function sanitizeTemplateForPublic(t) {
+  return {
+    id: t.id,
+    name: t.name,
+    slug: t.slug || slugifyTemplateName(t.name),
+    description: t.description || "",
+    keywords: Array.isArray(t.keywords) ? t.keywords : [],
+    permissions: Array.isArray(t.permissions) ? t.permissions : [],
+    fileName: t.fileName || "template.zip",
+    fileCount: Number(t.fileCount) || 1,
+    totalBytes: Number(t.totalBytes) || 0,
+    enabled: t.enabled !== false,
+    createdAt: t.createdAt || null,
+    updatedAt: t.updatedAt || null,
+  };
 }
 
 // --- Public Routes ---
@@ -3037,11 +3465,12 @@ app.get("/ping", (_req, res) => {
 app.get("/health", (_req, res) => {
   res.json({
     ok: true,
-    service: "rojkit-ai-backend",
+    service: "buildx-ai-backend",
     uptimeSec: Math.round(process.uptime()),
     firebaseConfigured: Boolean(FIREBASE_PROJECT_ID),
     adminConfigured: Boolean(ADMIN_PASSWORD),
     enabledProviders: store.providers.filter((p) => p.enabled).length,
+    templatesCount: getEnabledTemplates().length,
     serverEpochMs: Date.now(),
   });
 });
@@ -3060,7 +3489,7 @@ app.get("/admin", (_req, res) => {
 app.get("/api/config", (_req, res) => {
   const latestNotif = Array.isArray(store.notifications) && store.notifications.length > 0 ? store.notifications[0] : null;
   res.set("Cache-Control", "no-store").json({
-    dailyLimit: Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 50)),
+    dailyLimit: Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 40)),
     quotaUnit: "tokens",
     maxPromptChars: Number(store.settings.maxPromptChars) || 4000,
     maintenanceMode: Boolean(store.settings.maintenanceMode),
@@ -3070,12 +3499,181 @@ app.get("/api/config", (_req, res) => {
     latestNotificationId: latestNotif ? String(latestNotif.id || "") : "",
     notificationCount: Array.isArray(store.notifications) ? store.notifications.length : 0,
     busyMessage: store.settings.busyMessage || DEFAULT_BUSY_MESSAGE,
+    templatesCount: getEnabledTemplates().length,
+    maxAppsPerUser: 1,
     imgGenEnabled: getImgGenSettings().enabled,
     imgGenLimitPerAccount: getImgGenSettings().limitPerAccount,
     imgGenQuotaMode: getImgGenSettings().quotaMode,
     imgGenReady: getReadyImgGenProviders().length > 0,
     serverEpochMs: Date.now(),
     resetsAtUtc: nextUtcMidnightIso(),
+  });
+});
+
+// --- Public Templates Catalog & Authenticated Bundle Extraction ---
+app.get("/api/templates", (_req, res) => {
+  const list = getEnabledTemplates().map(sanitizeTemplateForPublic);
+  res.set("Cache-Control", "no-store").json({
+    ok: true,
+    templates: list,
+    serverEpochMs: Date.now(),
+  });
+});
+
+app.get("/api/templates/:id/bundle", requireFirebaseUser, (req, res) => {
+  const authUser = req.firebaseUser;
+  const userRecord = getOrCreateUser(authUser);
+  if (userRecord.banned) {
+    return res.status(403).json({ error: "Your account has been restricted.", code: "BANNED" });
+  }
+  const tpl = getEnabledTemplates().find((t) => t.id === req.params.id);
+  if (!tpl) {
+    return res.status(404).json({ error: "Template not found or disabled." });
+  }
+  try {
+    const zipBuffer = Buffer.from(tpl.zipBase64, "base64");
+    const parsed = parseZipArchive(zipBuffer);
+    const customAppName = String(req.query.appName || "").trim().slice(0, 40) || tpl.name;
+    const customPackageName = sanitizePackageName(req.query.packageName, tpl.slug || tpl.name);
+
+    const outFiles = parsed.files.map((f) => {
+      const buf =
+        f.path === "index.html"
+          ? customizeTemplateIndexHtml(f.buffer, customAppName, customPackageName)
+          : f.buffer;
+      return {
+        path: f.path,
+        sizeBytes: buf.length,
+        isText: f.isText,
+        contentBase64: buf.toString("base64"),
+      };
+    });
+
+    return res.set("Cache-Control", "no-store").json({
+      ok: true,
+      template: {
+        ...sanitizeTemplateForPublic(tpl),
+        appName: customAppName,
+        packageName: customPackageName,
+        files: outFiles,
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ error: `Could not extract template bundle: ${err.message}` });
+  }
+});
+
+// --- 1-App-Per-User Quota Status & Claim Routes ---
+app.get("/api/apps/status", requireFirebaseUser, (req, res) => {
+  const authUser = req.firebaseUser;
+  const userRecord = getOrCreateUser(authUser);
+  if (userRecord.banned) {
+    return res.status(403).json({ error: "Your account has been restricted.", code: "BANNED" });
+  }
+  const deviceBind = checkAndBindDevice(authUser, userRecord, req.headers["x-device-id"]);
+  if (!deviceBind.ok) {
+    return res.status(403).json({
+      error: deviceBind.error,
+      code: deviceBind.code,
+      boundEmailMasked: deviceBind.boundEmailMasked,
+    });
+  }
+  const appsBuiltCount = Number(userRecord.appsBuiltCount) || (userRecord.builtApp ? 1 : 0);
+  return res.set("Cache-Control", "no-store").json({
+    ok: true,
+    appsBuiltCount,
+    maxAppsPerUser: 1,
+    canBuildNewApp: appsBuiltCount < 1,
+    builtApp: userRecord.builtApp || null,
+    serverEpochMs: Date.now(),
+  });
+});
+
+app.post("/api/apps/claim", requireFirebaseUser, (req, res) => {
+  const authUser = req.firebaseUser;
+  const userRecord = getOrCreateUser(authUser);
+  if (userRecord.banned) {
+    return res.status(403).json({ error: "Your account has been restricted.", code: "BANNED" });
+  }
+  const deviceBind = checkAndBindDevice(authUser, userRecord, req.headers["x-device-id"]);
+  if (!deviceBind.ok) {
+    return res.status(403).json({
+      error: deviceBind.error,
+      code: deviceBind.code,
+      boundEmailMasked: deviceBind.boundEmailMasked,
+    });
+  }
+
+  const body = req.body || {};
+  const cleanAppName = String(body.appName || "").trim().slice(0, 48);
+  if (!cleanAppName) {
+    return res.status(400).json({ error: "App name is required." });
+  }
+  const cleanPkg = sanitizePackageName(body.packageName, cleanAppName);
+  const templateId = String(body.templateId || "").trim().slice(0, 80);
+  const templateName = String(body.templateName || "").trim().slice(0, 80);
+  const permissions = sanitizeAndroidPermissions(body.permissions);
+  const versionName = String(body.versionName || "1.0.0").trim().slice(0, 20) || "1.0.0";
+  const themeColorHex = /^#[0-9a-fA-F]{6}$/.test(String(body.themeColorHex || "").trim())
+    ? String(body.themeColorHex).trim().toUpperCase()
+    : "#2563EB";
+  const htmlContent = typeof body.html === "string" ? body.html.slice(0, 350_000) : "";
+
+  const currentCount = Number(userRecord.appsBuiltCount) || (userRecord.builtApp ? 1 : 0);
+  const existingApp = userRecord.builtApp || null;
+
+  if (currentCount >= 1) {
+    if (existingApp && existingApp.packageName === cleanPkg) {
+      existingApp.appName = cleanAppName;
+      existingApp.versionName = versionName;
+      existingApp.themeColorHex = themeColorHex;
+      if (permissions.length > 0) existingApp.permissions = permissions;
+      if (htmlContent) existingApp.html = htmlContent;
+      existingApp.lastBuiltAt = new Date().toISOString();
+      existingApp.rebuildCount = (Number(existingApp.rebuildCount) || 1) + 1;
+      saveStoreImmediate(store);
+      return res.json({
+        ok: true,
+        isRebuild: true,
+        appsBuiltCount: 1,
+        maxAppsPerUser: 1,
+        canBuildNewApp: false,
+        builtApp: existingApp,
+      });
+    }
+    return res.status(403).json({
+      error: "Limit reached: each account can build 1 app. You can re-download your built app or contact admin to reset.",
+      code: "APP_LIMIT_REACHED",
+      appsBuiltCount: currentCount,
+      maxAppsPerUser: 1,
+      canBuildNewApp: false,
+      builtApp: existingApp,
+    });
+  }
+
+  const nowIso = new Date().toISOString();
+  userRecord.appsBuiltCount = 1;
+  userRecord.builtApp = {
+    appName: cleanAppName,
+    packageName: cleanPkg,
+    templateId,
+    templateName,
+    permissions,
+    versionName,
+    themeColorHex,
+    html: htmlContent,
+    builtAt: nowIso,
+    lastBuiltAt: nowIso,
+    rebuildCount: 1,
+  };
+  saveStoreImmediate(store);
+  return res.json({
+    ok: true,
+    isRebuild: false,
+    appsBuiltCount: 1,
+    maxAppsPerUser: 1,
+    canBuildNewApp: false,
+    builtApp: userRecord.builtApp,
   });
 });
 
@@ -3113,7 +3711,8 @@ app.post("/api/auth/bind-device", requireFirebaseUser, (req, res) => {
     });
   }
   saveStoreImmediate(store);
-  const dailyLimit = Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 50));
+  const dailyLimit = Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 40));
+  const appsBuiltCount = Number(userRecord.appsBuiltCount) || (userRecord.builtApp ? 1 : 0);
   return res.json({
     ok: true,
     deviceId: bind.deviceId,
@@ -3121,6 +3720,10 @@ app.post("/api/auth/bind-device", requireFirebaseUser, (req, res) => {
     dailyLimit,
     quotaUnit: "tokens",
     usedToday: getTodayUsage(userRecord),
+    appsBuiltCount,
+    maxAppsPerUser: 1,
+    canBuildNewApp: appsBuiltCount < 1,
+    builtApp: userRecord.builtApp || null,
     serverEpochMs: Date.now(),
   });
 });
@@ -3270,7 +3873,7 @@ app.post("/api/image-gen", requireFirebaseUser, async (req, res) => {
 app.get("/api/chat/status", requireFirebaseUser, (req, res) => {
   const authUser = req.firebaseUser;
   const maxChars = Math.max(100, Math.min(8000, Number(store.settings.maxPromptChars) || 4000));
-  const dailyLimit = Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 50));
+  const dailyLimit = Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 40));
   const userRecord = getOrCreateUser(authUser);
   if (userRecord.banned) {
     return res.status(403).json({ error: "Your account has been restricted.", code: "BANNED" });
@@ -3338,7 +3941,7 @@ function calculateOutputExtraTokens(replyText, { isContinuation, isAutoContinue 
 function prepareChatSession(req, res) {
   const authUser = req.firebaseUser;
   const maxChars = Math.max(100, Math.min(8000, Number(store.settings.maxPromptChars) || 4000));
-  const dailyLimit = Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 50));
+  const dailyLimit = Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 40));
   const busyMessage = store.settings.busyMessage || DEFAULT_BUSY_MESSAGE;
 
   const rawPrompt = typeof req.body?.prompt === "string" ? req.body.prompt : "";
@@ -3464,7 +4067,7 @@ function prepareChatSession(req, res) {
     return null;
   }
 
-  const defaultTokens = isCoderMode ? 3200 : simpleShort ? 900 : 1800;
+  const defaultTokens = isCoderMode ? 4800 : simpleShort ? 1200 : 2800;
   const rawMaxTok = Number(req.body?.maxTokens);
   const requestedMaxTokens = Number.isFinite(rawMaxTok) && rawMaxTok > 0
     ? Math.min(8192, Math.max(256, rawMaxTok))
@@ -3494,24 +4097,56 @@ function prepareChatSession(req, res) {
   };
 }
 
-function buildChatSystemPrompt(isCoderMode, simpleShort, hasSources) {
+function buildChatSystemPrompt(isCoderMode, simpleShort, hasSources, templateMatch = null) {
   const baseSystemPrompt = store.settings.systemPrompt || DEFAULT_SYSTEM_PROMPT;
-  if (isCoderMode) {
-    return `${baseSystemPrompt} CODER MODE: Output complete runnable code in \`\`\`language blocks cleanly without placeholders.`;
-  }
+  const enabledTemplates = getEnabledTemplates();
+  const catalogSummary =
+    enabledTemplates.length > 0
+      ? enabledTemplates
+          .slice(0, 20)
+          .map(
+            (t) =>
+              `- id="${t.id}" | name="${t.name}" | keywords=[${(t.keywords || []).join(",")}] | permissions=[${(t.permissions || []).join(",")}]`
+          )
+          .join("\n")
+      : "(No templates uploaded yet)";
+
+  const builderGuidance =
+    templateMatch && templateMatch.matched
+      ? `\n\n[BUILDX TEMPLATE CHECK RESULT: MATCH FOUND]\n` +
+        `Uploaded Templates:\n${catalogSummary}\n` +
+        `Selected Matching Template: id="${templateMatch.templateId}", name="${templateMatch.templateName}", ` +
+        `permissions=${JSON.stringify(templateMatch.permissions)}, ` +
+        `appName="${templateMatch.suggestedAppName}", packageName="${templateMatch.suggestedPackageName}".\n` +
+        `Instructions: Confirm briefly that you checked the Buildx template library and found "${templateMatch.templateName}". ` +
+        `Mention its Android permissions (${(templateMatch.permissions || []).join(", ") || "INTERNET"}). ` +
+        `Output a fenced \`\`\`buildx_app JSON block with keys: matchedTemplateId, matchedTemplateName, appName, packageName, versionName, themeColorHex, permissions. ` +
+        `Do NOT output raw HTML because the .zip template files will be packaged directly into the APK.`
+      : `\n\n[BUILDX APP BUILDER INSTRUCTIONS]\n` +
+        `Uploaded Templates:\n${catalogSummary}\n` +
+        `Template Match: None found for this request.\n` +
+        `If the user is asking to create/build an app: tell them no matching template was found in the template catalog, output a fenced \`\`\`buildx_app JSON block ` +
+        `(matchedTemplateId="", appName="${templateMatch?.suggestedAppName || "Buildx App"}", packageName="${templateMatch?.suggestedPackageName || "com.buildx.app"}", versionName="1.0.0", themeColorHex="#2563EB", permissions=["android.permission.INTERNET"]), ` +
+        `AND directly below it write a complete, self-contained single-file HTML/CSS/JS mobile web app inside a fenced \`\`\`html block with no placeholders.`;
+
   if (hasSources) {
-    return `${baseSystemPrompt} Answer directly using [LIVE] results with inline [1],[2] citations.`;
+    return `${baseSystemPrompt} Answer directly using [LIVE] results with inline [1],[2] citations.${builderGuidance}`;
+  }
+  if (isCoderMode) {
+    return `${baseSystemPrompt}${builderGuidance}`;
   }
   if (simpleShort) {
-    return `${baseSystemPrompt} Reply fast and concisely in a few clear lines—do not overthink.`;
+    return `${baseSystemPrompt} Reply clearly and concisely.${builderGuidance}`;
   }
-  return baseSystemPrompt;
+  return `${baseSystemPrompt}${builderGuidance}`;
 }
 
 // --- Chat Route (Firebase Google Auth Verified, Standard JSON) ---
 app.post("/api/chat", requireFirebaseUser, async (req, res) => {
   const ctx = prepareChatSession(req, res);
   if (!ctx) return;
+
+  const templateMatch = ctx.isContinuation ? null : scoreTemplateMatch(ctx.prompt);
 
   let serverSources = [];
   let serverSearchQuery = "";
@@ -3531,12 +4166,12 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
   }
 
   const hasWeb = serverSources.length > 0 || ctx.webSearchHandledByClient;
-  const systemPrompt = buildChatSystemPrompt(ctx.isCoderMode, ctx.simpleShort && !hasWeb, hasWeb);
-  const messages = buildMessages(systemPrompt, ctx.history, enrichedPrompt, ctx.isCoderMode, ctx.simpleShort && !hasWeb);
+  const systemPrompt = buildChatSystemPrompt(ctx.isCoderMode, ctx.simpleShort && !hasWeb, hasWeb, templateMatch);
+  const messages = buildMessages(systemPrompt, ctx.history, enrichedPrompt, ctx.isCoderMode, ctx.simpleShort && !hasWeb, ctx.isContinuation);
 
   const startedTotal = Date.now();
   if (isIdentityQuestion(ctx.prompt)) {
-    const directReply = enforceRojKitIdentity("", ctx.prompt);
+    const directReply = enforceBuildxIdentity("", ctx.prompt);
     store.stats.totalSucceeded = (Number(store.stats.totalSucceeded) || 0) + 1;
     appendLog({
       status: "ok",
@@ -3548,6 +4183,9 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
     });
     return res.json({
       reply: directReply,
+      templateMatch,
+      tokensCharged: ctx.chargedTokens,
+      quotaUnit: "tokens",
       dailyLimit: ctx.dailyLimit,
       usedToday: ctx.userRecord.chatCountToday,
       remainingToday: Math.max(0, ctx.dailyLimit - ctx.userRecord.chatCountToday),
@@ -3556,11 +4194,12 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
     });
   }
 
-  const deadlineMs = startedTotal + Math.max(MAX_CHAT_WALL_MS, 75_000);
+  const deadlineMs = startedTotal + Math.max(MAX_CHAT_WALL_MS, 115_000);
   for (const provider of ctx.candidates) {
     const remainingMs = deadlineMs - Date.now();
     if (remainingMs < 3500) break;
-    const attemptTimeoutMs = Math.min(Math.max(Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS, 25_000), remainingMs);
+    const minBudgetMs = ctx.isCoderMode ? 75_000 : 45_000;
+    const attemptTimeoutMs = Math.min(Math.max(Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS, minBudgetMs), remainingMs);
     const attempt = await callProvider(provider, {
       prompt: enrichedPrompt,
       messages,
@@ -3571,7 +4210,7 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
       simpleShort: ctx.simpleShort && !hasWeb,
     });
     if (attempt.ok && attempt.reply) {
-      const cleanedReply = enforceRojKitIdentity(attempt.reply, ctx.prompt);
+      const cleanedReply = enforceBuildxIdentity(attempt.reply, ctx.prompt);
       const tokensCharged = ctx.finalizeTokensForReply(cleanedReply);
       const truncated = attempt.finishReason === "length";
       store.stats.totalSucceeded = (Number(store.stats.totalSucceeded) || 0) + 1;
@@ -3587,6 +4226,7 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
         reply: cleanedReply,
         finishReason: attempt.finishReason || "",
         truncated,
+        templateMatch,
         sources: serverSources,
         searchQuery: serverSearchQuery,
         tokensCharged,
@@ -3667,8 +4307,10 @@ app.post("/api/chat/stream", requireFirebaseUser, async (req, res) => {
   };
 
   const startedTotal = Date.now();
+  const templateMatch = ctx.isContinuation ? null : scoreTemplateMatch(ctx.prompt);
+
   if (isIdentityQuestion(ctx.prompt)) {
-    const directReply = enforceRojKitIdentity("", ctx.prompt);
+    const directReply = enforceBuildxIdentity("", ctx.prompt);
     store.stats.totalSucceeded = (Number(store.stats.totalSucceeded) || 0) + 1;
     appendLog({
       status: "ok",
@@ -3682,8 +4324,11 @@ app.post("/api/chat/stream", requireFirebaseUser, async (req, res) => {
       reply: directReply,
       finishReason: "stop",
       truncated: false,
+      templateMatch,
       sources: [],
       searchQuery: "",
+      tokensCharged: ctx.chargedTokens,
+      quotaUnit: "tokens",
       dailyLimit: ctx.dailyLimit,
       usedToday: ctx.userRecord.chatCountToday,
       remainingToday: Math.max(0, ctx.dailyLimit - ctx.userRecord.chatCountToday),
@@ -3731,26 +4376,41 @@ app.post("/api/chat/stream", requireFirebaseUser, async (req, res) => {
     }
   }
 
+  if (templateMatch && templateMatch.matched) {
+    sendSse("status", {
+      phase: "checking_templates",
+      text: `Matched template: ${templateMatch.templateName}`,
+      query: templateMatch.templateName,
+      isNews: false,
+    });
+  }
+
   const hasWeb = serverSources.length > 0 || ctx.webSearchHandledByClient;
-  const systemPrompt = buildChatSystemPrompt(ctx.isCoderMode, ctx.simpleShort && !hasWeb, hasWeb);
-  const messages = buildMessages(systemPrompt, ctx.history, enrichedPrompt, ctx.isCoderMode, ctx.simpleShort && !hasWeb);
+  const systemPrompt = buildChatSystemPrompt(ctx.isCoderMode, ctx.simpleShort && !hasWeb, hasWeb, templateMatch);
+  const messages = buildMessages(systemPrompt, ctx.history, enrichedPrompt, ctx.isCoderMode, ctx.simpleShort && !hasWeb, ctx.isContinuation);
 
   sendSse("status", {
     phase: "thinking",
-    text: ctx.isCoderMode ? "Drafting code..." : "Thinking...",
+    text: templateMatch?.matched
+      ? `Configuring ${templateMatch.templateName}...`
+      : ctx.isCoderMode
+        ? "Building app..."
+        : "Thinking...",
     query: serverSearchQuery,
     isNews: isNewsPrompt(ctx.prompt),
   });
 
-  const deadlineMs = startedTotal + Math.max(MAX_CHAT_WALL_MS, 75_000);
+  const deadlineMs = startedTotal + Math.max(MAX_CHAT_WALL_MS, 115_000);
   for (const provider of ctx.candidates) {
     if (clientClosed) break;
     const remainingMs = deadlineMs - Date.now();
     if (remainingMs < 3500) break;
 
     let providerWroteVisible = false;
+    let streamedVisibleAccum = "";
     let thoughtCharsSent = 0;
-    const attemptTimeoutMs = Math.min(Math.max(Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS, 25_000), remainingMs);
+    const minBudgetMs = ctx.isCoderMode ? 75_000 : 45_000;
+    const attemptTimeoutMs = Math.min(Math.max(Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS, minBudgetMs), remainingMs);
 
     const attempt = await callProvider(
       provider,
@@ -3773,6 +4433,7 @@ app.post("/api/chat/stream", requireFirebaseUser, async (req, res) => {
         },
         onDelta: (deltaChunk) => {
           if (!deltaChunk) return;
+          streamedVisibleAccum += deltaChunk;
           if (!providerWroteVisible) {
             providerWroteVisible = true;
             sendSse("status", {
@@ -3790,7 +4451,7 @@ app.post("/api/chat/stream", requireFirebaseUser, async (req, res) => {
     if (clientClosed) break;
 
     if (attempt.ok && attempt.reply) {
-      const cleanedReply = enforceRojKitIdentity(attempt.reply, ctx.prompt);
+      const cleanedReply = enforceBuildxIdentity(attempt.reply, ctx.prompt);
       const tokensCharged = ctx.finalizeTokensForReply(cleanedReply);
       const truncated = attempt.finishReason === "length";
       store.stats.totalSucceeded = (Number(store.stats.totalSucceeded) || 0) + 1;
@@ -3806,6 +4467,7 @@ app.post("/api/chat/stream", requireFirebaseUser, async (req, res) => {
         reply: cleanedReply,
         finishReason: attempt.finishReason || "",
         truncated,
+        templateMatch,
         sources: serverSources,
         searchQuery: serverSearchQuery,
         tokensCharged,
@@ -3821,9 +4483,37 @@ app.post("/api/chat/stream", requireFirebaseUser, async (req, res) => {
       return res.end();
     }
 
-    // If a provider already streamed visible tokens to the client before disconnecting, don't mix another provider's fresh answer into it.
-    if (providerWroteVisible) {
-      break;
+    // Recover already-streamed tokens as a truncated reply so client seamlessly auto-continues instead of wiping out partial progress.
+    if (providerWroteVisible && streamedVisibleAccum.trim() && !isUpstreamErrorReply(streamedVisibleAccum)) {
+      const recoveredReply = enforceBuildxIdentity(streamedVisibleAccum.trim(), ctx.prompt);
+      const tokensCharged = ctx.finalizeTokensForReply(recoveredReply);
+      store.stats.totalSucceeded = (Number(store.stats.totalSucceeded) || 0) + 1;
+      appendLog({
+        status: "ok",
+        provider: `${provider.name} (partial-stream)`,
+        userTag: ctx.userTag,
+        promptLength: ctx.prompt.length,
+        latencyMs: Date.now() - startedTotal,
+        error: attempt.error || "Stream ended early",
+      });
+      sendSse("done", {
+        reply: recoveredReply,
+        finishReason: "length",
+        truncated: true,
+        templateMatch,
+        sources: serverSources,
+        searchQuery: serverSearchQuery,
+        tokensCharged,
+        quotaUnit: "tokens",
+        dailyLimit: ctx.dailyLimit,
+        usedToday: ctx.userRecord.chatCountToday,
+        remainingToday: Math.max(0, ctx.dailyLimit - ctx.userRecord.chatCountToday),
+        serverEpochMs: Date.now(),
+        resetsAtUtc: nextUtcMidnightIso(),
+      });
+      streamFinished = true;
+      stopHeartbeat();
+      return res.end();
     }
   }
 
@@ -3943,6 +4633,9 @@ app.get("/api/admin/overview", requireAdmin, (_req, res) => {
       activeToday,
       messagesToday,
       bannedUsers: userList.filter((u) => u.banned).length,
+      totalTemplates: Array.isArray(store.templates) ? store.templates.length : 0,
+      enabledTemplates: getEnabledTemplates().length,
+      totalBuiltApps: userList.filter((u) => (Number(u.appsBuiltCount) || (u.builtApp ? 1 : 0)) >= 1).length,
       totalProviders: store.providers.length,
       enabledProviders: store.providers.filter((p) => p.enabled).length,
       imgGenProviders: Array.isArray(store.imgGenProviders) ? store.imgGenProviders.length : 0,
@@ -4287,13 +4980,24 @@ app.get("/api/admin/users", requireAdmin, (req, res) => {
     })
     .map((u) => {
       const img = getImgGenUsage(u);
+      const appsBuiltCount = Number(u.appsBuiltCount) || (u.builtApp ? 1 : 0);
       return {
         uid: u.uid,
         email: u.email || "",
         name: u.name || "",
         usedToday: u.chatDateKey === today ? Number(u.chatCountToday) || 0 : 0,
-        dailyLimit: Number(store.settings.dailyLimit) || 50,
+        dailyLimit: Number(store.settings.dailyLimit) || 40,
         totalMessages: Number(u.totalMessages) || 0,
+        appsBuiltCount,
+        builtApp: u.builtApp
+          ? {
+              appName: u.builtApp.appName || "",
+              packageName: u.builtApp.packageName || "",
+              templateName: u.builtApp.templateName || "",
+              permissions: Array.isArray(u.builtApp.permissions) ? u.builtApp.permissions : [],
+              builtAt: u.builtApp.builtAt || null,
+            }
+          : null,
         imgUsed: img.used,
         imgLimit: img.limit,
         imgQuotaMode: img.quotaMode,
@@ -4317,12 +5021,144 @@ app.post("/api/admin/users/:uid/reset", requireAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
+app.post("/api/admin/users/:uid/reset-app", requireAdmin, (req, res) => {
+  const user = store.users[req.params.uid];
+  if (!user) return res.status(404).json({ error: "User not found." });
+  user.appsBuiltCount = 0;
+  user.builtApp = null;
+  saveStoreImmediate(store);
+  res.json({ ok: true });
+});
+
 app.post("/api/admin/users/:uid/reset-img", requireAdmin, (req, res) => {
   const user = store.users[req.params.uid];
   if (!user) return res.status(404).json({ error: "User not found." });
   user.imgDateKey = utcDateKey();
   user.imgCountToday = 0;
   user.imgTotalCount = 0;
+  saveStoreImmediate(store);
+  res.json({ ok: true });
+});
+
+// --- Admin HTML App Templates (.zip + Android Permissions) ---
+app.get("/api/admin/templates", requireAdmin, (_req, res) => {
+  if (!Array.isArray(store.templates)) store.templates = [];
+  res.json({
+    templates: store.templates.map((t) => {
+      let fileList = [];
+      try {
+        if (t.zipBase64) {
+          fileList = parseZipArchive(Buffer.from(t.zipBase64, "base64")).files.map((f) => f.path).slice(0, 30);
+        }
+      } catch {
+        fileList = [];
+      }
+      return { ...sanitizeTemplateForPublic(t), fileList };
+    }),
+  });
+});
+
+app.post("/api/admin/templates", requireAdmin, (req, res) => {
+  try {
+    if (!Array.isArray(store.templates)) store.templates = [];
+    if (store.templates.length >= MAX_TEMPLATES) {
+      return res.status(400).json({ error: `Maximum of ${MAX_TEMPLATES} templates reached.` });
+    }
+    const body = req.body || {};
+    const name = String(body.name || "").trim().slice(0, 80);
+    if (!name) return res.status(400).json({ error: "Template name is required." });
+
+    const cleanBase64 = String(body.zipBase64 || "")
+      .trim()
+      .replace(/^data:application\/(?:zip|x-zip-compressed|octet-stream);base64,/i, "");
+    if (!cleanBase64) {
+      return res.status(400).json({ error: "Please select a .zip template file." });
+    }
+    const zipBuffer = Buffer.from(cleanBase64, "base64");
+    const parsed = parseZipArchive(zipBuffer);
+
+    const permissions = sanitizeAndroidPermissions(body.permissions);
+    const keywords = parseTemplateKeywords(body.keywords);
+    if (keywords.length === 0) {
+      keywords.push(...slugifyTemplateName(name).split("-").filter((w) => w.length >= 2));
+    }
+
+    const nowIso = new Date().toISOString();
+    const tpl = {
+      id: `tpl-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
+      name,
+      slug: slugifyTemplateName(name),
+      description: String(body.description || "").trim().slice(0, 300),
+      keywords,
+      permissions,
+      fileName: String(body.fileName || `${slugifyTemplateName(name)}.zip`).trim().slice(0, 120),
+      fileCount: parsed.fileCount,
+      totalBytes: parsed.totalBytes,
+      zipBase64: zipBuffer.toString("base64"),
+      enabled: body.enabled !== false,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    store.templates.unshift(tpl);
+    saveStoreImmediate(store);
+    res.status(201).json({
+      ok: true,
+      template: { ...sanitizeTemplateForPublic(tpl), fileList: parsed.files.map((f) => f.path).slice(0, 30) },
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || "Invalid template ZIP archive." });
+  }
+});
+
+app.patch("/api/admin/templates/:id", requireAdmin, (req, res) => {
+  if (!Array.isArray(store.templates)) store.templates = [];
+  const tpl = store.templates.find((t) => t.id === req.params.id);
+  if (!tpl) return res.status(404).json({ error: "Template not found." });
+
+  try {
+    const body = req.body || {};
+    if (body.name !== undefined) {
+      const name = String(body.name || "").trim().slice(0, 80);
+      if (!name) return res.status(400).json({ error: "Template name cannot be empty." });
+      tpl.name = name;
+      tpl.slug = slugifyTemplateName(name);
+    }
+    if (body.description !== undefined) {
+      tpl.description = String(body.description || "").trim().slice(0, 300);
+    }
+    if (body.keywords !== undefined) {
+      tpl.keywords = parseTemplateKeywords(body.keywords);
+    }
+    if (body.permissions !== undefined) {
+      tpl.permissions = sanitizeAndroidPermissions(body.permissions);
+    }
+    if (body.enabled !== undefined) {
+      tpl.enabled = Boolean(body.enabled);
+    }
+    if (typeof body.zipBase64 === "string" && body.zipBase64.trim()) {
+      const cleanBase64 = body.zipBase64
+        .trim()
+        .replace(/^data:application\/(?:zip|x-zip-compressed|octet-stream);base64,/i, "");
+      const zipBuffer = Buffer.from(cleanBase64, "base64");
+      const parsed = parseZipArchive(zipBuffer);
+      tpl.zipBase64 = zipBuffer.toString("base64");
+      tpl.fileCount = parsed.fileCount;
+      tpl.totalBytes = parsed.totalBytes;
+      if (body.fileName) tpl.fileName = String(body.fileName).trim().slice(0, 120);
+    }
+    tpl.updatedAt = new Date().toISOString();
+    saveStoreImmediate(store);
+    res.json({ ok: true, template: sanitizeTemplateForPublic(tpl) });
+  } catch (err) {
+    res.status(400).json({ error: err.message || "Invalid template update." });
+  }
+});
+
+app.delete("/api/admin/templates/:id", requireAdmin, (req, res) => {
+  if (!Array.isArray(store.templates)) store.templates = [];
+  const idx = store.templates.findIndex((t) => t.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ error: "Template not found." });
+  store.templates.splice(idx, 1);
   saveStoreImmediate(store);
   res.json({ ok: true });
 });
@@ -4647,6 +5483,7 @@ app.get("/api/admin/export", requireAdmin, (req, res) => {
       }
       return base;
     }),
+    templates: (Array.isArray(store.templates) ? store.templates : []).slice(0, MAX_TEMPLATES),
   });
 });
 
@@ -4867,6 +5704,48 @@ app.post("/api/admin/import", requireAdmin, (req, res) => {
       }
     }
 
+    if (Array.isArray(body.templates)) {
+      if (!Array.isArray(store.templates)) store.templates = [];
+      for (const t of body.templates.slice(0, MAX_TEMPLATES)) {
+        if (!t || typeof t !== "object" || !t.name || !t.zipBase64) continue;
+        try {
+          const parsed = parseZipArchive(Buffer.from(String(t.zipBase64), "base64"));
+          const id = String(t.id || "").trim() || `tpl-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
+          const existingTpl = store.templates.find((x) => x.id === id);
+          if (existingTpl) {
+            existingTpl.name = String(t.name).trim().slice(0, 80);
+            existingTpl.slug = slugifyTemplateName(existingTpl.name);
+            existingTpl.description = String(t.description || "").trim().slice(0, 300);
+            existingTpl.keywords = parseTemplateKeywords(t.keywords);
+            existingTpl.permissions = sanitizeAndroidPermissions(t.permissions);
+            existingTpl.zipBase64 = String(t.zipBase64);
+            existingTpl.fileCount = parsed.fileCount;
+            existingTpl.totalBytes = parsed.totalBytes;
+            existingTpl.enabled = t.enabled !== false;
+            existingTpl.updatedAt = new Date().toISOString();
+          } else if (store.templates.length < MAX_TEMPLATES) {
+            store.templates.push({
+              id,
+              name: String(t.name).trim().slice(0, 80),
+              slug: slugifyTemplateName(String(t.name)),
+              description: String(t.description || "").trim().slice(0, 300),
+              keywords: parseTemplateKeywords(t.keywords),
+              permissions: sanitizeAndroidPermissions(t.permissions),
+              fileName: String(t.fileName || "template.zip").slice(0, 120),
+              fileCount: parsed.fileCount,
+              totalBytes: parsed.totalBytes,
+              zipBase64: String(t.zipBase64),
+              enabled: t.enabled !== false,
+              createdAt: t.createdAt || new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            });
+          }
+        } catch {
+          // skip invalid template entry
+        }
+      }
+    }
+
     saveStoreImmediate(store);
 
     // Automatically discover speed & working health of imported providers (ignores static priority)
@@ -4902,11 +5781,12 @@ async function bootstrap() {
   mergeEnvProviders();
 
   app.listen(PORT, () => {
-    console.log(`RojKit AI backend running on port ${PORT}`);
+    console.log(`Buildx AI backend running on port ${PORT}`);
     console.log(`Admin panel available at /admin`);
     console.log(`Keep-alive endpoint available at /ping`);
     console.log(`Firebase Auth verification: ${FIREBASE_PROJECT_ID ? "enabled" : "MISSING FIREBASE_PROJECT_ID"}`);
     console.log(`Admin password configured: ${ADMIN_PASSWORD ? "yes" : "MISSING ADMIN_PASSWORD"}`);
+    console.log(`Loaded templates: ${Array.isArray(store.templates) ? store.templates.length : 0}`);
     console.log(`Persistent storage: ${HAS_UPSTASH_REDIS ? `Upstash Redis (${remoteSyncStatus})` : "local disk (ephemeral on Render free tier)"}`);
 
     // Optional self-keep-alive ping (set KEEP_ALIVE_URL=https://your-service.onrender.com/ping)

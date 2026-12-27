@@ -124,7 +124,7 @@ fun signOutFromGoogle(
 }
 
 /**
- * Deletes the currently signed-in Google account record from RojKit (Play Store requirement).
+ * Deletes the currently signed-in Google account record from Buildx (Play Store requirement).
  * Deletes user Firestore data first while authenticated, then deletes the Firebase Auth user.
  */
 fun deleteGoogleAccount(

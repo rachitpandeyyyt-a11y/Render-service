@@ -13,48 +13,45 @@ import androidx.compose.ui.unit.dp
 
 val LocalIsDarkTheme = staticCompositionLocalOf { false }
 
-/**
- * Returns [lightBg] in light theme, or a balanced translucent dark surface tint of [fg] in dark theme.
- */
 @Composable
 fun softTint(fg: Color, lightBg: Color, darkAlpha: Float = 0.16f): Color {
     return if (LocalIsDarkTheme.current) fg.copy(alpha = darkAlpha) else lightBg
 }
 
 private val LightColorScheme = lightColorScheme(
-    primary = RojPurple,
+    primary = BuildxBlue,
     onPrimary = Color.White,
-    primaryContainer = RojPurpleSoft,
-    onPrimaryContainer = RojIndigo,
-    secondary = RojIndigo,
+    primaryContainer = BuildxBlueSoft,
+    onPrimaryContainer = BuildxIndigo,
+    secondary = BuildxCyan,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE6EAF3),
+    secondaryContainer = Color(0xFFE0F2FE),
     onSecondaryContainer = LightTextPrimary,
-    tertiary = CatPinkFg,
+    tertiary = BuildxEmerald,
     onTertiary = Color.White,
-    background = RojLavenderBg,
+    background = BuildxSlateBg,
     onBackground = LightTextPrimary,
     surface = LightCard,
     onSurface = LightTextPrimary,
-    surfaceVariant = RojLavenderSurface,
+    surfaceVariant = BuildxSlateSurface,
     onSurfaceVariant = LightTextSecondary,
     outline = LightOutline,
-    outlineVariant = Color(0xFFE9ECF2),
+    outlineVariant = Color(0xFFE5ECF6),
     error = ErrorCoral,
     onError = Color.White
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = RojPurpleLight,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFF23284A),
-    onPrimaryContainer = Color(0xFFE0E7FF),
-    secondary = RojPurple,
-    onSecondary = Color.White,
+    primary = BuildxBlueLight,
+    onPrimary = Color(0xFF0A1224),
+    primaryContainer = Color(0xFF172554),
+    onPrimaryContainer = Color(0xFFDBEAFE),
+    secondary = BuildxCyan,
+    onSecondary = Color(0xFF06202A),
     secondaryContainer = DarkCardElevated,
     onSecondaryContainer = DarkTextPrimary,
-    tertiary = CatPinkFg,
-    onTertiary = Color.White,
+    tertiary = BuildxEmerald,
+    onTertiary = Color(0xFF052E16),
     background = DarkBg,
     onBackground = DarkTextPrimary,
     surface = DarkCard,
@@ -62,12 +59,12 @@ private val DarkColorScheme = darkColorScheme(
     surfaceVariant = DarkSurface,
     onSurfaceVariant = DarkTextSecondary,
     outline = DarkOutline,
-    outlineVariant = Color(0xFF202532),
+    outlineVariant = Color(0xFF1E293B),
     error = ErrorCoral,
     onError = Color.White
 )
 
-val RojKitShapes = Shapes(
+val BuildxShapes = Shapes(
     small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(18.dp),
     large = RoundedCornerShape(22.dp),
@@ -75,7 +72,7 @@ val RojKitShapes = Shapes(
 )
 
 @Composable
-fun RojKitTheme(
+fun BuildxTheme(
     darkTheme: Boolean = false,
     content: @Composable () -> Unit
 ) {
@@ -84,7 +81,7 @@ fun RojKitTheme(
         MaterialTheme(
             colorScheme = colorScheme,
             typography = AppTypography,
-            shapes = RojKitShapes,
+            shapes = BuildxShapes,
             content = content
         )
     }

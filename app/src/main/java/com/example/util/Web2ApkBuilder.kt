@@ -43,20 +43,24 @@ object Web2ApkBuilder {
         context: Context,
         rawConfig: WebAppConfig,
         customIcon: Bitmap? = null,
+        inlineHtmlContent: String? = null,
+        extraAssetFiles: Map<String, ByteArray> = emptyMap(),
         onProgress: (percent: Int, stepLabel: String) -> Unit = { _, _ -> }
     ): Web2ApkResult {
-        val cleanName = rawConfig.appName.trim().ifBlank { "My Web App" }.take(30)
+        val cleanName = rawConfig.appName.trim().ifBlank { "Buildx App" }.take(30)
         val cleanPackage = ApkBinaryPatcher.sanitizePackageName(rawConfig.packageName, cleanName)
         val cleanVersion = rawConfig.versionName.trim().ifBlank { "1.0.0" }.take(20)
+        val cleanPerms = ApkBinaryPatcher.normalizePermissions(rawConfig.permissions)
         val config = rawConfig.copy(
             appName = cleanName,
             url = rawConfig.normalizedUrl(),
             packageName = cleanPackage,
             versionName = cleanVersion,
-            versionCode = rawConfig.versionCode.coerceAtLeast(1)
+            versionCode = rawConfig.versionCode.coerceAtLeast(1),
+            permissions = cleanPerms
         )
 
-        onProgress(10, "Loading app package template...")
+        onProgress(10, "Loading Buildx app package shell...")
         val entryMap = LinkedHashMap<String, ApkSignerV2.RawZipEntry>()
         context.assets.open(SHELL_ASSET_NAME).use { input ->
             ZipInputStream(input).use { zis ->
@@ -79,7 +83,7 @@ object Web2ApkBuilder {
             }
         }
 
-        onProgress(28, "Applying app name, URL & package ID...")
+        onProgress(28, "Applying app name, package ID & permissions...")
         val origManifest = entryMap["AndroidManifest.xml"]?.bytes
             ?: error("App manifest template is missing.")
         entryMap["AndroidManifest.xml"] = ApkSignerV2.RawZipEntry(
@@ -96,12 +100,41 @@ object Web2ApkBuilder {
             stored = true
         )
 
-        onProgress(45, "Embedding customizations & splash screen...")
+        onProgress(45, "Embedding HTML bundle & app config...")
         entryMap["assets/web_app_config.json"] = ApkSignerV2.RawZipEntry(
             name = "assets/web_app_config.json",
             bytes = config.toJsonBytes(),
             stored = false
         )
+
+        var hasIndexHtml = false
+        for ((rawPath, fileBytes) in extraAssetFiles) {
+            val cleanRel = sanitizeRelativeAssetPath(rawPath) ?: continue
+            if (cleanRel.equals("index.html", ignoreCase = true)) {
+                hasIndexHtml = true
+            }
+            val assetEntryName = "assets/web2apk/$cleanRel"
+            val keepUncompressed = cleanRel.endsWith(".png", ignoreCase = true) ||
+                cleanRel.endsWith(".jpg", ignoreCase = true) ||
+                cleanRel.endsWith(".jpeg", ignoreCase = true) ||
+                cleanRel.endsWith(".webp", ignoreCase = true) ||
+                cleanRel.endsWith(".mp3", ignoreCase = true) ||
+                cleanRel.endsWith(".wav", ignoreCase = true)
+            entryMap[assetEntryName] = ApkSignerV2.RawZipEntry(
+                name = assetEntryName,
+                bytes = fileBytes,
+                stored = keepUncompressed
+            )
+        }
+
+        val trimmedHtml = inlineHtmlContent?.trim()
+        if (!trimmedHtml.isNullOrEmpty() && !hasIndexHtml) {
+            entryMap["assets/web2apk/index.html"] = ApkSignerV2.RawZipEntry(
+                name = "assets/web2apk/index.html",
+                bytes = trimmedHtml.toByteArray(Charsets.UTF_8),
+                stored = false
+            )
+        }
 
         onProgress(64, "Rendering launcher icons...")
         val themeArgb = parseColorSafe(config.themeColorHex)
@@ -146,7 +179,7 @@ object Web2ApkBuilder {
         val slug = config.appName.lowercase(Locale.US)
             .replace(Regex("[^a-z0-9]+"), "-")
             .trim('-')
-            .ifBlank { "webapp" }
+            .ifBlank { "buildx-app" }
         val fileName = "${slug}-v${config.versionName.replace(Regex("[^0-9A-Za-z._-]"), "_")}.apk"
         val outFile = File(FileShareHelper.getExportsDir(context), fileName)
         FileOutputStream(outFile).use { fos ->
@@ -164,6 +197,14 @@ object Web2ApkBuilder {
         )
     }
 
+    private fun sanitizeRelativeAssetPath(raw: String): String? {
+        val norm = raw.replace('\\', '/').trim().trimStart('/')
+        if (norm.isBlank()) return null
+        val parts = norm.split('/').filter { it.isNotBlank() && it != "." }
+        if (parts.isEmpty() || parts.any { it == ".." }) return null
+        return parts.joinToString("/")
+    }
+
     fun saveApkToDownloads(context: Context, apkFile: File, displayName: String = apkFile.name): Result<String> {
         return runCatching {
             val safeName = displayName.trim().ifBlank { apkFile.name }.let {
@@ -173,7 +214,7 @@ object Web2ApkBuilder {
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, safeName)
                     put(MediaStore.Downloads.MIME_TYPE, APK_MIME_TYPE)
-                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/RojKit")
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Buildx")
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
                 val resolver = context.contentResolver
@@ -190,7 +231,7 @@ object Web2ApkBuilder {
                     resolver.delete(uri, null, null)
                     throw e
                 }
-                "Downloads/RojKit/$safeName"
+                "Downloads/Buildx/$safeName"
             } else {
                 error("Use Save As or Share APK on this Android version.")
             }

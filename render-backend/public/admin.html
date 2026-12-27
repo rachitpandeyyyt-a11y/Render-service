@@ -3,17 +3,17 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>RojKit AI — Admin Panel</title>
+  <title>Buildx AI — Admin Panel</title>
   <style>
     :root {
-      --bg: #f4f3ff;
+      --bg: #f1f5f9;
       --surface: #ffffff;
-      --surface-soft: #f0eeff;
-      --border: #e1dcf8;
-      --text: #1c1934;
-      --muted: #656080;
-      --primary: #5b48e2;
-      --primary-dark: #4332c7;
+      --surface-soft: #eef2ff;
+      --border: #dbe3f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --primary: #2563eb;
+      --primary-dark: #1d4ed8;
       --success: #0e8a5f;
       --success-bg: #e7f8f1;
       --danger: #c62828;
@@ -21,7 +21,7 @@
       --warning: #b26a00;
       --warning-bg: #fff5e0;
       --radius: 14px;
-      --shadow: 0 8px 24px rgba(56, 42, 138, 0.08);
+      --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
     }
     * { box-sizing: border-box; }
     body {
@@ -33,7 +33,7 @@
     }
     .hidden { display: none !important; }
     .container {
-      max-width: 1120px;
+      max-width: 1160px;
       margin: 0 auto;
       padding: 20px 16px 48px;
     }
@@ -57,13 +57,13 @@
       width: 44px;
       height: 44px;
       border-radius: 14px;
-      background: linear-gradient(135deg, #6c5ce7, #4834d4);
+      background: linear-gradient(135deg, #0f172a, #2563eb);
       color: #fff;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       font-weight: 800;
-      font-size: 20px;
+      font-size: 18px;
       margin-bottom: 12px;
     }
     h1, h2, h3 { margin: 0 0 8px; }
@@ -74,13 +74,33 @@
       justify-content: space-between;
       gap: 12px;
       flex-wrap: wrap;
-      background: linear-gradient(135deg, #6c5ce7, #4834d4);
+      background: linear-gradient(135deg, #0f172a, #1d4ed8);
       color: #fff;
       padding: 18px 20px;
       border-radius: 18px;
       box-shadow: var(--shadow);
       margin-bottom: 18px;
     }
+    .perm-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 6px 12px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+    }
+    .perm-chip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .perm-chip input { width: 16px; height: 16px; }
     .header h1 { font-size: 20px; margin: 0; }
     .header .sub { font-size: 13px; opacity: 0.9; }
     .header-actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -303,9 +323,9 @@
 <body>
   <div id="loginView" class="login-wrap">
     <form id="loginForm" class="login-card">
-      <div class="brand-mark">R</div>
-      <h1>RojKit AI Admin</h1>
-      <p class="muted">Enter your server ADMIN_PASSWORD to manage providers, API keys, limits, and users.</p>
+      <div class="brand-mark">BX</div>
+      <h1>Buildx AI Admin</h1>
+      <p class="muted">Enter your server ADMIN_PASSWORD to manage HTML templates, AI providers, API keys, limits, and users.</p>
       <div class="field" style="margin-top: 16px;">
         <label for="adminPasswordInput">Admin Password</label>
         <input id="adminPasswordInput" type="password" autocomplete="current-password" placeholder="Enter ADMIN_PASSWORD" required />
@@ -321,7 +341,7 @@
   <div id="appView" class="container hidden">
     <header class="header">
       <div>
-        <h1>RojKit AI Admin Console</h1>
+        <h1>Buildx AI Admin Console</h1>
         <div id="headerSub" class="sub">Loading server status...</div>
       </div>
       <div class="header-actions">
@@ -333,9 +353,10 @@
 
     <nav class="tabs" role="tablist">
       <button class="tab-btn active" data-tab="overview" type="button">Overview &amp; Settings</button>
+      <button class="tab-btn" data-tab="templates" type="button">App Templates (.zip)</button>
       <button class="tab-btn" data-tab="providers" type="button">AI Providers</button>
       <button class="tab-btn" data-tab="notifications" type="button">Notifications</button>
-      <button class="tab-btn" data-tab="users" type="button">Users &amp; Devices</button>
+      <button class="tab-btn" data-tab="users" type="button">Users &amp; App Quota</button>
       <button class="tab-btn" data-tab="reports" type="button">Reports &amp; Logs</button>
     </nav>
 
@@ -346,7 +367,7 @@
         <div class="row-between">
           <div>
             <h2>Global AI Settings</h2>
-            <div class="muted">Changes apply immediately to all RojKit app users without releasing a Play Store update.</div>
+            <div class="muted">Changes apply immediately to all Buildx app users without releasing a new APK.</div>
           </div>
           <span id="serverBadge" class="badge">UTC</span>
         </div>
@@ -374,7 +395,7 @@
             <label for="autoSmartRoutingInput" style="color: var(--text); font-size: 14px;">Auto Smart-Routing (ignore manual Priority; server auto-picks fastest &amp; most reliable provider)</label>
           </div>
           <div class="field">
-            <label for="systemPromptInput">System Prompt (RojKit AI Identity)</label>
+            <label for="systemPromptInput">System Prompt (Buildx AI Identity)</label>
             <textarea id="systemPromptInput" maxlength="2000" required></textarea>
           </div>
           <div class="form-grid">
@@ -389,6 +410,64 @@
           </div>
           <button type="submit" class="btn btn-primary">Save Settings</button>
         </form>
+      </div>
+    </section>
+
+    <section id="tab-templates" class="hidden">
+      <div class="card">
+        <h2>Upload HTML App Template (.zip)</h2>
+        <p class="muted" style="margin-top: 0;">Upload any HTML/CSS/JS project in a <code>.zip</code> file (must contain <code>index.html</code>) and declare Android permissions required for its APK (e.g. <code>android.permission.CAMERA</code>). When a user asks Buildx AI to build that app, it will automatically match this template, apply their App Name &amp; Package Name, and package the APK.</p>
+        <form id="addTemplateForm" novalidate>
+          <div class="form-grid">
+            <div class="field">
+              <label for="tplNameInput">Template Name</label>
+              <input id="tplNameInput" type="text" maxlength="80" placeholder="e.g. Scientific Calculator" required />
+            </div>
+            <div class="field">
+              <label for="tplKeywordsInput">Match Keywords (comma-separated)</label>
+              <input id="tplKeywordsInput" type="text" placeholder="e.g. calculator, calc, math, scientific" />
+            </div>
+            <div class="field">
+              <label for="tplZipInput">HTML Project Archive (.zip, max 2.4 MB)</label>
+              <input id="tplZipInput" type="file" accept=".zip,application/zip,application/x-zip-compressed" required />
+              <div id="tplZipHint" class="muted"></div>
+            </div>
+          </div>
+          <div class="field">
+            <label for="tplDescInput">Description</label>
+            <input id="tplDescInput" type="text" maxlength="300" placeholder="Short summary of what this app does" />
+          </div>
+          <div class="field">
+            <label>Quick Android Permissions (auto-injected into APK AndroidManifest.xml)</label>
+            <div class="perm-grid" id="tplPermCheckboxes">
+              <label class="perm-chip"><input type="checkbox" value="android.permission.CAMERA" /> CAMERA</label>
+              <label class="perm-chip"><input type="checkbox" value="android.permission.RECORD_AUDIO" /> RECORD_AUDIO</label>
+              <label class="perm-chip"><input type="checkbox" value="android.permission.ACCESS_FINE_LOCATION" /> ACCESS_FINE_LOCATION</label>
+              <label class="perm-chip"><input type="checkbox" value="android.permission.VIBRATE" /> VIBRATE</label>
+              <label class="perm-chip"><input type="checkbox" value="android.permission.POST_NOTIFICATIONS" /> POST_NOTIFICATIONS</label>
+              <label class="perm-chip"><input type="checkbox" value="android.permission.BLUETOOTH_CONNECT" /> BLUETOOTH_CONNECT</label>
+              <label class="perm-chip"><input type="checkbox" value="android.permission.CALL_PHONE" /> CALL_PHONE</label>
+              <label class="perm-chip"><input type="checkbox" value="android.permission.READ_CONTACTS" /> READ_CONTACTS</label>
+              <label class="perm-chip"><input type="checkbox" value="android.permission.WAKE_LOCK" /> WAKE_LOCK</label>
+            </div>
+          </div>
+          <div class="field">
+            <label for="tplCustomPermsInput">Custom / Additional Android Permissions (comma or newline separated)</label>
+            <input id="tplCustomPermsInput" type="text" placeholder="e.g. android.permission.CAMERA, android.permission.FLASHLIGHT" />
+          </div>
+          <div id="addTemplateError" class="error-text hidden" style="margin-bottom: 10px;"></div>
+          <button id="addTemplateBtn" type="submit" class="btn btn-primary">Upload Template (.zip)</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <h2>Uploaded App Templates</h2>
+            <div class="muted">Users &amp; Buildx AI match prompts against these enabled templates.</div>
+          </div>
+        </div>
+        <div id="templateList" class="provider-list"></div>
       </div>
     </section>
 
@@ -465,7 +544,7 @@
     <section id="tab-notifications" class="hidden">
       <div class="card">
         <h2>Home Announcement Banner</h2>
-        <p class="muted" style="margin-top: 0;">Show a live highlighted notice at the top of the RojKit Home screen for all users.</p>
+        <p class="muted" style="margin-top: 0;">Show a live highlighted notice at the top of the Buildx Home screen for all users.</p>
         <form id="announcementForm" novalidate>
           <div class="checkbox-row">
             <input id="announcementEnabledInput" type="checkbox" />
@@ -473,7 +552,7 @@
           </div>
           <div class="field">
             <label for="announcementTextInput">Banner Message (max 240 chars)</label>
-            <input id="announcementTextInput" type="text" maxlength="240" placeholder="e.g. New update live! Enjoy faster AI replies." />
+            <input id="announcementTextInput" type="text" maxlength="240" placeholder="e.g. New templates added! Build your Android app now." />
           </div>
           <button type="submit" class="btn btn-primary">Save Banner</button>
         </form>
@@ -481,7 +560,7 @@
 
       <div class="card">
         <h2>Send Live Broadcast Notification</h2>
-        <p class="muted" style="margin-top: 0;">Push a live notice straight into every user's RojKit notification bell &amp; unread badge (syncs on app open/resume).</p>
+        <p class="muted" style="margin-top: 0;">Push a live notice straight into every user's Buildx notification bell &amp; unread badge (syncs on app open/resume).</p>
         <form id="sendNotificationForm" novalidate>
           <div class="form-grid">
             <div class="field">
@@ -549,7 +628,8 @@
             <thead>
               <tr>
                 <th>User</th>
-                <th>Chat Today</th>
+                <th>App Built (Max 1)</th>
+                <th>Tokens Today</th>
                 <th>Total</th>
                 <th>Status</th>
                 <th>Last Seen</th>
@@ -716,7 +796,46 @@
     </form>
   </div>
 
+  <div id="editTemplateModal" class="modal-backdrop hidden">
+    <form id="editTemplateForm" class="modal" novalidate>
+      <div class="row-between">
+        <h2>Edit Template</h2>
+        <button id="closeTplModalBtn" class="btn btn-outline btn-sm" type="button">Close</button>
+      </div>
+      <input id="editTplId" type="hidden" />
+      <div class="field">
+        <label for="editTplName">Template Name</label>
+        <input id="editTplName" type="text" maxlength="80" required />
+      </div>
+      <div class="field">
+        <label for="editTplKeywords">Match Keywords (comma-separated)</label>
+        <input id="editTplKeywords" type="text" />
+      </div>
+      <div class="field">
+        <label for="editTplDesc">Description</label>
+        <input id="editTplDesc" type="text" maxlength="300" />
+      </div>
+      <div class="field">
+        <label for="editTplPerms">Android Permissions (comma or newline separated)</label>
+        <textarea id="editTplPerms" style="min-height: 76px;" placeholder="android.permission.CAMERA"></textarea>
+      </div>
+      <div class="field">
+        <label for="editTplZipInput">Replace .zip Archive (optional)</label>
+        <input id="editTplZipInput" type="file" accept=".zip,application/zip,application/x-zip-compressed" />
+      </div>
+      <div class="checkbox-row">
+        <input id="editTplEnabled" type="checkbox" />
+        <label for="editTplEnabled" style="color: var(--text);">Enabled</label>
+      </div>
+      <div id="editTplError" class="error-text hidden" style="margin-bottom: 8px;"></div>
+      <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px;">
+        <button id="cancelTplModalBtn" class="btn btn-outline" type="button">Cancel</button>
+        <button id="saveTplModalBtn" type="submit" class="btn btn-primary">Save Template</button>
+      </div>
+    </form>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
-  <script src="/admin-assets/admin.js?v=11"></script>
+  <script src="/admin-assets/admin.js?v=12"></script>
 </body>
 </html>

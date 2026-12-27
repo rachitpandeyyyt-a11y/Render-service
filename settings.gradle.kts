@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "RojKit"
+rootProject.name = "Buildx"
 
 include(":app")

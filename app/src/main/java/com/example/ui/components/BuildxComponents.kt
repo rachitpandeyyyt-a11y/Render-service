@@ -4,12 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,36 +13,17 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -78,47 +55,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
-import com.example.ui.theme.AppIcons
+import com.example.ui.theme.BuildxBadgeRed
+import com.example.ui.theme.BuildxBlue
+import com.example.ui.theme.BuildxIndigo
 import com.example.ui.theme.LocalIsDarkTheme
-import com.example.ui.theme.RojBadgeRed
-import com.example.ui.theme.RojGold
-import com.example.ui.theme.RojIndigo
-import com.example.ui.theme.RojPurple
-import com.example.ui.theme.RojPurpleLight
 import java.io.File
 
-enum class MainTab(
-    val route: String,
-    val label: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector
-) {
-    HOME("tab_home", "Home", Icons.Rounded.Home, Icons.Outlined.Home),
-    CATEGORIES("tab_categories", "Categories", AppIcons.Category, AppIcons.OutlinedCategory),
-    FAVORITES("tab_favorites", "Favorites", Icons.Rounded.Favorite, Icons.Outlined.FavoriteBorder),
-    PROFILE("tab_profile", "Profile", Icons.Rounded.Person, Icons.Outlined.Person)
-}
-
-private val DefaultLightLip = Color(0xFFD5CEF0)
-private val DefaultDarkLip = Color(0xFF0E0B1D)
-private val DockShape28 = RoundedCornerShape(30.dp)
-private val PillShape50 = RoundedCornerShape(50)
-private val TabClip18 = RoundedCornerShape(22.dp)
+private val DefaultLightLip = Color(0xFFCEDCF2)
+private val DefaultDarkLip = Color(0xFF090D16)
 
 private val PressScaleSpring = spring<Float>(
     dampingRatio = 0.62f,
     stiffness = 620f
 )
 
-private val PillSlideSpring = spring<Dp>(
-    dampingRatio = 0.74f,
-    stiffness = 380f
-)
-
-/**
- * Lightweight 3D tactile icon badge using a single cached GPU draw pass (bottom bevel +
- * vertical gloss gradient + specular highlight + rim) and one Icon, minimizing Compose node count.
- */
 @Composable
 fun IconBadge3D(
     icon: ImageVector,
@@ -178,14 +128,12 @@ fun IconBadge3D(
                     endY = this.size.height * 0.48f
                 )
                 onDrawBehind {
-                    // Bottom bevel lip for tactile 3D feel
                     drawRoundRect(
                         color = bevelColor,
                         topLeft = Offset(0f, this.size.height - lipPx - r * 0.25f),
                         size = Size(this.size.width, lipPx + r * 0.25f),
                         cornerRadius = cr
                     )
-                    // Subtle top specular sheen
                     drawRoundRect(
                         brush = glossBrush,
                         topLeft = Offset(0f, 0f),
@@ -213,7 +161,7 @@ fun IconBadge3D(
 }
 
 @Composable
-fun RojCard(
+fun BuildxCard(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 18.dp,
     onClick: (() -> Unit)? = null,
@@ -243,7 +191,7 @@ fun RojCard(
                 elevation = if (isDark) 4.dp else 6.dp,
                 shape = shape,
                 ambientColor = lipColor.copy(alpha = if (isDark) 0.45f else 0.35f),
-                spotColor = if (isDark) Color.Black.copy(alpha = 0.6f) else RojPurple.copy(alpha = 0.14f)
+                spotColor = if (isDark) Color.Black.copy(alpha = 0.6f) else BuildxBlue.copy(alpha = 0.14f)
             )
             .background(lipColor, shape)
             .padding(bottom = if (onClick != null && isPressed) 1.dp else bevelDp)
@@ -287,10 +235,6 @@ fun RojCard(
     }
 }
 
-/**
- * Perfectly circular 3D tactile icon button inside a full 48.dp x 48.dp touch target
- * (never squished into an oval) with spring press-down feedback and specular rim.
- */
 @Composable
 fun CircleIconButton(
     icon: ImageVector,
@@ -358,7 +302,7 @@ fun CircleIconButton(
                             .background(MaterialTheme.colorScheme.surface)
                             .padding(1.5.dp)
                             .clip(CircleShape)
-                            .background(RojBadgeRed)
+                            .background(BuildxBadgeRed)
                     )
                 }
             }
@@ -367,69 +311,14 @@ fun CircleIconButton(
 }
 
 @Composable
-fun ToolSuiteTopBar(
-    title: String,
-    subtitle: String,
-    accentColor: Color,
-    isFavorite: Boolean,
-    onBack: () -> Unit,
-    onToggleFavorite: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        CircleIconButton(
-            icon = Icons.AutoMirrored.Rounded.ArrowBack,
-            contentDescription = "Back",
-            onClick = onBack,
-            testTag = "tool_back_button"
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = accentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        CircleIconButton(
-            icon = if (isFavorite) Icons.Rounded.Star else AppIcons.StarOutline,
-            contentDescription = if (isFavorite) "Remove favorite" else "Add to favorites",
-            iconTint = if (isFavorite) RojGold else MaterialTheme.colorScheme.onSurfaceVariant,
-            activeGlowColor = if (isFavorite) RojGold else null,
-            onClick = onToggleFavorite,
-            testTag = "tool_favorite_button"
-        )
-    }
-}
-
-/**
- * Premium tactile 3D gradient pill button with real press-down physics, top specular sheen,
- * crisp inner rim, soft brand shadow glow, and theme-aware dark/light disabled states.
- */
-@Composable
 fun GradientPillButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     leadingIcon: ImageVector? = null,
     enabled: Boolean = true,
-    accentStart: Color = RojPurple,
-    accentEnd: Color = RojIndigo,
+    accentStart: Color = BuildxBlue,
+    accentEnd: Color = BuildxIndigo,
     testTag: String = ""
 ) {
     val isDark = LocalIsDarkTheme.current
@@ -446,9 +335,9 @@ fun GradientPillButton(
         if (enabled) {
             Brush.horizontalGradient(listOf(accentStart, accentEnd))
         } else if (isDark) {
-            Brush.horizontalGradient(listOf(Color(0xFF232838), Color(0xFF232838)))
+            Brush.horizontalGradient(listOf(Color(0xFF1E293B), Color(0xFF1E293B)))
         } else {
-            Brush.horizontalGradient(listOf(Color(0xFFE2E6EE), Color(0xFFE2E6EE)))
+            Brush.horizontalGradient(listOf(Color(0xFFE2E8F0), Color(0xFFE2E8F0)))
         }
     }
     val contentTint = when {
@@ -506,12 +395,8 @@ fun GradientPillButton(
     }
 }
 
-/**
- * Matching tactile 3D outlined secondary pill button with smart responsive padding,
- * optional accent/destructive tinting, and crisp press-down animation.
- */
 @Composable
-fun RojOutlinedPillButton(
+fun BuildxOutlinedPillButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -589,12 +474,8 @@ fun RojOutlinedPillButton(
     }
 }
 
-/**
- * Compact 48.dp x 48.dp tactile square/pill icon action button so Clear / Delete / Stop
- * controls never inflate horizontally and squeeze neighboring buttons in a Row.
- */
 @Composable
-fun RojIconActionButton(
+fun BuildxIconActionButton(
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
@@ -643,142 +524,6 @@ fun RojIconActionButton(
                 tint = tint,
                 modifier = Modifier.size(20.dp)
             )
-        }
-    }
-}
-
-/**
- * Full-width docked Material 3 bottom navigation bar with subtle top divider,
- * edge-to-edge navigation bar inset fill, sliding active capsule, spring icon bounce, and haptics.
- */
-@Composable
-fun RojKitBottomBar(
-    currentTab: MainTab,
-    onSelectTab: (MainTab) -> Unit
-) {
-    val isDark = LocalIsDarkTheme.current
-    val haptic = LocalHapticFeedback.current
-    val tabs = MainTab.entries
-    val selectedIndex = tabs.indexOf(currentTab).coerceAtLeast(0)
-
-    val barFill = if (isDark) Color(0xFF141126) else Color.White
-    val topDividerColor = if (isDark) Color(0xFF28224A) else Color(0xFFE6E0FA)
-    val pillFill = if (isDark) RojPurpleLight.copy(alpha = 0.20f) else RojPurple.copy(alpha = 0.13f)
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = barFill,
-        tonalElevation = 0.dp,
-        shadowElevation = if (isDark) 0.dp else 8.dp
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(topDividerColor)
-            )
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .height(66.dp)
-                    .padding(horizontal = 8.dp)
-            ) {
-                val slotWidth = maxWidth / tabs.size
-                val indicatorWidth = 56.dp.coerceAtMost(slotWidth - 8.dp)
-                val targetX = slotWidth * selectedIndex + (slotWidth - indicatorWidth) / 2
-                val animatedX by animateDpAsState(
-                    targetValue = targetX,
-                    animationSpec = PillSlideSpring,
-                    label = "nav_pill_slide"
-                )
-
-                // Clean Material 3 pill indicator behind the active icon only
-                Box(
-                    modifier = Modifier
-                        .offset(x = animatedX, y = 10.dp)
-                        .width(indicatorWidth)
-                        .height(30.dp)
-                        .clip(PillShape50)
-                        .background(pillFill)
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    tabs.forEach { tab ->
-                        val selected = tab == currentTab
-                        val interactionSource = remember { MutableInteractionSource() }
-                        val isPressed by interactionSource.collectIsPressedAsState()
-
-                        val tint by animateColorAsState(
-                            targetValue = when {
-                                selected && isDark -> RojPurpleLight
-                                selected -> RojPurple
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            animationSpec = tween(durationMillis = 160),
-                            label = "nav_tab_tint"
-                        )
-                        val iconScale by animateFloatAsState(
-                            targetValue = if (isPressed) 0.9f else 1f,
-                            animationSpec = spring(dampingRatio = 0.65f, stiffness = 560f),
-                            label = "nav_icon_scale"
-                        )
-                        val onTabClick = remember(tab, onSelectTab) {
-                            {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectTab(tab)
-                            }
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clickable(
-                                    interactionSource = interactionSource,
-                                    indication = null,
-                                    onClick = onTabClick
-                                )
-                                .testTag("bottom_nav_${tab.name.lowercase()}"),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Box(
-                                modifier = Modifier.height(30.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                    contentDescription = tab.label,
-                                    tint = tint,
-                                    modifier = Modifier
-                                        .graphicsLayer {
-                                            scaleX = iconScale
-                                            scaleY = iconScale
-                                        }
-                                        .size(21.dp)
-                                )
-                            }
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = tab.label,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 11.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                ),
-                                color = tint,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 }

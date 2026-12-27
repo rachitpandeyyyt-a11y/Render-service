@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_rojkit_logo"
+        android:drawable="@drawable/ic_buildx_logo"
         android:gravity="center" />
 </layer-list>

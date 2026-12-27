@@ -20,12 +20,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -45,6 +45,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -54,20 +55,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.data.onGoogleSignInClicked
+import com.example.ui.theme.AppIcons
+import com.example.ui.theme.BuildxBlue
+import com.example.ui.theme.BuildxBlueSoft
+import com.example.ui.theme.BuildxCyan
+import com.example.ui.theme.BuildxIndigo
 import com.example.ui.theme.CatGreenFg
 import com.example.ui.theme.CatRedBg
 import com.example.ui.theme.CatRedFg
-import com.example.ui.theme.RojIndigo
-import com.example.ui.theme.RojPurple
-import com.example.ui.theme.RojPurpleSoft
 import com.example.ui.theme.softTint
 import com.google.firebase.auth.FirebaseUser
-import com.example.ui.theme.AppIcons
 
 private val GoogleBadgeBrush = Brush.linearGradient(
     listOf(Color(0xFF4285F4), Color(0xFF34A853), Color(0xFFFBBC05), Color(0xFFEA4335))
 )
-private val ChatGateIconBrush = Brush.linearGradient(listOf(RojPurple, RojIndigo))
+private val BuildxEmblemBrush = Brush.linearGradient(listOf(BuildxBlue, BuildxIndigo, BuildxCyan))
 
 @Composable
 fun GoogleSignInButton(
@@ -111,10 +113,10 @@ fun GoogleSignInButton(
                 .shadow(
                     elevation = if (isPressed) 2.dp else 8.dp,
                     shape = RoundedCornerShape(50),
-                    ambientColor = RojPurple.copy(alpha = 0.22f),
-                    spotColor = RojPurple.copy(alpha = 0.22f)
+                    ambientColor = BuildxBlue.copy(alpha = 0.22f),
+                    spotColor = BuildxBlue.copy(alpha = 0.22f)
                 )
-                .background(Color(0xFFD5D2E4), RoundedCornerShape(50))
+                .background(Color(0xFFC8D7EE), RoundedCornerShape(50))
         )
         Surface(
             modifier = Modifier
@@ -124,7 +126,7 @@ fun GoogleSignInButton(
                 .testTag("google_sign_in_button"),
             shape = RoundedCornerShape(50),
             color = Color.White,
-            border = BorderStroke(1.dp, Color(0xFFE0DCEB)),
+            border = BorderStroke(1.dp, Color(0xFFDCE5F2)),
             enabled = !isLoading,
             interactionSource = interactionSource,
             onClick = {
@@ -156,7 +158,7 @@ fun GoogleSignInButton(
                 if (isLoading) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(22.dp),
-                        color = RojPurple,
+                        color = BuildxBlue,
                         strokeWidth = 2.5.dp
                     )
                 } else {
@@ -177,7 +179,7 @@ fun GoogleSignInButton(
                     Text(
                         text = text,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color(0xFF1F1F1F)
+                        color = Color(0xFF0F172A)
                     )
                 }
             }
@@ -186,144 +188,191 @@ fun GoogleSignInButton(
 }
 
 @Composable
-fun ChatAuthGateScreen(
-    dailyChatLimit: Int = 50,
+fun BuildxAuthGateScreen(
+    dailyChatLimit: Int = 40,
     boundEmailMasked: String = "",
-    onBack: () -> Unit,
+    externalError: String? = null,
+    isVerifyingDevice: Boolean = false,
     onSignedIn: (FirebaseUser) -> Unit
 ) {
-    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var localError by remember { mutableStateOf<String?>(null) }
+    val activeError = externalError?.takeIf { it.isNotBlank() } ?: localError
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            CircleIconButton(
-                icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "Back",
-                onClick = onBack,
-                testTag = "chat_auth_back_button"
-            )
-            Spacer(Modifier.width(12.dp))
-            Text(
-                text = "RojKit Chat",
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-        }
-
-        Spacer(Modifier.weight(1f))
-
-        Box(
+        Column(
             modifier = Modifier
-                .size(88.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .background(ChatGateIconBrush),
-            contentAlignment = Alignment.Center
+                .widthIn(max = 520.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Icon(
-                AppIcons.AutoAwesome,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(44.dp)
-            )
-        }
+            Spacer(Modifier.weight(1f))
 
-        Spacer(Modifier.height(22.dp))
-
-        Text(
-            text = "Sign in to start chatting",
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(Modifier.height(8.dp))
-
-        Text(
-            text = "Use your Google account to unlock $dailyChatLimit daily tokens synced securely to your profile. All everyday tools work without sign-in.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 8.dp)
-        )
-
-        Spacer(Modifier.height(24.dp))
-
-        RojCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 22.dp) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            Box(
+                modifier = Modifier
+                    .size(92.dp)
+                    .shadow(
+                        elevation = 16.dp,
+                        shape = RoundedCornerShape(28.dp),
+                        spotColor = BuildxBlue.copy(alpha = 0.35f)
+                    )
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(BuildxEmblemBrush),
+                contentAlignment = Alignment.Center
             ) {
-                BenefitRow(icon = Icons.Rounded.CheckCircle, text = "$dailyChatLimit tokens/day (3–9 tok chat • 12–22 tok Coder)")
-                BenefitRow(
-                    icon = Icons.Rounded.CheckCircle,
-                    text = if (boundEmailMasked.isNotBlank()) {
-                        "1 account per phone • Linked to $boundEmailMasked"
-                    } else {
-                        "1 Google account per phone • One-tap Sign-In"
-                    }
+                Icon(
+                    imageVector = AppIcons.AndroidApk,
+                    contentDescription = "Buildx Studio",
+                    tint = Color.White,
+                    modifier = Modifier.size(46.dp)
                 )
-                BenefitRow(icon = AppIcons.Security, text = "Everyday & public API tools work login-free")
             }
-        }
 
-        if (!errorMsg.isNullOrBlank()) {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(22.dp))
+
             Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = softTint(CatRedFg, CatRedBg)
+                shape = RoundedCornerShape(50),
+                color = softTint(BuildxBlue, BuildxBlueSoft),
+                border = BorderStroke(1.dp, BuildxBlue.copy(alpha = 0.25f))
             ) {
                 Text(
-                    text = errorMsg.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = CatRedFg,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    text = "BUILDX STUDIO • v1.0",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = BuildxBlue,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                 )
             }
+
+            Spacer(Modifier.height(14.dp))
+
+            Text(
+                text = "Build Android APKs\nwith AI & Templates",
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                text = "Sign in with Google to access the AI App Builder, match ready-made templates, and package real signed APKs right on your phone.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 6.dp)
+            )
+
+            Spacer(Modifier.height(24.dp))
+
+            BuildxCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 22.dp) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    AuthFeatureRow(
+                        icon = Icons.Rounded.CheckCircle,
+                        text = "1 complete Android app slot included per account"
+                    )
+                    AuthFeatureRow(
+                        icon = AppIcons.AutoAwesome,
+                        text = "Template matching + instant on-device APK signing"
+                    )
+                    AuthFeatureRow(
+                        icon = AppIcons.VerifiedUser,
+                        text = "$dailyChatLimit daily AI builder tokens synced to your profile"
+                    )
+                    AuthFeatureRow(
+                        icon = AppIcons.Security,
+                        text = if (boundEmailMasked.isNotBlank()) {
+                            "1 Google account per phone • Linked to $boundEmailMasked"
+                        } else {
+                            "1 Google account per device • Protected studio access"
+                        }
+                    )
+                }
+            }
+
+            if (isVerifyingDevice) {
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = BuildxBlue
+                    )
+                    Text(
+                        text = "Verifying device & studio workspace...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (!activeError.isNullOrBlank()) {
+                Spacer(Modifier.height(14.dp))
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_error_banner"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = softTint(CatRedFg, CatRedBg),
+                    border = BorderStroke(1.dp, CatRedFg.copy(alpha = 0.25f))
+                ) {
+                    Text(
+                        text = activeError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CatRedFg,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(22.dp))
+
+            GoogleSignInButton(
+                text = "Sign in with Google to Start",
+                onAuthSuccess = { user ->
+                    localError = null
+                    onSignedIn(user)
+                },
+                onAuthError = { msg -> localError = msg }
+            )
+
+            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.weight(1.2f))
         }
-
-        Spacer(Modifier.height(22.dp))
-
-        GoogleSignInButton(
-            text = "Sign in with Google",
-            onAuthSuccess = { user ->
-                errorMsg = null
-                onSignedIn(user)
-            },
-            onAuthError = { msg -> errorMsg = msg }
-        )
-
-        Spacer(Modifier.height(16.dp))
-        Spacer(Modifier.weight(1.2f))
     }
 }
 
 @Composable
-private fun BenefitRow(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String) {
+private fun AuthFeatureRow(icon: ImageVector, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             modifier = Modifier
                 .size(28.dp)
                 .clip(CircleShape)
-                .background(softTint(RojPurple, RojPurpleSoft)),
+                .background(softTint(BuildxBlue, BuildxBlueSoft)),
             contentAlignment = Alignment.Center
         ) {
             Icon(icon, contentDescription = null, tint = CatGreenFg, modifier = Modifier.size(16.dp))
         }
         Spacer(Modifier.width(10.dp))
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
     }
 }

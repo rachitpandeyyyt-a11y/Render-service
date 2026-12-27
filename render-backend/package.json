@@ -1,8 +1,8 @@
 {
-  "name": "rojkit-render-backend",
+  "name": "buildx-render-backend",
   "version": "1.0.0",
   "private": true,
-  "description": "RojKit AI multi-provider proxy server with full Web Admin Panel for Render",
+  "description": "Buildx AI App Builder backend with ZIP HTML template manager, 1-app quota & Web Admin Panel",
   "main": "server.js",
   "engines": {
     "node": ">=20.0.0"

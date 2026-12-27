@@ -4,11 +4,29 @@
   // Auth uses a 30-day HttpOnly cookie set by the server (never localStorage/sessionStorage).
   let isAuthenticated = false;
   let cachedProviders = [];
+  let cachedTemplates = [];
   let autoSmartRoutingEnabled = true;
   let probePollTimer = null;
   let toastTimer = null;
 
   const $ = (id) => document.getElementById(id);
+
+  function fileToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const bytes = new Uint8Array(reader.result);
+        let binary = "";
+        const chunk = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunk) {
+          binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+        }
+        resolve(btoa(binary));
+      };
+      reader.onerror = () => reject(new Error("Could not read selected file."));
+      reader.readAsArrayBuffer(file);
+    });
+  }
 
   function showToast(msg, kind = "") {
     const el = $("toast");
@@ -38,7 +56,7 @@
   async function apiFetch(url, options = {}) {
     const headers = {
       Accept: "application/json",
-      "X-Requested-With": "RojKitAdmin",
+      "X-Requested-With": "BuildxAdmin",
       ...(options.body ? { "Content-Type": "application/json" } : {}),
       ...(options.headers || {}),
     };
@@ -64,6 +82,7 @@
   function showLogin(msg) {
     isAuthenticated = false;
     cachedProviders = [];
+    cachedTemplates = [];
     $("adminPasswordInput").value = "";
     $("appView").classList.add("hidden");
     $("loginView").classList.remove("hidden");
@@ -75,7 +94,7 @@
       await fetch("/api/admin/logout", {
         method: "POST",
         credentials: "same-origin",
-        headers: { "X-Requested-With": "RojKitAdmin" },
+        headers: { "X-Requested-With": "BuildxAdmin" },
       });
     } catch {
       // ignore network errors during sign-out
@@ -85,7 +104,15 @@
 
   async function loadAll() {
     try {
-      await Promise.all([loadOverview(), loadProviders(), loadNotifications(), loadUsers(), loadDevices(), loadReportsAndLogs()]);
+      await Promise.all([
+        loadOverview(),
+        loadTemplates(),
+        loadProviders(),
+        loadNotifications(),
+        loadUsers(),
+        loadDevices(),
+        loadReportsAndLogs(),
+      ]);
     } catch (err) {
       showToast(err.message || "Failed to load admin data", "err");
     }
@@ -119,6 +146,8 @@
     const grid = $("statsGrid");
     grid.replaceChildren();
     const cards = [
+      ["HTML Templates", `${s.enabledTemplates ?? 0} / ${s.totalTemplates ?? 0}`],
+      ["Apps Built (1/user)", s.totalBuiltApps ?? 0],
       ["Tokens Used Today", s.messagesToday ?? 0],
       ["Active Users Today", s.activeToday ?? 0],
       ["Total Users", s.totalUsers ?? 0],
@@ -126,7 +155,6 @@
       ["Live Notifications", s.notificationsCount ?? 0],
       ["Enabled Providers", `${s.enabledProviders ?? 0} / ${s.totalProviders ?? 0}`],
       ["Auto Smart-Routing", cfg.autoSmartRouting !== false ? "ON" : "OFF"],
-      ["Open Reports", s.openReports ?? 0],
       ["Total Succeeded", s.totalSucceeded ?? 0],
     ];
     for (const [label, value] of cards) {
@@ -135,7 +163,7 @@
       grid.appendChild(card);
     }
 
-    $("dailyLimitInput").value = cfg.dailyLimit ?? 50;
+    $("dailyLimitInput").value = cfg.dailyLimit ?? 40;
     $("maxCharsInput").value = cfg.maxPromptChars ?? 4000;
     $("maintenanceInput").checked = Boolean(cfg.maintenanceMode);
     if ($("oneAccountPerDeviceInput")) {
@@ -419,6 +447,113 @@
     $("editModal")?.classList.add("hidden");
   }
 
+  function renderTemplates() {
+    const list = $("templateList");
+    if (!list) return;
+    list.replaceChildren();
+    if (cachedTemplates.length === 0) {
+      list.appendChild(makeEl("p", "muted", "No .zip HTML templates uploaded yet. Upload one above!"));
+      return;
+    }
+
+    for (const t of cachedTemplates) {
+      const item = makeEl("div", "provider-item");
+      const meta = makeEl("div", "provider-meta");
+
+      const titleRow = makeEl("div", "provider-title");
+      titleRow.appendChild(makeEl("span", "", t.name));
+      titleRow.appendChild(
+        makeEl("span", t.enabled ? "badge badge-ok" : "badge badge-warn", t.enabled ? "Enabled" : "Disabled")
+      );
+      titleRow.appendChild(
+        makeEl("span", "badge", `${t.fileCount || 1} file(s) • ${Math.max(1, Math.round((t.totalBytes || 0) / 1024))} KB`)
+      );
+      if (Array.isArray(t.permissions) && t.permissions.length > 0) {
+        for (const perm of t.permissions) {
+          titleRow.appendChild(makeEl("span", "badge badge-warn", perm.replace("android.permission.", "")));
+        }
+      } else {
+        titleRow.appendChild(makeEl("span", "badge", "INTERNET only"));
+      }
+
+      const descLine = makeEl(
+        "div",
+        "provider-url",
+        `${t.description || "No description"} • Keywords: ${(t.keywords || []).join(", ") || "—"}`
+      );
+      const filesLine = makeEl(
+        "div",
+        "provider-url",
+        `ZIP: ${t.fileName || "template.zip"} • Files: ${(t.fileList || []).join(", ") || "index.html"}`
+      );
+      meta.append(titleRow, descLine, filesLine);
+
+      const actions = makeEl("div", "provider-actions");
+      const toggleBtn = makeEl(
+        "button",
+        t.enabled ? "btn btn-outline btn-sm" : "btn btn-success btn-sm",
+        t.enabled ? "Disable" : "Enable"
+      );
+      toggleBtn.type = "button";
+      toggleBtn.addEventListener("click", async () => {
+        try {
+          await apiFetch(`/api/admin/templates/${encodeURIComponent(t.id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ enabled: !t.enabled }),
+          });
+          showToast(`${t.name} ${!t.enabled ? "enabled" : "disabled"}.`, "ok");
+          await Promise.all([loadTemplates(), loadOverview()]);
+        } catch (err) {
+          showToast(err.message, "err");
+        }
+      });
+
+      const editBtn = makeEl("button", "btn btn-outline btn-sm", "Edit");
+      editBtn.type = "button";
+      editBtn.addEventListener("click", () => openEditTemplateModal(t));
+
+      const deleteBtn = makeEl("button", "btn btn-danger btn-sm", "Delete");
+      deleteBtn.type = "button";
+      deleteBtn.addEventListener("click", async () => {
+        if (!window.confirm(`Delete template "${t.name}"?`)) return;
+        try {
+          await apiFetch(`/api/admin/templates/${encodeURIComponent(t.id)}`, { method: "DELETE" });
+          showToast(`Deleted template ${t.name}.`, "ok");
+          await Promise.all([loadTemplates(), loadOverview()]);
+        } catch (err) {
+          showToast(err.message, "err");
+        }
+      });
+
+      actions.append(toggleBtn, editBtn, deleteBtn);
+      item.append(meta, actions);
+      list.appendChild(item);
+    }
+  }
+
+  async function loadTemplates() {
+    if (!$("templateList")) return;
+    const data = await apiFetch("/api/admin/templates");
+    cachedTemplates = Array.isArray(data.templates) ? data.templates : [];
+    renderTemplates();
+  }
+
+  function openEditTemplateModal(t) {
+    $("editTplId").value = t.id || "";
+    $("editTplName").value = t.name || "";
+    $("editTplKeywords").value = Array.isArray(t.keywords) ? t.keywords.join(", ") : "";
+    $("editTplDesc").value = t.description || "";
+    $("editTplPerms").value = Array.isArray(t.permissions) ? t.permissions.join("\n") : "";
+    $("editTplZipInput").value = "";
+    $("editTplEnabled").checked = Boolean(t.enabled);
+    showInlineError("editTplError", "");
+    $("editTemplateModal").classList.remove("hidden");
+  }
+
+  function closeEditTemplateModal() {
+    $("editTemplateModal")?.classList.add("hidden");
+  }
+
   async function loadUsers() {
     const q = $("userSearchInput").value.trim();
     const data = await apiFetch(`/api/admin/users?q=${encodeURIComponent(q)}`);
@@ -427,8 +562,8 @@
     const users = Array.isArray(data.users) ? data.users : [];
     if (users.length === 0) {
       const tr = makeEl("tr");
-      const td = makeEl("td", "muted", "No chat users yet.");
-      td.colSpan = 6;
+      const td = makeEl("td", "muted", "No users yet.");
+      td.colSpan = 7;
       tr.appendChild(td);
       tbody.appendChild(tr);
       return;
@@ -443,6 +578,17 @@
       userCell.appendChild(makeEl("div", "muted", u.uid));
       if (u.deviceId) {
         userCell.appendChild(makeEl("span", "badge", `Device: ${u.deviceId.slice(0, 10)}…`));
+      }
+
+      const appCell = makeEl("td");
+      if (u.builtApp && u.builtApp.appName) {
+        appCell.appendChild(makeEl("div", "", u.builtApp.appName));
+        appCell.appendChild(makeEl("div", "muted", u.builtApp.packageName || ""));
+        if (u.builtApp.templateName) {
+          appCell.appendChild(makeEl("span", "badge badge-ok", `Tpl: ${u.builtApp.templateName}`));
+        }
+      } else {
+        appCell.appendChild(makeEl("span", "badge", "0 / 1 Built"));
       }
 
       const todayCell = makeEl("td", "", `${u.usedToday} / ${u.dailyLimit} tok`);
@@ -466,8 +612,23 @@
           showToast(err.message, "err");
         }
       });
+      wrap.appendChild(resetBtn);
 
-      wrap.append(resetBtn);
+      if ((u.appsBuiltCount || 0) > 0 || u.builtApp) {
+        const resetAppBtn = makeEl("button", "btn btn-outline btn-sm", "Reset App Limit");
+        resetAppBtn.type = "button";
+        resetAppBtn.addEventListener("click", async () => {
+          if (!window.confirm(`Allow ${u.email || u.uid} to build a fresh app again (resets 1-app limit)?`)) return;
+          try {
+            await apiFetch(`/api/admin/users/${encodeURIComponent(u.uid)}/reset-app`, { method: "POST" });
+            showToast("User 1-app limit reset.", "ok");
+            await Promise.all([loadUsers(), loadOverview()]);
+          } catch (err) {
+            showToast(err.message, "err");
+          }
+        });
+        wrap.appendChild(resetAppBtn);
+      }
 
       if (u.deviceId) {
         const unbindBtn = makeEl("button", "btn btn-outline btn-sm", "Unbind Device");
@@ -503,7 +664,7 @@
 
       wrap.appendChild(banBtn);
       actionsCell.appendChild(wrap);
-      tr.append(userCell, todayCell, totalCell, statusCell, lastCell, actionsCell);
+      tr.append(userCell, appCell, todayCell, totalCell, statusCell, lastCell, actionsCell);
       tbody.appendChild(tr);
     }
   }
@@ -684,7 +845,7 @@
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
-          "X-Requested-With": "RojKitAdmin",
+          "X-Requested-With": "BuildxAdmin",
         },
         body: JSON.stringify({ password: $("adminPasswordInput").value }),
       });
@@ -722,7 +883,7 @@
       const a = document.createElement("a");
       a.href = url;
       const suffix = includeKeys ? "full-backup" : "config";
-      a.download = `rojkit-ai-${suffix}-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `buildx-ai-${suffix}-${new Date().toISOString().slice(0, 10)}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -802,11 +963,127 @@
       document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       const target = btn.getAttribute("data-tab");
-      ["overview", "providers", "notifications", "users", "reports"].forEach((name) => {
+      ["overview", "templates", "providers", "notifications", "users", "reports"].forEach((name) => {
         const sec = $(`tab-${name}`);
         if (sec) sec.classList.toggle("hidden", name !== target);
       });
     });
+  });
+
+  $("tplZipInput")?.addEventListener("change", () => {
+    const f = $("tplZipInput").files && $("tplZipInput").files[0];
+    const hint = $("tplZipHint");
+    if (!hint) return;
+    hint.textContent = f ? `Selected: ${f.name} (${Math.max(1, Math.round(f.size / 1024))} KB)` : "";
+  });
+
+  $("addTemplateForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    showInlineError("addTemplateError", "");
+    const name = $("tplNameInput").value.trim();
+    const keywords = $("tplKeywordsInput").value.trim();
+    const description = $("tplDescInput").value.trim();
+    const file = $("tplZipInput").files && $("tplZipInput").files[0];
+    if (!name) {
+      showInlineError("addTemplateError", "Template name is required.");
+      return;
+    }
+    if (!file) {
+      showInlineError("addTemplateError", "Please choose a .zip file containing index.html.");
+      return;
+    }
+    if (file.size > 2_500_000) {
+      showInlineError("addTemplateError", "ZIP file exceeds 2.4 MB limit.");
+      return;
+    }
+    const checkedPerms = [...document.querySelectorAll("#tplPermCheckboxes input:checked")].map((el) => el.value);
+    const customPerms = $("tplCustomPermsInput").value.trim();
+    const permissions = [...checkedPerms, ...(customPerms ? [customPerms] : [])];
+
+    const btn = $("addTemplateBtn");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Uploading ZIP...";
+    }
+    try {
+      const zipBase64 = await fileToBase64(file);
+      await apiFetch("/api/admin/templates", {
+        method: "POST",
+        body: JSON.stringify({
+          name,
+          keywords,
+          description,
+          permissions,
+          zipBase64,
+          fileName: file.name,
+          enabled: true,
+        }),
+      });
+      $("addTemplateForm").reset();
+      if ($("tplZipHint")) $("tplZipHint").textContent = "";
+      showToast(`Template "${name}" uploaded!`, "ok");
+      await Promise.all([loadTemplates(), loadOverview()]);
+    } catch (err) {
+      showInlineError("addTemplateError", err.message);
+      showToast(err.message, "err");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Upload Template (.zip)";
+      }
+    }
+  });
+
+  $("editTemplateForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    showInlineError("editTplError", "");
+    const id = $("editTplId").value;
+    const name = $("editTplName").value.trim();
+    if (!id || !name) {
+      showInlineError("editTplError", "Template name is required.");
+      return;
+    }
+    const btn = $("saveTplModalBtn");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Saving...";
+    }
+    try {
+      const payload = {
+        name,
+        keywords: $("editTplKeywords").value.trim(),
+        description: $("editTplDesc").value.trim(),
+        permissions: $("editTplPerms").value.trim(),
+        enabled: $("editTplEnabled").checked,
+      };
+      const file = $("editTplZipInput").files && $("editTplZipInput").files[0];
+      if (file) {
+        if (file.size > 2_500_000) throw new Error("Replacement ZIP exceeds 2.4 MB limit.");
+        payload.zipBase64 = await fileToBase64(file);
+        payload.fileName = file.name;
+      }
+      await apiFetch(`/api/admin/templates/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+      closeEditTemplateModal();
+      showToast("Template updated.", "ok");
+      await Promise.all([loadTemplates(), loadOverview()]);
+    } catch (err) {
+      showInlineError("editTplError", err.message);
+      showToast(err.message, "err");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Save Template";
+      }
+    }
+  });
+
+  $("closeTplModalBtn")?.addEventListener("click", closeEditTemplateModal);
+  $("cancelTplModalBtn")?.addEventListener("click", closeEditTemplateModal);
+  $("editTemplateModal")?.addEventListener("click", (e) => {
+    if (e.target === $("editTemplateModal")) closeEditTemplateModal();
   });
 
   $("settingsForm").addEventListener("submit", async (e) => {
@@ -1003,8 +1280,8 @@
       showInlineError("editModalError", "Temperature must be between 0 and 2, or leave blank for auto.");
       return;
     }
-    if (timeoutRaw !== "" && (!Number.isFinite(Number(timeoutRaw)) || Number(timeoutRaw) < 5000 || Number(timeoutRaw) > 60000)) {
-      showInlineError("editModalError", "Timeout must be between 5000 and 60000 ms.");
+    if (timeoutRaw !== "" && (!Number.isFinite(Number(timeoutRaw)) || Number(timeoutRaw) < 5000 || Number(timeoutRaw) > 95000)) {
+      showInlineError("editModalError", "Timeout must be between 5000 and 95000 ms.");
       return;
     }
     if (maxTokensRaw !== "" && (!Number.isFinite(Number(maxTokensRaw)) || Number(maxTokensRaw) < 64 || Number(maxTokensRaw) > 4096)) {
@@ -1102,7 +1379,7 @@
     try {
       const res = await fetch("/api/admin/me", {
         credentials: "same-origin",
-        headers: { Accept: "application/json", "X-Requested-With": "RojKitAdmin" },
+        headers: { Accept: "application/json", "X-Requested-With": "BuildxAdmin" },
       });
       if (res.ok) {
         showApp();

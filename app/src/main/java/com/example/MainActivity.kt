@@ -8,18 +8,21 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.ui.RojKitApp
-import com.example.ui.RojKitViewModel
-import com.example.ui.theme.RojKitTheme
+import com.example.ui.BuildxApp
+import com.example.ui.BuildxViewModel
+import com.example.ui.theme.BuildxTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val systemNight = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
-        window.decorView.setBackgroundColor(if (systemNight) AndroidColor.parseColor("#0B0D12") else AndroidColor.parseColor("#F6F7FA"))
+        window.decorView.setBackgroundColor(
+            if (systemNight) AndroidColor.parseColor("#0B0F19") else AndroidColor.parseColor("#F4F7FC")
+        )
         enableEdgeToEdge(
             statusBarStyle = if (systemNight) SystemBarStyle.dark(AndroidColor.TRANSPARENT)
             else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
@@ -27,12 +30,12 @@ class MainActivity : ComponentActivity() {
             else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
         )
         setContent {
-            val vm: RojKitViewModel = viewModel()
+            val vm: BuildxViewModel = viewModel()
             val isDarkTheme by vm.isDarkTheme.collectAsStateWithLifecycle()
-            val lastAppliedDark = androidx.compose.runtime.remember { booleanArrayOf(systemNight) }
+            val lastAppliedDark = remember { booleanArrayOf(systemNight) }
             LaunchedEffect(isDarkTheme) {
                 window.decorView.setBackgroundColor(
-                    if (isDarkTheme) AndroidColor.parseColor("#0B0D12") else AndroidColor.parseColor("#F6F7FA")
+                    if (isDarkTheme) AndroidColor.parseColor("#0B0F19") else AndroidColor.parseColor("#F4F7FC")
                 )
                 if (isDarkTheme != lastAppliedDark[0]) {
                     lastAppliedDark[0] = isDarkTheme
@@ -44,8 +47,8 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
-            RojKitTheme(darkTheme = isDarkTheme) {
-                RojKitApp(vm = vm)
+            BuildxTheme(darkTheme = isDarkTheme) {
+                BuildxApp(vm = vm)
             }
         }
     }

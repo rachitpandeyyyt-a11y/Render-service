@@ -39,10 +39,12 @@ data class WebAppConfig(
     val customUserAgent: String = "",
     val fileUploadsEnabled: Boolean = true,
     val darkModeHint: Boolean = false,
-    val allowHttp: Boolean = true
+    val allowHttp: Boolean = true,
+    val permissions: List<String> = emptyList()
 ) {
     fun toJsonBytes(): ByteArray {
-        val sb = StringBuilder(512)
+        val cleanPerms = ApkBinaryPatcher.normalizePermissions(permissions)
+        val sb = StringBuilder(640)
         sb.append("{\n")
         sb.append("  \"appName\": ").append(jsonStr(appName)).append(",\n")
         sb.append("  \"url\": ").append(jsonStr(normalizedUrl())).append(",\n")
@@ -66,7 +68,13 @@ data class WebAppConfig(
         sb.append("  \"openExternalInBrowser\": ").append(openExternalInBrowser).append(",\n")
         sb.append("  \"customUserAgent\": ").append(jsonStr(customUserAgent)).append(",\n")
         sb.append("  \"fileUploadsEnabled\": ").append(fileUploadsEnabled).append(",\n")
-        sb.append("  \"darkModeHint\": ").append(darkModeHint).append("\n")
+        sb.append("  \"darkModeHint\": ").append(darkModeHint).append(",\n")
+        sb.append("  \"permissions\": [")
+        cleanPerms.forEachIndexed { idx, perm ->
+            if (idx > 0) sb.append(", ")
+            sb.append(jsonStr(perm))
+        }
+        sb.append("]\n")
         sb.append("}")
         return sb.toString().toByteArray(StandardCharsets.UTF_8)
     }
@@ -74,7 +82,11 @@ data class WebAppConfig(
     fun normalizedUrl(): String {
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return "https://example.com"
-        return if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+        return if (
+            trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true) ||
+            trimmed.startsWith("file://", ignoreCase = true)
+        ) {
             trimmed
         } else {
             "https://$trimmed"
@@ -110,9 +122,35 @@ object ApkBinaryPatcher {
 
     private const val RES_XML_TYPE = 0x0003
     private const val RES_STRING_POOL_TYPE = 0x0001
+    private const val RES_XML_RESOURCE_MAP_TYPE = 0x0180
     private const val RES_XML_START_ELEMENT_TYPE = 0x0102
+    private const val RES_XML_END_ELEMENT_TYPE = 0x0103
     private const val RES_TABLE_PACKAGE_TYPE = 0x0200
+    private const val ATTR_ANDROID_NAME_RES_ID = 0x01010003
+    private const val TYPE_STRING = 0x03
     private const val UTF8_FLAG = 0x0100
+
+    fun normalizePermissions(rawPermissions: List<String>): List<String> {
+        val out = LinkedHashSet<String>()
+        for (raw in rawPermissions) {
+            val cleaned = raw.trim()
+                .replace(Regex("[^A-Za-z0-9._]"), "")
+            if (cleaned.isBlank()) continue
+            val normalized = when {
+                cleaned.lowercase(Locale.US).startsWith("android.permission.") -> {
+                    val suffix = cleaned.substring("android.permission.".length).uppercase(Locale.US)
+                    if (suffix.isBlank()) "" else "android.permission.$suffix"
+                }
+                '.' in cleaned -> cleaned
+                else -> "android.permission.${cleaned.uppercase(Locale.US)}"
+            }
+            if (normalized.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+"))) {
+                out.add(normalized)
+                if (out.size >= 24) break
+            }
+        }
+        return out.toList()
+    }
 
     fun sanitizePackageName(raw: String, fallbackSeed: String = "webapp"): String {
         val cleaned = raw.trim().lowercase(Locale.US)
@@ -131,12 +169,36 @@ object ApkBinaryPatcher {
             .take(18)
             .ifBlank { "webapp" }
         val safeSlug = if (slug[0].isDigit()) "a$slug" else slug
-        return "com.rojkit.$safeSlug"
+        return "com.buildx.$safeSlug"
     }
 
     /**
-     * Rewrites AndroidManifest.xml binary AXML string pool and key manifest attributes
-     * (versionCode, screenOrientation, usesCleartextTraffic) while preserving all chunk offsets.
+     * Decodes all strings stored in a binary AXML string pool (supports both UTF-8 and UTF-16LE).
+     */
+    fun extractManifestStrings(rawAxml: ByteArray): List<String> {
+        val buf = ByteBuffer.wrap(rawAxml).order(ByteOrder.LITTLE_ENDIAN)
+        val xmlType = buf.getShort(0).toInt() and 0xFFFF
+        val xmlHeaderSize = buf.getShort(2).toInt() and 0xFFFF
+        require(xmlType == RES_XML_TYPE) { "Invalid binary manifest header" }
+        val poolOffset = xmlHeaderSize
+        val poolType = buf.getShort(poolOffset).toInt() and 0xFFFF
+        val poolHeaderSize = buf.getShort(poolOffset + 2).toInt() and 0xFFFF
+        require(poolType == RES_STRING_POOL_TYPE) { "Manifest string pool missing" }
+        val stringCount = buf.getInt(poolOffset + 8)
+        val flags = buf.getInt(poolOffset + 16)
+        val stringsStart = buf.getInt(poolOffset + 20)
+        val isUtf8 = (flags and UTF8_FLAG) != 0
+        val stringsBase = poolOffset + stringsStart
+        return List(stringCount) { i ->
+            val off = stringsBase + buf.getInt(poolOffset + poolHeaderSize + i * 4)
+            if (isUtf8) readUtf8PoolString(rawAxml, off) else readUtf16PoolString(rawAxml, off)
+        }
+    }
+
+    /**
+     * Rewrites AndroidManifest.xml binary AXML string pool, dynamically injects any requested
+     * <uses-permission android:name="..."/> entries before <application>, and updates key
+     * manifest attributes (versionCode, screenOrientation, usesCleartextTraffic).
      */
     fun patchManifestAxml(rawAxml: ByteArray, config: WebAppConfig): ByteArray {
         val buf = ByteBuffer.wrap(rawAxml).order(ByteOrder.LITTLE_ENDIAN)
@@ -165,11 +227,106 @@ object ApkBinaryPatcher {
 
         val replacements = mapOf(
             SHELL_PACKAGE to config.packageName,
-            SHELL_APP_LABEL to config.appName.trim().ifBlank { "Web App" },
+            SHELL_APP_LABEL to config.appName.trim().ifBlank { "Buildx App" },
             SHELL_VERSION_NAME to config.versionName.trim().ifBlank { "1.0.0" }
         )
 
-        val updatedStrings = decodedStrings.map { s -> replacements[s] ?: s }
+        val updatedStrings = decodedStrings.map { s -> replacements[s] ?: s }.toMutableList()
+
+        val remainderStart = poolOffset + poolSize
+        val origRemainder = rawAxml.copyOfRange(remainderStart, rawAxml.size)
+        val remBuf = ByteBuffer.wrap(origRemainder).order(ByteOrder.LITTLE_ENDIAN)
+
+        var nameAttrIdx = -1
+        val existingPerms = HashSet<String>()
+        var applicationChunkOffset = -1
+
+        var rCursor = 0
+        while (rCursor + 8 <= origRemainder.size) {
+            val type = remBuf.getShort(rCursor).toInt() and 0xFFFF
+            val cHeaderSize = remBuf.getShort(rCursor + 2).toInt() and 0xFFFF
+            val chunkSize = remBuf.getInt(rCursor + 4)
+            if (chunkSize < 8 || rCursor + chunkSize > origRemainder.size) break
+            if (type == RES_XML_RESOURCE_MAP_TYPE && nameAttrIdx < 0) {
+                val resCount = (chunkSize - cHeaderSize) / 4
+                for (idx in 0 until resCount) {
+                    val resId = remBuf.getInt(rCursor + cHeaderSize + idx * 4)
+                    if (resId == ATTR_ANDROID_NAME_RES_ID) {
+                        nameAttrIdx = idx
+                        break
+                    }
+                }
+            } else if (type == RES_XML_START_ELEMENT_TYPE && chunkSize >= 36) {
+                val elNameIdx = remBuf.getInt(rCursor + 20)
+                val elName = updatedStrings.getOrNull(elNameIdx)
+                if (elName == "uses-permission") {
+                    val attrStart = remBuf.getShort(rCursor + 24).toInt() and 0xFFFF
+                    val attrSize = remBuf.getShort(rCursor + 26).toInt() and 0xFFFF
+                    val attrCount = remBuf.getShort(rCursor + 28).toInt() and 0xFFFF
+                    var attrOff = rCursor + 16 + attrStart
+                    repeat(attrCount) {
+                        if (attrOff + 20 <= rCursor + chunkSize) {
+                            val aNameIdx = remBuf.getInt(attrOff + 4)
+                            if (updatedStrings.getOrNull(aNameIdx) == "name") {
+                                val valIdx = remBuf.getInt(attrOff + 16)
+                                updatedStrings.getOrNull(valIdx)?.let { existingPerms.add(it) }
+                            }
+                        }
+                        attrOff += attrSize
+                    }
+                } else if (elName == "application" && applicationChunkOffset < 0) {
+                    applicationChunkOffset = rCursor
+                }
+            }
+            rCursor += chunkSize
+        }
+
+        val androidNsUriIdx = updatedStrings.indexOf("http://schemas.android.com/apk/res/android")
+        val permsToInject = normalizePermissions(config.permissions).filterNot { it in existingPerms }
+
+        val updatedRemainder = if (
+            permsToInject.isNotEmpty() &&
+            applicationChunkOffset >= 0 &&
+            nameAttrIdx >= 0 &&
+            androidNsUriIdx >= 0
+        ) {
+            var usesPermNameIdx = updatedStrings.indexOf("uses-permission")
+            if (usesPermNameIdx < 0) {
+                usesPermNameIdx = updatedStrings.size
+                updatedStrings.add("uses-permission")
+            }
+
+            val insertedChunks = ByteArrayOutputStream()
+            for (perm in permsToInject) {
+                var permStrIdx = updatedStrings.indexOf(perm)
+                if (permStrIdx < 0) {
+                    permStrIdx = updatedStrings.size
+                    updatedStrings.add(perm)
+                }
+                insertedChunks.write(
+                    buildUsesPermissionElementPair(
+                        usesPermissionNameIdx = usesPermNameIdx,
+                        androidNsUriIdx = androidNsUriIdx,
+                        nameAttrIdx = nameAttrIdx,
+                        permStringIdx = permStrIdx
+                    )
+                )
+            }
+            val injectedBytes = insertedChunks.toByteArray()
+            ByteArray(origRemainder.size + injectedBytes.size).also { merged ->
+                System.arraycopy(origRemainder, 0, merged, 0, applicationChunkOffset)
+                System.arraycopy(injectedBytes, 0, merged, applicationChunkOffset, injectedBytes.size)
+                System.arraycopy(
+                    origRemainder,
+                    applicationChunkOffset,
+                    merged,
+                    applicationChunkOffset + injectedBytes.size,
+                    origRemainder.size - applicationChunkOffset
+                )
+            }
+        } else {
+            origRemainder
+        }
 
         // Preserve any trailing styles payload intact
         val stylesBytes = if (styleCount > 0 && stylesStart > 0 && poolOffset + stylesStart < poolOffset + poolSize) {
@@ -194,12 +351,10 @@ object ApkBinaryPatcher {
             stylesBytes = stylesBytes
         )
 
-        val remainderStart = poolOffset + poolSize
-        val remainder = rawAxml.copyOfRange(remainderStart, rawAxml.size)
-        val out = ByteArray(xmlHeaderSize + newPool.size + remainder.size)
+        val out = ByteArray(xmlHeaderSize + newPool.size + updatedRemainder.size)
         System.arraycopy(rawAxml, 0, out, 0, xmlHeaderSize)
         System.arraycopy(newPool, 0, out, xmlHeaderSize, newPool.size)
-        System.arraycopy(remainder, 0, out, xmlHeaderSize + newPool.size, remainder.size)
+        System.arraycopy(updatedRemainder, 0, out, xmlHeaderSize + newPool.size, updatedRemainder.size)
 
         val outBuf = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
         outBuf.putInt(4, out.size)
@@ -246,6 +401,47 @@ object ApkBinaryPatcher {
         }
 
         return out
+    }
+
+    private fun buildUsesPermissionElementPair(
+        usesPermissionNameIdx: Int,
+        androidNsUriIdx: Int,
+        nameAttrIdx: Int,
+        permStringIdx: Int
+    ): ByteArray {
+        val bb = ByteBuffer.allocate(56 + 24).order(ByteOrder.LITTLE_ENDIAN)
+        // RES_XML_START_ELEMENT_TYPE (56 bytes: 16 header + 20 ext + 20 attr)
+        bb.putShort(RES_XML_START_ELEMENT_TYPE.toShort())
+        bb.putShort(16) // headerSize
+        bb.putInt(56)   // chunkSize
+        bb.putInt(0)    // lineNumber
+        bb.putInt(-1)   // comment
+        bb.putInt(-1)   // ns
+        bb.putInt(usesPermissionNameIdx) // name
+        bb.putShort(20) // attributeStart (relative to node header end at +16)
+        bb.putShort(20) // attributeSize
+        bb.putShort(1)  // attributeCount
+        bb.putShort(0)  // idIndex
+        bb.putShort(0)  // classIndex
+        bb.putShort(0)  // styleIndex
+        // Attribute: android:name="..."
+        bb.putInt(androidNsUriIdx) // ns
+        bb.putInt(nameAttrIdx)     // name
+        bb.putInt(permStringIdx)   // rawValue
+        bb.putShort(8)             // typedValue size
+        bb.put(0.toByte())         // typedValue res0
+        bb.put(TYPE_STRING.toByte()) // typedValue dataType
+        bb.putInt(permStringIdx)   // typedValue data
+
+        // RES_XML_END_ELEMENT_TYPE (24 bytes: 16 header + 8 ext)
+        bb.putShort(RES_XML_END_ELEMENT_TYPE.toShort())
+        bb.putShort(16)
+        bb.putInt(24)
+        bb.putInt(0)
+        bb.putInt(-1)
+        bb.putInt(-1)
+        bb.putInt(usesPermissionNameIdx)
+        return bb.array()
     }
 
     /**

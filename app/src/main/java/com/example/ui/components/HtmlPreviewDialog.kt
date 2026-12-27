@@ -57,7 +57,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.AiChatHelpers
 import com.example.ui.theme.AppIcons
-import com.example.ui.theme.RojPurple
+import com.example.ui.theme.BuildxBlue
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -186,7 +186,7 @@ fun HtmlPreviewDialog(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(50),
-                                color = if (mobileViewport) RojPurple else Color(0xFF21262D),
+                                color = if (mobileViewport) BuildxBlue else Color(0xFF21262D),
                                 onClick = { mobileViewport = !mobileViewport },
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
@@ -246,7 +246,7 @@ fun HtmlPreviewDialog(
                 if (loadProgress in 1..99) {
                     LinearProgressIndicator(
                         progress = { loadProgress / 100f },
-                        color = RojPurple,
+                        color = BuildxBlue,
                         trackColor = Color(0xFF21262D),
                         modifier = Modifier
                             .fillMaxWidth()

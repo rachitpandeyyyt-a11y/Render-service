@@ -1,27 +1,7 @@
 <resources>
-    <string name="app_name">RojKit</string>
-    <string name="app_tagline">Your Everyday Toolkit</string>
-    <string name="search_tools_hint">Search tools...</string>
-    <string name="premium_tools">Premium Tools</string>
-    <string name="premium_subtitle">Unlock more powerful features</string>
-    <string name="explore">Explore</string>
-    <string name="all_tools">All Tools</string>
-    <string name="view_all">View All</string>
-    <string name="special_for_you">Special for You!</string>
-    <string name="special_promo_sub">Explore amazing tools and boost your productivity.</string>
-    <string name="get_started">Get Started</string>
-    <string name="nav_home">Home</string>
-    <string name="nav_categories">Categories</string>
-    <string name="nav_favorites">Favorites</string>
-    <string name="nav_profile">Profile</string>
-    <string name="vpn_title">RojKit VPN</string>
-    <string name="vpn_subtitle">Fast Private Shield</string>
-    <string name="vpn_status_disconnected">Disconnected</string>
-    <string name="vpn_status_connecting">Connecting to server...</string>
-    <string name="vpn_status_connected">Protected • Connected</string>
-    <string name="vpn_status_reconnecting">Reconnecting...</string>
-    <string name="vpn_status_disconnecting">Disconnecting...</string>
-    <string name="vpn_connect">Connect</string>
-    <string name="vpn_disconnect">Disconnect</string>
-    <string name="vpn_select_server">Select VPN Server</string>
+    <string name="app_name">Buildx</string>
+    <string name="app_tagline">AI App Builder Studio</string>
+    <string name="create_app_cta">Create an App</string>
+    <string name="templates_heading">Uploaded Templates</string>
+    <string name="your_app_heading">Your Built App</string>
 </resources>

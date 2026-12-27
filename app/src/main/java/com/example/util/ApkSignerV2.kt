@@ -38,11 +38,11 @@ object ApkSignerV2 {
         val certDer: ByteArray
     )
 
-    fun generateSigningIdentity(commonName: String = "RojKit Web App"): SigningIdentity {
+    fun generateSigningIdentity(commonName: String = "Buildx App"): SigningIdentity {
         val kpg = KeyPairGenerator.getInstance("RSA")
         kpg.initialize(2048)
         val kp: KeyPair = kpg.generateKeyPair()
-        val certDer = buildSelfSignedCertDer(kp, commonName.take(48).ifBlank { "Web App" })
+        val certDer = buildSelfSignedCertDer(kp, commonName.take(48).ifBlank { "Buildx App" })
         return SigningIdentity(kp.private, certDer)
     }
 

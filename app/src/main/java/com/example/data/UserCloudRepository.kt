@@ -75,7 +75,7 @@ fun handleFirestoreError(exception: Throwable, operationType: OperationType, pat
 data class UserAccount(
     @DocumentId val id: String = "",
     val userId: String = "",
-    val displayName: String = "RojKit User",
+    val displayName: String = "Buildx User",
     val email: String = "",
     val photoUrl: String = "",
     val chatDateKey: String = "",
@@ -212,9 +212,9 @@ class UserCloudRepository(
             val activeUid = requireUserId()
             check(activeUid == uid) { "Signed-in account changed." }
             val docRef = db.collection("users").document(uid)
-            val safeName = (user.displayName ?: user.email?.substringBefore("@") ?: "RojKit User")
+            val safeName = (user.displayName ?: user.email?.substringBefore("@") ?: "Buildx User")
                 .trim()
-                .ifEmpty { "RojKit User" }
+                .ifEmpty { "Buildx User" }
                 .take(80)
             val safeEmail = user.email.orEmpty().take(160)
             val safePhoto = user.photoUrl?.toString().orEmpty().take(500)
@@ -261,7 +261,7 @@ class UserCloudRepository(
     suspend fun reserveChatMessage(
         user: FirebaseUser,
         todayDateKey: String,
-        dailyLimit: Int = 50,
+        dailyLimit: Int = 40,
         tokenCost: Int = 1
     ): Result<Boolean> {
         val uid = user.uid
@@ -270,9 +270,9 @@ class UserCloudRepository(
             val activeUid = requireUserId()
             check(activeUid == uid) { "Signed-in account changed." }
             val docRef = db.collection("users").document(uid)
-            val safeName = (user.displayName ?: user.email?.substringBefore("@") ?: "RojKit User")
+            val safeName = (user.displayName ?: user.email?.substringBefore("@") ?: "Buildx User")
                 .trim()
-                .ifEmpty { "RojKit User" }
+                .ifEmpty { "Buildx User" }
                 .take(80)
 
             val charge = tokenCost.coerceIn(1, 25)
