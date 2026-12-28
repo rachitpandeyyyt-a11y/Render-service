@@ -145,9 +145,10 @@
 
     const grid = $("statsGrid");
     grid.replaceChildren();
+    const maxApps = cfg.maxAppsPerUser ?? s.maxAppsPerUser ?? 5;
     const cards = [
-      ["HTML Templates", `${s.enabledTemplates ?? 0} / ${s.totalTemplates ?? 0}`],
-      ["Apps Built (1/user)", s.totalBuiltApps ?? 0],
+      ["App Templates", `${s.enabledTemplates ?? 0} / ${s.totalTemplates ?? 0}`],
+      [`Projects Built (${maxApps}/user)`, s.totalBuiltApps ?? 0],
       ["Tokens Used Today", s.messagesToday ?? 0],
       ["Active Users Today", s.activeToday ?? 0],
       ["Total Users", s.totalUsers ?? 0],
@@ -165,6 +166,9 @@
 
     $("dailyLimitInput").value = cfg.dailyLimit ?? 40;
     $("maxCharsInput").value = cfg.maxPromptChars ?? 4000;
+    if ($("maxAppsInput")) {
+      $("maxAppsInput").value = maxApps;
+    }
     $("maintenanceInput").checked = Boolean(cfg.maintenanceMode);
     if ($("oneAccountPerDeviceInput")) {
       $("oneAccountPerDeviceInput").checked = cfg.enforceOneAccountPerDevice !== false;
@@ -581,14 +585,13 @@
       }
 
       const appCell = makeEl("td");
-      if (u.builtApp && u.builtApp.appName) {
-        appCell.appendChild(makeEl("div", "", u.builtApp.appName));
-        appCell.appendChild(makeEl("div", "muted", u.builtApp.packageName || ""));
-        if (u.builtApp.templateName) {
-          appCell.appendChild(makeEl("span", "badge badge-ok", `Tpl: ${u.builtApp.templateName}`));
-        }
-      } else {
-        appCell.appendChild(makeEl("span", "badge", "0 / 1 Built"));
+      const apps = Array.isArray(u.builtApps) && u.builtApps.length > 0
+        ? u.builtApps
+        : (u.builtApp && u.builtApp.appName ? [u.builtApp] : []);
+      const userMax = u.maxAppsPerUser || data.maxAppsPerUser || 5;
+      appCell.appendChild(makeEl("span", apps.length > 0 ? "badge badge-ok" : "badge", `${apps.length} / ${userMax} Built`));
+      for (const appItem of apps.slice(0, 5)) {
+        appCell.appendChild(makeEl("div", "", `${appItem.appName || "App"} (${appItem.packageName || ""})`));
       }
 
       const todayCell = makeEl("td", "", `${u.usedToday} / ${u.dailyLimit} tok`);
@@ -614,14 +617,14 @@
       });
       wrap.appendChild(resetBtn);
 
-      if ((u.appsBuiltCount || 0) > 0 || u.builtApp) {
-        const resetAppBtn = makeEl("button", "btn btn-outline btn-sm", "Reset App Limit");
+      if ((u.appsBuiltCount || 0) > 0 || apps.length > 0) {
+        const resetAppBtn = makeEl("button", "btn btn-outline btn-sm", "Reset Projects");
         resetAppBtn.type = "button";
         resetAppBtn.addEventListener("click", async () => {
-          if (!window.confirm(`Allow ${u.email || u.uid} to build a fresh app again (resets 1-app limit)?`)) return;
+          if (!window.confirm(`Clear all ${apps.length} project slots for ${u.email || u.uid}?`)) return;
           try {
             await apiFetch(`/api/admin/users/${encodeURIComponent(u.uid)}/reset-app`, { method: "POST" });
-            showToast("User 1-app limit reset.", "ok");
+            showToast("User project slots reset.", "ok");
             await Promise.all([loadUsers(), loadOverview()]);
           } catch (err) {
             showToast(err.message, "err");
@@ -1099,8 +1102,10 @@
       };
       const dailyRaw = $("dailyLimitInput").value.trim();
       const maxRaw = $("maxCharsInput").value.trim();
+      const maxAppsRaw = $("maxAppsInput") ? $("maxAppsInput").value.trim() : "";
       if (dailyRaw !== "") payload.dailyLimit = Number(dailyRaw);
       if (maxRaw !== "") payload.maxPromptChars = Number(maxRaw);
+      if (maxAppsRaw !== "") payload.maxAppsPerUser = Number(maxAppsRaw);
       await apiFetch("/api/admin/settings", {
         method: "PATCH",
         body: JSON.stringify(payload),

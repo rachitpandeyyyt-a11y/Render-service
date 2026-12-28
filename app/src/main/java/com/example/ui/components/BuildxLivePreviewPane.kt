@@ -83,9 +83,11 @@ fun BuildxLivePreviewPane(
     apkBuildState: BuildxApkBuildState,
     isSendingAi: Boolean,
     remainingTokens: Int,
+    templateCount: Int = 0,
     onSwitchToChat: () -> Unit,
     onBrowseTemplates: () -> Unit,
     onCustomizeWithAi: (String) -> Unit,
+    onOpenApkCustomizer: (ParsedBuildxAppSpec) -> Unit,
     onBuildApk: (spec: ParsedBuildxAppSpec, appName: String, packageName: String) -> Unit,
     onRebuildExistingApp: () -> Unit,
     onInstallApk: (File) -> Unit,
@@ -145,7 +147,7 @@ fun BuildxLivePreviewPane(
             Spacer(Modifier.height(6.dp))
             Text(
                 text = workspace.errorMessage
-                    ?: "Ask Buildx AI to create an app or pick any template from Home to test Camera, Mic, Copy & Permissions live.",
+                    ?: "Ask Buildx AI to build an app or choose a template to test Camera, Mic, Copy & Permissions live.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -153,12 +155,12 @@ fun BuildxLivePreviewPane(
             Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BuildxOutlinedPillButton(
-                    text = "138 Templates",
+                    text = if (templateCount > 0) "$templateCount Templates" else "Templates",
                     onClick = onBrowseTemplates,
                     testTag = "preview_empty_templates_button"
                 )
                 GradientPillButton(
-                    text = "AI Chat",
+                    text = "AI Studio",
                     leadingIcon = AppIcons.AutoAwesome,
                     onClick = onSwitchToChat,
                     testTag = "preview_empty_chat_button"
@@ -174,13 +176,32 @@ fun BuildxLivePreviewPane(
         declaredPermissions = spec?.permissions.orEmpty()
     )
 
-    var mobileViewport by remember { mutableStateOf(false) }
+    var viewportMode by remember { mutableStateOf(0) } // 0 = Full, 1 = Phone, 2 = Tablet
     var showSourceDialog by remember { mutableStateOf(false) }
     var showBuildConfigDialog by remember { mutableStateOf(false) }
     var editPrompt by remember { mutableStateOf("") }
     var copiedSource by remember(htmlCode) { mutableStateOf(false) }
 
+    val textModuleFiles = remember(htmlCode, workspace.extraAssets) {
+        buildList {
+            add("Main Screen" to htmlCode)
+            workspace.extraAssets.entries
+                .sortedBy { it.key }
+                .forEach { (path, bytes) ->
+                    val lower = path.lowercase(Locale.US)
+                    if (!lower.equals("index.html", ignoreCase = true) &&
+                        (lower.endsWith(".css") || lower.endsWith(".js") || lower.endsWith(".mjs") ||
+                            lower.endsWith(".json") || lower.endsWith(".svg") || lower.endsWith(".html"))
+                    ) {
+                        add(path to bytes.toString(Charsets.UTF_8))
+                    }
+                }
+        }
+    }
+
     if (showSourceDialog) {
+        var selectedModuleIdx by remember(textModuleFiles) { mutableStateOf(0) }
+        val activeModule = textModuleFiles.getOrElse(selectedModuleIdx) { "Main Screen" to htmlCode }
         AlertDialog(
             onDismissRequest = { showSourceDialog = false },
             title = {
@@ -189,13 +210,13 @@ fun BuildxLivePreviewPane(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("HTML Source", style = MaterialTheme.typography.titleMedium)
+                    Text("App Modules (${textModuleFiles.size})", style = MaterialTheme.typography.titleMedium)
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = softTint(BuildxBlue, BuildxBlueSoft)
                     ) {
                         Text(
-                            text = "${htmlCode.lines().size} lines",
+                            text = "${activeModule.second.lines().size} lines",
                             style = MaterialTheme.typography.labelSmall,
                             color = BuildxBlue,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -204,35 +225,65 @@ fun BuildxLivePreviewPane(
                 }
             },
             text = {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFF0D1117),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(320.dp)
-                ) {
-                    Text(
-                        text = htmlCode.take(24_000),
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp
-                        ),
-                        color = Color(0xFFE6EDF3),
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (textModuleFiles.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            textModuleFiles.forEachIndexed { idx, (label, _) ->
+                                val selected = idx == selectedModuleIdx
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (selected) BuildxBlue else MaterialTheme.colorScheme.surfaceVariant,
+                                    onClick = {
+                                        selectedModuleIdx = idx
+                                        copiedSource = false
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFF0D1117),
                         modifier = Modifier
-                            .verticalScroll(rememberScrollState())
-                            .padding(12.dp)
-                    )
+                            .fillMaxWidth()
+                            .height(300.dp)
+                    ) {
+                        Text(
+                            text = activeModule.second.take(24_000),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 11.sp
+                            ),
+                            color = Color(0xFFE6EDF3),
+                            modifier = Modifier
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp)
+                        )
+                    }
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         context.getSystemService(ClipboardManager::class.java)
-                            ?.setPrimaryClip(ClipData.newPlainText("Buildx HTML", htmlCode))
+                            ?.setPrimaryClip(ClipData.newPlainText(activeModule.first, activeModule.second))
                         copiedSource = true
                     }
                 ) {
-                    Text(if (copiedSource) "Copied!" else "Copy HTML")
+                    Text(if (copiedSource) "Copied!" else "Copy Code")
                 }
             },
             dismissButton = {
@@ -246,11 +297,11 @@ fun BuildxLivePreviewPane(
         var pkgDraft by remember(spec) { mutableStateOf(spec.packageName) }
         AlertDialog(
             onDismissRequest = { showBuildConfigDialog = false },
-            title = { Text("Build & Sign APK") },
+            title = { Text("Build & Sign Android APK") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Your HTML bundle will be AES-encrypted inside the APK with runtime permissions enabled.",
+                        text = "Your app modules will be encrypted inside a signed Android APK with runtime permissions configured.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -269,6 +320,14 @@ fun BuildxLivePreviewPane(
                         textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily),
                         modifier = Modifier.fillMaxWidth()
                     )
+                    TextButton(
+                        onClick = {
+                            showBuildConfigDialog = false
+                            onOpenApkCustomizer(spec.copy(appName = nameDraft, packageName = pkgDraft))
+                        }
+                    ) {
+                        Text("Customize Icon, Orientation & Theme...")
+                    }
                 }
             },
             confirmButton = {
@@ -328,7 +387,11 @@ fun BuildxLivePreviewPane(
                             )
                         ) {
                             Text(
-                                text = if (spec?.isTemplateBacked == true) "Template" else "HTML5",
+                                text = when {
+                                    spec?.isTemplateBacked == true -> "Template"
+                                    textModuleFiles.size > 1 -> "${textModuleFiles.size} Files"
+                                    else -> "App Engine"
+                                },
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                 color = if (spec?.isTemplateBacked == true) CatPurpleFg else BuildxBlue,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
@@ -342,16 +405,20 @@ fun BuildxLivePreviewPane(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = if (mobileViewport) BuildxBlue else MaterialTheme.colorScheme.surfaceVariant,
-                            onClick = { mobileViewport = !mobileViewport },
+                            color = if (viewportMode != 0) BuildxBlue else MaterialTheme.colorScheme.surfaceVariant,
+                            onClick = { viewportMode = (viewportMode + 1) % 3 },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("preview_tab_viewport_toggle")
                         ) {
                             Text(
-                                text = if (mobileViewport) "Mobile" else "Full",
+                                text = when (viewportMode) {
+                                    1 -> "Phone"
+                                    2 -> "Tablet"
+                                    else -> "Full"
+                                },
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (mobileViewport) Color.White else MaterialTheme.colorScheme.onSurface,
+                                color = if (viewportMode != 0) Color.White else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
@@ -361,7 +428,7 @@ fun BuildxLivePreviewPane(
                         ) {
                             Icon(
                                 imageVector = AppIcons.Code,
-                                contentDescription = "View HTML source",
+                                contentDescription = "View app modules",
                                 modifier = Modifier.size(19.dp)
                             )
                         }
@@ -391,12 +458,12 @@ fun BuildxLivePreviewPane(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Lock,
-                            contentDescription = "Protected HTML Vault",
+                            contentDescription = "Protected App Vault",
                             tint = BuildxEmerald,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "Protected",
+                            text = "Encrypted",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = BuildxEmerald
                         )
@@ -452,25 +519,28 @@ fun BuildxLivePreviewPane(
             )
         }
 
-        // Interactive WebView Viewport
+        // Interactive App Preview Viewport
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(if (mobileViewport) Color(0xFF0B0D12) else Color.White),
+                .background(if (viewportMode != 0) Color(0xFF0B0D12) else Color.White),
             contentAlignment = Alignment.TopCenter
         ) {
             Surface(
-                modifier = if (mobileViewport) {
-                    Modifier
+                modifier = when (viewportMode) {
+                    1 -> Modifier
                         .widthIn(max = 390.dp)
                         .fillMaxSize()
                         .padding(vertical = 8.dp)
-                } else {
-                    Modifier.fillMaxSize()
+                    2 -> Modifier
+                        .widthIn(max = 720.dp)
+                        .fillMaxSize()
+                        .padding(vertical = 8.dp)
+                    else -> Modifier.fillMaxSize()
                 },
-                shape = if (mobileViewport) RoundedCornerShape(18.dp) else RoundedCornerShape(0.dp),
-                border = if (mobileViewport) BorderStroke(1.dp, Color(0xFF28303D)) else null,
+                shape = if (viewportMode != 0) RoundedCornerShape(18.dp) else RoundedCornerShape(0.dp),
+                border = if (viewportMode != 0) BorderStroke(1.dp, Color(0xFF28303D)) else null,
                 color = Color.White
             ) {
                 AndroidView(
@@ -496,7 +566,7 @@ fun BuildxLivePreviewPane(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "JS Notice: $err",
+                        text = "Runtime Notice: $err",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFFBBF24),
                         maxLines = 2,
@@ -593,7 +663,7 @@ fun BuildxLivePreviewPane(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "$sizeMb • Encrypted HTML",
+                                    text = "$sizeMb • Signed Android APK",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = CatGreenFg
                                 )

@@ -56,13 +56,19 @@ object Web2ApkBuilder {
         val cleanVersion = rawConfig.versionName.trim().ifBlank { "1.0.0" }.take(20)
 
         val trimmedHtml = inlineHtmlContent?.trim()?.takeIf { it.isNotEmpty() }
-        val indexBytesForScan = trimmedHtml?.toByteArray(Charsets.UTF_8)
-            ?: extraAssetFiles.entries.firstOrNull {
-                sanitizeRelativeAssetPath(it.key)?.equals("index.html", ignoreCase = true) == true
-            }?.value
-        val autoPerms = ApkBinaryPatcher.detectPermissionsFromHtml(
-            indexBytesForScan?.toString(Charsets.UTF_8)
-        )
+        val textBlobForPermScan = buildString {
+            if (trimmedHtml != null) appendLine(trimmedHtml)
+            for ((path, bytes) in extraAssetFiles) {
+                val lower = path.lowercase(Locale.US)
+                if (lower.endsWith(".html") || lower.endsWith(".htm") ||
+                    lower.endsWith(".js") || lower.endsWith(".mjs") ||
+                    lower.endsWith(".ts") || lower.endsWith(".json")
+                ) {
+                    appendLine(bytes.toString(Charsets.UTF_8))
+                }
+            }
+        }.ifBlank { null }
+        val autoPerms = ApkBinaryPatcher.detectPermissionsFromHtml(textBlobForPermScan)
         val cleanPerms = ApkBinaryPatcher.normalizePermissions(rawConfig.permissions + autoPerms)
 
         val config = rawConfig.copy(
@@ -114,7 +120,7 @@ object Web2ApkBuilder {
             stored = true
         )
 
-        onProgress(45, "Protecting & embedding HTML bundle...")
+        onProgress(45, "Encrypting & packaging app modules...")
         entryMap["assets/web_app_config.json"] = ApkSignerV2.RawZipEntry(
             name = "assets/web_app_config.json",
             bytes = config.toJsonBytes(),

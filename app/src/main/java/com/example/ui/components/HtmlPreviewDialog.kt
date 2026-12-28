@@ -65,7 +65,7 @@ fun HtmlPreviewDialog(
         extraAssets = extraAssets,
         declaredPermissions = declaredPermissions
     )
-    var mobileViewport by remember { mutableStateOf(false) }
+    var viewportMode by remember { mutableStateOf(0) } // 0 = Full, 1 = Phone, 2 = Tablet
     var copied by remember(htmlCode) { mutableStateOf(false) }
 
     Dialog(
@@ -112,7 +112,7 @@ fun HtmlPreviewDialog(
                                     .background(Color(0xFF34D399))
                             )
                             Text(
-                                text = "Live HTML Preview",
+                                text = "App Live Preview",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = Color.White,
                                 maxLines = 1
@@ -124,14 +124,18 @@ fun HtmlPreviewDialog(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(50),
-                                color = if (mobileViewport) BuildxBlue else Color(0xFF21262D),
-                                onClick = { mobileViewport = !mobileViewport },
+                                color = if (viewportMode != 0) BuildxBlue else Color(0xFF21262D),
+                                onClick = { viewportMode = (viewportMode + 1) % 3 },
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .testTag("html_preview_viewport_toggle")
                             ) {
                                 Text(
-                                    text = if (mobileViewport) "Mobile" else "Full",
+                                    text = when (viewportMode) {
+                                        1 -> "Phone"
+                                        2 -> "Tablet"
+                                        else -> "Full"
+                                    },
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     color = Color.White,
                                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
@@ -151,14 +155,14 @@ fun HtmlPreviewDialog(
                             IconButton(
                                 onClick = {
                                     context.getSystemService(ClipboardManager::class.java)
-                                        ?.setPrimaryClip(ClipData.newPlainText("HTML", htmlCode))
+                                        ?.setPrimaryClip(ClipData.newPlainText("App Code", htmlCode))
                                     copied = true
                                 },
                                 modifier = Modifier.testTag("html_preview_copy_button")
                             ) {
                                 Icon(
                                     imageVector = if (copied) Icons.Rounded.Check else AppIcons.ContentCopy,
-                                    contentDescription = "Copy HTML",
+                                    contentDescription = "Copy app code",
                                     tint = if (copied) Color(0xFF4ADE80) else Color.White,
                                     modifier = Modifier.size(19.dp)
                                 )
@@ -231,20 +235,23 @@ fun HtmlPreviewDialog(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .background(if (mobileViewport) Color(0xFF0B0D12) else Color.White),
+                        .background(if (viewportMode != 0) Color(0xFF0B0D12) else Color.White),
                     contentAlignment = Alignment.TopCenter
                 ) {
                     Surface(
-                        modifier = if (mobileViewport) {
-                            Modifier
+                        modifier = when (viewportMode) {
+                            1 -> Modifier
                                 .widthIn(max = 390.dp)
                                 .fillMaxSize()
                                 .padding(vertical = 10.dp)
-                        } else {
-                            Modifier.fillMaxSize()
+                            2 -> Modifier
+                                .widthIn(max = 720.dp)
+                                .fillMaxSize()
+                                .padding(vertical = 10.dp)
+                            else -> Modifier.fillMaxSize()
                         },
-                        shape = if (mobileViewport) RoundedCornerShape(18.dp) else RoundedCornerShape(0.dp),
-                        border = if (mobileViewport) BorderStroke(1.dp, Color(0xFF28303D)) else null,
+                        shape = if (viewportMode != 0) RoundedCornerShape(18.dp) else RoundedCornerShape(0.dp),
+                        border = if (viewportMode != 0) BorderStroke(1.dp, Color(0xFF28303D)) else null,
                         color = Color.White
                     ) {
                         AndroidView(
@@ -270,7 +277,7 @@ fun HtmlPreviewDialog(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "JS Error: $err",
+                                text = "Runtime Notice: $err",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color(0xFFFBBF24),
                                 maxLines = 2,

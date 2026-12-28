@@ -176,7 +176,14 @@ fun MarkdownMessageContent(
                     if (block.language.equals("buildx_app", ignoreCase = true)) {
                         BuildxSpecCompactBanner(rawJson = block.code)
                     } else {
-                        MarkdownCodeCard(language = block.language, code = block.code)
+                        val siblingAssets = remember(markdown) {
+                            AiChatHelpers.parseBuildxAppSpec(markdown)?.toExtraAssetsMap().orEmpty()
+                        }
+                        MarkdownCodeCard(
+                            language = block.language,
+                            code = block.code,
+                            extraAssets = siblingAssets
+                        )
                     }
                 }
 
@@ -274,7 +281,8 @@ private fun BuildxSpecCompactBanner(rawJson: String) {
 @Composable
 private fun MarkdownCodeCard(
     language: String,
-    code: String
+    code: String,
+    extraAssets: Map<String, ByteArray> = emptyMap()
 ) {
     val context = LocalContext.current
     var copied by remember(code) { mutableStateOf(false) }
@@ -286,6 +294,7 @@ private fun MarkdownCodeCard(
     if (showHtmlPreview) {
         HtmlPreviewDialog(
             htmlCode = code,
+            extraAssets = extraAssets,
             onDismiss = { showHtmlPreview = false }
         )
     }
@@ -293,7 +302,11 @@ private fun MarkdownCodeCard(
     val codeBg = Color(0xFF0D1117)
     val headerBg = Color(0xFF161B22)
     val lineCount = remember(code) { if (code.isEmpty()) 0 else code.count { it == '\n' } + 1 }
-    val langLabel = language.ifBlank { if (isPreviewableHtml) "HTML" else "code" }.uppercase()
+    val langLabel = when {
+        isPreviewableHtml -> "APP UI"
+        language.isNotBlank() -> language.uppercase()
+        else -> "MODULE"
+    }
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -339,7 +352,7 @@ private fun MarkdownCodeCard(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = "Preview HTML",
+                                    contentDescription = "Run app preview",
                                     tint = Color.White,
                                     modifier = Modifier.size(14.dp)
                                 )

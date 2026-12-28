@@ -48,6 +48,10 @@ interface AiChatRepository {
         spec: ParsedBuildxAppSpec,
         inlineHtml: String = ""
     ): AppClaimResult
+    suspend fun deleteBuiltApp(
+        deviceId: String,
+        packageName: String
+    ): Result<UserAppQuotaStatus>
 
     suspend fun fetchChatStatus(deviceId: String): ChatStatusResult?
     suspend fun verifyDeviceBinding(deviceId: String): DeviceBindResult
@@ -67,6 +71,7 @@ interface AiChatRepository {
         mode: AiChatMode = AiChatMode.CODER,
         depth: AiResponseDepth = AiResponseDepth.MEDIUM,
         currentHtml: String? = null,
+        currentFiles: Map<String, String> = emptyMap(),
         selectedTemplateId: String? = null,
         onStatusUpdate: (String) -> Unit = {},
         onProgress: (LiveChatProgress) -> Unit = {},
@@ -112,6 +117,7 @@ class KeylessMultiProviderChatRepository(
     private val proxyTemplatesUrl get() = "$proxyBaseUrl/api/templates"
     private val proxyAppsStatusUrl get() = "$proxyBaseUrl/api/apps/status"
     private val proxyAppsClaimUrl get() = "$proxyBaseUrl/api/apps/claim"
+    private val proxyAppsDeleteUrl get() = "$proxyBaseUrl/api/apps/delete"
 
     override val usesServerProxy: Boolean
         get() = proxyBaseUrl.startsWith("https://")
@@ -171,7 +177,7 @@ class KeylessMultiProviderChatRepository(
                 val enforceOne = json.optBoolean("enforceOneAccountPerDevice", true)
                 val latestNotifId = json.optString("latestNotificationId", "").trim()
                 val templatesCount = json.optInt("templatesCount", 0).coerceAtLeast(0)
-                val maxAppsPerUser = json.optInt("maxAppsPerUser", 1).coerceAtLeast(1)
+                val maxAppsPerUser = json.optInt("maxAppsPerUser", 5).coerceAtLeast(1)
                 val serverEpoch = json.optLong("serverEpochMs", 0L).takeIf { it > 0L }
                     ?: response.headers.getDate("Date")?.time
                 RemoteChatConfig(
@@ -478,7 +484,10 @@ class KeylessMultiProviderChatRepository(
                                     if (path.isBlank() || b64.isBlank()) continue
                                     val bytes = Base64.decode(b64, Base64.DEFAULT)
                                     val isText = fObj.optBoolean("isText", false)
-                                    if (path.endsWith(".html", ignoreCase = true)) {
+                                    val lowerPath = path.lowercase(Locale.US)
+                                    if (lowerPath.endsWith(".html") || lowerPath.endsWith(".htm") ||
+                                        lowerPath.endsWith(".js") || lowerPath.endsWith(".mjs")
+                                    ) {
                                         detectedPerms.addAll(
                                             ApkBinaryPatcher.detectPermissionsFromHtml(String(bytes, StandardCharsets.UTF_8))
                                         )
@@ -547,25 +556,32 @@ class KeylessMultiProviderChatRepository(
             val nowIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
                 .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
                 .format(java.util.Date())
+            val created = BuiltAppRecord(
+                appName = spec.appName,
+                packageName = spec.normalizedPackage(),
+                templateId = spec.matchedTemplateId.orEmpty(),
+                templateName = spec.matchedTemplateName.orEmpty(),
+                permissions = spec.permissions,
+                versionName = spec.versionName,
+                themeColorHex = spec.themeColorHex,
+                html = inlineHtml.take(250_000),
+                extraFiles = spec.extraFiles,
+                orientation = spec.orientation,
+                fullscreen = spec.fullscreen,
+                splashEnabled = spec.splashEnabled,
+                splashSubtitle = spec.splashSubtitle,
+                builtAt = nowIso,
+                lastBuiltAt = nowIso,
+                rebuildCount = 1
+            )
             return@withContext AppClaimResult.Success(
                 isRebuild = false,
                 status = UserAppQuotaStatus(
                     appsBuiltCount = 1,
-                    maxAppsPerUser = 1,
-                    canBuildNewApp = false,
-                    builtApp = BuiltAppRecord(
-                        appName = spec.appName,
-                        packageName = spec.normalizedPackage(),
-                        templateId = spec.matchedTemplateId.orEmpty(),
-                        templateName = spec.matchedTemplateName.orEmpty(),
-                        permissions = spec.permissions,
-                        versionName = spec.versionName,
-                        themeColorHex = spec.themeColorHex,
-                        html = inlineHtml.take(250_000),
-                        builtAt = nowIso,
-                        lastBuiltAt = nowIso,
-                        rebuildCount = 1
-                    )
+                    maxAppsPerUser = 5,
+                    canBuildNewApp = true,
+                    builtApps = listOf(created),
+                    builtApp = created
                 )
             )
         }
@@ -583,8 +599,19 @@ class KeylessMultiProviderChatRepository(
                 put("permissions", JSONArray(ApkBinaryPatcher.normalizePermissions(spec.permissions)))
                 put("versionName", spec.versionName.ifBlank { "1.0.0" })
                 put("themeColorHex", spec.themeColorHex)
+                put("orientation", spec.orientation)
+                put("fullscreen", spec.fullscreen)
+                put("splashEnabled", spec.splashEnabled)
+                put("splashSubtitle", spec.splashSubtitle)
                 if (inlineHtml.isNotBlank()) {
                     put("html", inlineHtml.take(340_000))
+                }
+                if (spec.extraFiles.isNotEmpty()) {
+                    val filesObj = JSONObject()
+                    spec.extraFiles.entries.take(24).forEach { (k, v) ->
+                        filesObj.put(k, v.take(120_000))
+                    }
+                    put("files", filesObj)
                 }
             }
             val reqBuilder = Request.Builder()
@@ -610,7 +637,7 @@ class KeylessMultiProviderChatRepository(
                     val existing = parseBuiltAppRecord(json.optJSONObject("builtApp"))
                     return@withContext AppClaimResult.LimitReached(
                         message = json.optString("error").ifBlank {
-                            "Each account can build 1 app. Rebuild your existing app or contact admin to reset."
+                            "Project limit reached (5 projects per account). Rebuild or delete an existing project."
                         },
                         existingApp = existing
                     )
@@ -629,13 +656,63 @@ class KeylessMultiProviderChatRepository(
                     )
                 }
                 AppClaimResult.Error(
-                    json.optString("error").ifBlank { "Could not claim app slot (HTTP ${response.code})." }
+                    json.optString("error").ifBlank { "Could not claim project slot (HTTP ${response.code})." }
                 )
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            AppClaimResult.Error(e.localizedMessage ?: "Network error while verifying app slot.")
+            AppClaimResult.Error(e.localizedMessage ?: "Network error while verifying project slot.")
+        }
+    }
+
+    override suspend fun deleteBuiltApp(
+        deviceId: String,
+        packageName: String
+    ): Result<UserAppQuotaStatus> = withContext(Dispatchers.IO) {
+        if (!usesServerProxy) {
+            return@withContext Result.success(
+                UserAppQuotaStatus(
+                    appsBuiltCount = 0,
+                    maxAppsPerUser = 5,
+                    canBuildNewApp = true,
+                    builtApps = emptyList(),
+                    builtApp = null
+                )
+            )
+        }
+        try {
+            val user = Firebase.auth.currentUser
+                ?: return@withContext Result.failure(IllegalStateException("Please sign in with Google first."))
+            val idToken = user.getIdToken(false).await().token
+                ?: return@withContext Result.failure(IllegalStateException("Authentication token expired."))
+
+            val payload = JSONObject().put("packageName", packageName.trim())
+            val reqBuilder = Request.Builder()
+                .url(proxyAppsDeleteUrl)
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer $idToken")
+            if (deviceId.isNotBlank()) reqBuilder.header("X-Device-Id", deviceId)
+
+            val request = reqBuilder.post(payload.toString().toRequestBody(jsonMediaType)).build()
+            proxyClient.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
+                if (response.isSuccessful) {
+                    Result.success(parseQuotaStatusJson(json, response.headers.getDate("Date")?.time))
+                } else {
+                    Result.failure(
+                        IllegalStateException(
+                            json.optString("error").ifBlank { "Could not delete project (HTTP ${response.code})." }
+                        )
+                    )
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
@@ -767,6 +844,7 @@ class KeylessMultiProviderChatRepository(
         mode: AiChatMode,
         depth: AiResponseDepth,
         currentHtml: String?,
+        currentFiles: Map<String, String>,
         selectedTemplateId: String?,
         onStatusUpdate: (String) -> Unit,
         onProgress: (LiveChatProgress) -> Unit,
@@ -810,6 +888,7 @@ class KeylessMultiProviderChatRepository(
                 mode = mode,
                 depth = depth,
                 currentHtml = cleanHtml,
+                currentFiles = currentFiles,
                 selectedTemplateId = cleanTplId,
                 onProgress = emitProgress,
                 onPartialReply = onPartialReply
@@ -817,7 +896,7 @@ class KeylessMultiProviderChatRepository(
             if (proxyResult is ChatResult.Success && isUpstreamErrorReply(proxyResult.reply)) {
                 val fallback = tryKeylessFallback(
                     cleanPrompt = cleanPrompt,
-                    effectivePrompt = appendEditHtmlFallback(effectivePrompt, cleanHtml),
+                    effectivePrompt = appendEditModulesFallback(effectivePrompt, cleanHtml, currentFiles),
                     history = history,
                     userId = userId,
                     mode = mode,
@@ -841,7 +920,7 @@ class KeylessMultiProviderChatRepository(
 
         return@withContext tryKeylessFallback(
             cleanPrompt = cleanPrompt,
-            effectivePrompt = appendEditHtmlFallback(effectivePrompt, cleanHtml),
+            effectivePrompt = appendEditModulesFallback(effectivePrompt, cleanHtml, currentFiles),
             history = history,
             userId = userId,
             mode = mode,
@@ -851,9 +930,30 @@ class KeylessMultiProviderChatRepository(
         )
     }
 
-    private fun appendEditHtmlFallback(prompt: String, currentHtml: String?): String {
-        if (currentHtml.isNullOrBlank()) return prompt
-        return "$prompt\n\n[ACTIVE HTML TO EDIT — return complete updated ```html + ```buildx_app JSON]\n```html\n${currentHtml.take(14_000)}\n```"
+    private fun appendEditModulesFallback(
+        prompt: String,
+        currentHtml: String?,
+        currentFiles: Map<String, String>
+    ): String {
+        if (currentHtml.isNullOrBlank() && currentFiles.isEmpty()) return prompt
+        return buildString {
+            append(prompt)
+            append("\n\n[ACTIVE APP MODULES TO EDIT — return complete updated app blocks + ```buildx_app JSON]\n")
+            if (!currentHtml.isNullOrBlank()) {
+                append("```html index.html\n")
+                append(currentHtml.take(12_000))
+                append("\n```\n")
+            }
+            currentFiles.entries
+                .filter { !it.key.equals("index.html", ignoreCase = true) && it.value.isNotBlank() }
+                .take(4)
+                .forEach { (path, content) ->
+                    val ext = path.substringAfterLast('.', "txt").lowercase(Locale.US)
+                    append("```").append(ext).append(' ').append(path).append('\n')
+                    append(content.take(4_000))
+                    append("\n```\n")
+                }
+        }
     }
 
     override suspend fun continueMessage(
@@ -979,11 +1079,11 @@ class KeylessMultiProviderChatRepository(
         val isFix = AiChatHelpers.isFollowUpFixRequest(cleanPrompt)
         val depthRule = when {
             isCoding && isFix ->
-                "\n\n[Buildx Fix Rules: Fix the exact bug and return the full runnable ```html file plus ```buildx_app JSON.]"
+                "\n\n[Buildx Fix Rules: Fix the exact issue and return the full runnable app modules plus ```buildx_app JSON.]"
             mode == AiChatMode.CODER && depth == AiResponseDepth.LOW ->
-                "\n\n[Buildx Fast Mode: Output ```buildx_app JSON with appName/packageName/permissions. Unless using a matched template bundle, include a compact, clean, complete single-file ```html app.]"
+                "\n\n[Buildx Fast Mode: Output ```buildx_app JSON with appName/packageName/permissions. Unless using a matched template bundle, include complete runnable app code (single file or index.html + style.css + app.js) styled cleanly for mobile Android.]"
             mode == AiChatMode.CODER ->
-                "\n\n[Buildx Pro Mode: Output ```buildx_app JSON (appName, packageName, versionName, themeColor, permissions). Unless using a matched template bundle, include ONE complete single-file responsive ```html app with zero placeholders.]"
+                "\n\n[Buildx Pro Mode: Output ```buildx_app JSON (appName, packageName, versionName, themeColor, orientation, permissions). Unless using a matched template bundle, include complete responsive app modules (single file or index.html + style.css + app.js) with zero placeholders and clean mobile Android styling.]"
             depth == AiResponseDepth.LOW ->
                 "\n\n[Fast Mode: Reply clearly and concisely.]"
             else -> ""
@@ -1005,6 +1105,7 @@ class KeylessMultiProviderChatRepository(
         mode: AiChatMode,
         depth: AiResponseDepth,
         currentHtml: String? = null,
+        currentFiles: Map<String, String> = emptyMap(),
         selectedTemplateId: String? = null,
         onProgress: (LiveChatProgress) -> Unit,
         onPartialReply: (String) -> Unit
@@ -1017,6 +1118,7 @@ class KeylessMultiProviderChatRepository(
             mode = mode,
             depth = depth,
             currentHtml = currentHtml,
+            currentFiles = currentFiles,
             selectedTemplateId = selectedTemplateId,
             onProgress = onProgress,
             onPartialReply = onPartialReply
@@ -1167,6 +1269,7 @@ class KeylessMultiProviderChatRepository(
         isContinuation: Boolean = false,
         isAutoContinue: Boolean = false,
         currentHtml: String? = null,
+        currentFiles: Map<String, String> = emptyMap(),
         selectedTemplateId: String? = null,
         onProgress: (LiveChatProgress) -> Unit = {},
         onPartialReply: (String) -> Unit = {}
@@ -1211,6 +1314,13 @@ class KeylessMultiProviderChatRepository(
                 if (isContinuation) put("isContinuation", true)
                 if (isAutoContinue) put("isAutoContinue", true)
                 if (!isContinuation && !currentHtml.isNullOrBlank()) put("currentHtml", currentHtml.take(32_000))
+                if (!isContinuation && currentFiles.isNotEmpty()) {
+                    val fObj = JSONObject()
+                    currentFiles.entries.take(12).forEach { (k, v) ->
+                        fObj.put(k, v.take(16_000))
+                    }
+                    put("currentFiles", fObj)
+                }
                 if (!isContinuation && !selectedTemplateId.isNullOrBlank()) put("selectedTemplateId", selectedTemplateId.take(80))
             }
             val bodyStr = payload.toString()
@@ -1748,13 +1858,25 @@ class KeylessMultiProviderChatRepository(
     }
 
     private fun parseQuotaStatusJson(json: JSONObject, headerEpoch: Long?): UserAppQuotaStatus {
-        val count = json.optInt("appsBuiltCount", 0).coerceAtLeast(0)
-        val builtApp = parseBuiltAppRecord(json.optJSONObject("builtApp"))
+        val appsList = mutableListOf<BuiltAppRecord>()
+        val arr = json.optJSONArray("builtApps")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                parseBuiltAppRecord(arr.optJSONObject(i))?.let { appsList.add(it) }
+            }
+        }
+        val singleFallback = parseBuiltAppRecord(json.optJSONObject("builtApp"))
+        if (appsList.isEmpty() && singleFallback != null) {
+            appsList.add(singleFallback)
+        }
+        val count = json.optInt("appsBuiltCount", appsList.size).coerceAtLeast(appsList.size)
+        val maxApps = json.optInt("maxAppsPerUser", 5).coerceAtLeast(1)
         return UserAppQuotaStatus(
             appsBuiltCount = count,
-            maxAppsPerUser = json.optInt("maxAppsPerUser", 1).coerceAtLeast(1),
-            canBuildNewApp = json.optBoolean("canBuildNewApp", count < 1),
-            builtApp = builtApp,
+            maxAppsPerUser = maxApps,
+            canBuildNewApp = json.optBoolean("canBuildNewApp", count < maxApps),
+            builtApps = appsList,
+            builtApp = appsList.firstOrNull(),
             serverEpochMs = json.optLong("serverEpochMs", 0L).takeIf { it > 0L } ?: headerEpoch
         )
     }
@@ -1764,6 +1886,18 @@ class KeylessMultiProviderChatRepository(
         val name = obj.optString("appName", "").trim()
         val pkg = obj.optString("packageName", "").trim()
         if (name.isBlank() && pkg.isBlank()) return null
+        val filesMap = linkedMapOf<String, String>()
+        val filesObj = obj.optJSONObject("files") ?: obj.optJSONObject("extraFiles")
+        if (filesObj != null) {
+            val keys = filesObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = filesObj.optString(k, "")
+                if (k.isNotBlank() && v.isNotBlank()) {
+                    filesMap[k] = v
+                }
+            }
+        }
         return BuiltAppRecord(
             appName = name.ifBlank { "Buildx App" },
             packageName = pkg,
@@ -1773,6 +1907,11 @@ class KeylessMultiProviderChatRepository(
             versionName = obj.optString("versionName", "1.0.0").ifBlank { "1.0.0" },
             themeColorHex = obj.optString("themeColorHex", "#2563EB").ifBlank { "#2563EB" },
             html = obj.optString("html", ""),
+            extraFiles = filesMap,
+            orientation = obj.optString("orientation", "portrait").ifBlank { "portrait" },
+            fullscreen = obj.optBoolean("fullscreen", false),
+            splashEnabled = obj.optBoolean("splashEnabled", true),
+            splashSubtitle = obj.optString("splashSubtitle", "Powered by Buildx").ifBlank { "Powered by Buildx" },
             builtAt = obj.optString("builtAt", ""),
             lastBuiltAt = obj.optString("lastBuiltAt", ""),
             rebuildCount = obj.optInt("rebuildCount", 1).coerceAtLeast(1)

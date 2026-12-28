@@ -72,16 +72,25 @@ data class BuiltAppRecord(
     val versionName: String = "1.0.0",
     val themeColorHex: String = "#2563EB",
     val html: String = "",
+    val extraFiles: Map<String, String> = emptyMap(),
+    val orientation: String = "portrait",
+    val fullscreen: Boolean = false,
+    val splashEnabled: Boolean = true,
+    val splashSubtitle: String = "Powered by Buildx",
     val builtAt: String = "",
     val lastBuiltAt: String = "",
     val rebuildCount: Int = 1
-)
+) {
+    fun toExtraAssetsMap(): Map<String, ByteArray> =
+        extraFiles.mapValues { it.value.toByteArray(Charsets.UTF_8) }
+}
 
 data class UserAppQuotaStatus(
     val appsBuiltCount: Int,
-    val maxAppsPerUser: Int = 1,
+    val maxAppsPerUser: Int = 5,
     val canBuildNewApp: Boolean,
-    val builtApp: BuiltAppRecord? = null,
+    val builtApps: List<BuiltAppRecord> = emptyList(),
+    val builtApp: BuiltAppRecord? = builtApps.firstOrNull(),
     val serverEpochMs: Long? = null
 )
 
@@ -114,17 +123,37 @@ data class ParsedBuildxAppSpec(
     val matchedTemplateId: String? = null,
     val matchedTemplateName: String? = null,
     val permissions: List<String> = emptyList(),
-    val inlineHtml: String? = null
+    val inlineHtml: String? = null,
+    val extraFiles: Map<String, String> = emptyMap(),
+    val orientation: String = "portrait",
+    val fullscreen: Boolean = false,
+    val splashEnabled: Boolean = true,
+    val splashSubtitle: String = "Powered by Buildx"
 ) {
     val isTemplateBacked: Boolean
         get() = !matchedTemplateId.isNullOrBlank()
 
     val isReadyToBuild: Boolean
-        get() = isTemplateBacked || !inlineHtml.isNullOrBlank()
+        get() = isTemplateBacked || !inlineHtml.isNullOrBlank() || extraFiles.isNotEmpty()
+
+    fun toExtraAssetsMap(): Map<String, ByteArray> =
+        extraFiles.mapValues { it.value.toByteArray(Charsets.UTF_8) }
 
     fun normalizedPackage(): String =
         ApkBinaryPatcher.sanitizePackageName(packageName, appName)
 }
+
+data class AppCustomizationConfig(
+    val appName: String = "",
+    val packageName: String = "",
+    val versionName: String = "1.0.0",
+    val themeColorHex: String = "#2563EB",
+    val orientation: String = "portrait",
+    val fullscreen: Boolean = false,
+    val splashEnabled: Boolean = true,
+    val splashSubtitle: String = "Powered by Buildx",
+    val customIconLabel: String? = null
+)
 
 data class ChatMessage(
     val id: Long,
@@ -159,7 +188,7 @@ data class RemoteChatConfig(
     val enforceOneAccountPerDevice: Boolean = true,
     val latestNotificationId: String = "",
     val templatesCount: Int = 0,
-    val maxAppsPerUser: Int = 1,
+    val maxAppsPerUser: Int = 5,
     val serverEpochMs: Long? = null
 )
 
@@ -205,7 +234,7 @@ enum class AiChatMode(
         id = "coder",
         label = "App Builder",
         placeholder = "Describe the app to build (e.g. Create a calculator app)...",
-        instruction = "BUILDX APP BUILDER MODE: Help the user create an Android app. Check if a template applies or write ONE complete single-file responsive HTML/CSS/JS app inside a ```html block, plus a ```buildx_app JSON block with {\"appName\", \"packageName\", \"versionName\", \"themeColor\", \"permissions\": [\"android.permission....\"], \"matchedTemplateId\"}. Zero '// ... rest' placeholders or todos."
+        instruction = "BUILDX APP STUDIO MODE: Help the user build a genuine native-feeling Android app. Check if a template applies or write a complete responsive single-file app (```html) OR modular multi-file app (```html index.html, ```css style.css, ```js app.js) plus a ```buildx_app JSON block with {\"appName\", \"packageName\", \"versionName\", \"themeColor\", \"orientation\", \"permissions\": [\"android.permission....\"], \"matchedTemplateId\"}. Avoid browser/HTML jargon in user-facing copy and avoid tap-highlight box CSS. Zero '// ... rest' placeholders or todos."
     ),
     GENERAL(
         id = "general",

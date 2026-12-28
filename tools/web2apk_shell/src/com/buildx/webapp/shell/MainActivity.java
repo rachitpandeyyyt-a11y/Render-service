@@ -90,6 +90,8 @@ public class MainActivity extends Activity {
     private WebView webView;
     private ProgressBar progressBar;
     private FrameLayout splashOverlay;
+    private FrameLayout errorOverlay;
+    private TextView errorDetailText;
     private ValueCallback<Uri[]> filePathCallback;
 
     private String appName = "Buildx App";
@@ -101,7 +103,7 @@ public class MainActivity extends Activity {
     private boolean showToolbar = false;
     private boolean showProgressBar = false;
     private boolean splashEnabled = true;
-    private String splashSubtitle = "Built with Buildx";
+    private String splashSubtitle = "Powered by Buildx";
     private int splashDurationMs = 750;
     private boolean jsEnabled = true;
     private boolean domStorageEnabled = true;
@@ -117,6 +119,7 @@ public class MainActivity extends Activity {
     private long lastBackPressMs = 0L;
     private byte[] vaultKeyBytes = null;
     private boolean hasLocalAssetIndex = false;
+    private final List<String> localAssetFiles = new ArrayList<>();
 
     private int nextPermReqId = 1;
     private final Map<Integer, PendingPermissionAction> pendingPermissions = new HashMap<>();
@@ -149,6 +152,7 @@ public class MainActivity extends Activity {
         applyWindowAndOrientation();
 
         hasLocalAssetIndex = assetExists("web2apk/index.html.bxe") || assetExists("web2apk/index.html");
+        scanLocalAssetDirectory("web2apk");
         if (hasLocalAssetIndex) {
             startUrl = VIRTUAL_ORIGIN + "index.html";
         }
@@ -192,9 +196,15 @@ public class MainActivity extends Activity {
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.WHITE);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         configureWebView(webView);
         container.addView(webView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        errorOverlay = buildErrorOverlay();
+        errorOverlay.setVisibility(View.GONE);
+        root.addView(errorOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         if (splashEnabled) {
             splashOverlay = buildSplashOverlay();
@@ -205,7 +215,7 @@ public class MainActivity extends Activity {
 
         setContentView(root);
         requestDeclaredStartupPermissions();
-        webView.loadUrl(startUrl);
+        loadStartAppContent();
     }
 
     private void loadConfig() {
@@ -355,6 +365,9 @@ public class MainActivity extends Activity {
         s.setSaveFormData(false);
         s.setJavaScriptCanOpenWindowsAutomatically(false);
         s.setMediaPlaybackRequiresUserGesture(false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        }
         s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(true);
         s.setBuiltInZoomControls(zoomControls);
@@ -487,6 +500,160 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 hideSplashOverlay();
+                if (errorOverlay != null) {
+                    errorOverlay.setVisibility(View.GONE);
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
+                if (request != null && request.isForMainFrame()) {
+                    String msg = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && error != null && error.getDescription() != null)
+                            ? error.getDescription().toString()
+                            : "Unable to start app view.";
+                    showErrorCard(msg);
+                }
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    showErrorCard("App display process restarted. Tap Retry to reload.");
+                    return true;
+                }
+                return super.onRenderProcessGone(view, detail);
+            }
+        });
+    }
+
+    private void loadStartAppContent() {
+        if (errorOverlay != null) errorOverlay.setVisibility(View.GONE);
+        if (hasLocalAssetIndex) {
+            byte[] bytes = loadAssetOrEncrypted("web2apk/index.html");
+            if (bytes != null && bytes.length > 0) {
+                String raw = new String(bytes, StandardCharsets.UTF_8);
+                String prepared = prepareLocalDocument(raw);
+                webView.loadDataWithBaseURL(VIRTUAL_ORIGIN, prepared, "text/html", "UTF-8", VIRTUAL_ORIGIN + "index.html");
+                return;
+            }
+        }
+        webView.loadUrl(startUrl);
+    }
+
+    private void scanLocalAssetDirectory(String dir) {
+        try {
+            String[] list = getAssets().list(dir);
+            if (list == null) return;
+            for (String item : list) {
+                String full = dir + "/" + item;
+                String[] children = getAssets().list(full);
+                if (children != null && children.length > 0) {
+                    scanLocalAssetDirectory(full);
+                } else {
+                    String rel = full.startsWith("web2apk/") ? full.substring("web2apk/".length()) : full;
+                    if (rel.endsWith(".bxe")) rel = rel.substring(0, rel.length() - 4);
+                    if (!localAssetFiles.contains(rel)) {
+                        localAssetFiles.add(rel);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private String prepareLocalDocument(String rawHtml) {
+        String doc = rawHtml == null ? "" : rawHtml;
+        String lower = doc.toLowerCase(Locale.US);
+        StringBuilder headExtras = new StringBuilder();
+        StringBuilder bodyExtras = new StringBuilder();
+
+        for (String rel : localAssetFiles) {
+            String relLower = rel.toLowerCase(Locale.US);
+            if (relLower.equals("index.html") || relLower.equals("index.htm")) continue;
+            String fileNameOnly = relLower.contains("/") ? relLower.substring(relLower.lastIndexOf('/') + 1) : relLower;
+            boolean alreadyReferenced = lower.contains(relLower) || lower.contains(fileNameOnly);
+            if (alreadyReferenced) continue;
+            if (relLower.endsWith(".css")) {
+                headExtras.append("<link rel=\"stylesheet\" href=\"").append(VIRTUAL_ORIGIN).append(rel).append("\">\n");
+            } else if (relLower.endsWith(".js") || relLower.endsWith(".mjs")) {
+                bodyExtras.append("<script src=\"").append(VIRTUAL_ORIGIN).append(rel).append("\"></script>\n");
+            }
+        }
+
+        if (headExtras.length() > 0) {
+            int headClose = lower.indexOf("</head>");
+            if (headClose >= 0) {
+                doc = doc.substring(0, headClose) + headExtras + doc.substring(headClose);
+            } else {
+                doc = headExtras + doc;
+            }
+            lower = doc.toLowerCase(Locale.US);
+        }
+        if (bodyExtras.length() > 0) {
+            int bodyClose = lower.lastIndexOf("</body>");
+            if (bodyClose >= 0) {
+                doc = doc.substring(0, bodyClose) + bodyExtras + doc.substring(bodyClose);
+            } else {
+                doc = doc + "\n" + bodyExtras;
+            }
+        }
+        return injectBridgeIntoHtml(doc);
+    }
+
+    private FrameLayout buildErrorOverlay() {
+        FrameLayout overlay = new FrameLayout(this);
+        overlay.setBackgroundColor(Color.parseColor("#F8FAFC"));
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        card.setPadding(dp(24), dp(24), dp(24), dp(24));
+
+        TextView title = new TextView(this);
+        title.setText(appName);
+        title.setTextColor(Color.parseColor("#0F172A"));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setGravity(Gravity.CENTER);
+        card.addView(title);
+
+        errorDetailText = new TextView(this);
+        errorDetailText.setText("Could not load this screen.");
+        errorDetailText.setTextColor(Color.parseColor("#475569"));
+        errorDetailText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        errorDetailText.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlp.topMargin = dp(8);
+        dlp.bottomMargin = dp(18);
+        card.addView(errorDetailText, dlp);
+
+        TextView retryBtn = new TextView(this);
+        retryBtn.setText("Retry");
+        retryBtn.setTextColor(Color.WHITE);
+        retryBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        retryBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        retryBtn.setPadding(dp(28), dp(12), dp(28), dp(12));
+        GradientDrawable btnBg = new GradientDrawable();
+        btnBg.setColor(themeColor);
+        btnBg.setCornerRadius(dp(50));
+        retryBtn.setBackground(btnBg);
+        retryBtn.setOnClickListener(v -> loadStartAppContent());
+        card.addView(retryBtn);
+
+        overlay.addView(card, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        return overlay;
+    }
+
+    private void showErrorCard(String detail) {
+        mainHandler.post(() -> {
+            hideSplashOverlay();
+            if (errorDetailText != null && detail != null && !detail.trim().isEmpty()) {
+                errorDetailText.setText(detail);
+            }
+            if (errorOverlay != null) {
+                errorOverlay.setVisibility(View.VISIBLE);
             }
         });
     }

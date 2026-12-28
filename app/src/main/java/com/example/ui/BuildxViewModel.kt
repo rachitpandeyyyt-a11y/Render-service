@@ -3,6 +3,9 @@ package com.example.ui
 import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.FileProvider
@@ -13,6 +16,7 @@ import com.example.data.AiChatMode
 import com.example.data.AiChatRepository
 import com.example.data.AiResponseDepth
 import com.example.data.AppClaimResult
+import com.example.data.AppCustomizationConfig
 import com.example.data.BuiltAppRecord
 import com.example.data.ChatMessage
 import com.example.data.ChatResult
@@ -81,6 +85,12 @@ data class BuildxApkBuildState(
     val limitReachedApp: BuiltAppRecord? = null
 )
 
+data class PreviewDialogState(
+    val htmlCode: String,
+    val extraAssets: Map<String, ByteArray> = emptyMap(),
+    val permissions: List<String> = emptyList()
+)
+
 class BuildxViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
     private val prefsRepo = PreferencesRepository(appContext)
@@ -109,7 +119,7 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
     val templatesLoading: StateFlow<Boolean> = _templatesLoading.asStateFlow()
 
     private val _appQuotaStatus = MutableStateFlow(
-        UserAppQuotaStatus(appsBuiltCount = 0, maxAppsPerUser = 1, canBuildNewApp = true, builtApp = null)
+        UserAppQuotaStatus(appsBuiltCount = 0, maxAppsPerUser = 5, canBuildNewApp = true, builtApps = emptyList(), builtApp = null)
     )
     val appQuotaStatus: StateFlow<UserAppQuotaStatus> = _appQuotaStatus.asStateFlow()
 
@@ -134,15 +144,24 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
     private val _previewHtml = MutableStateFlow<String?>(null)
     val previewHtml: StateFlow<String?> = _previewHtml.asStateFlow()
 
+    private val _previewDialog = MutableStateFlow<PreviewDialogState?>(null)
+    val previewDialog: StateFlow<PreviewDialogState?> = _previewDialog.asStateFlow()
+
     private val _previewWorkspace = MutableStateFlow(PreviewWorkspaceState())
     val previewWorkspace: StateFlow<PreviewWorkspaceState> = _previewWorkspace.asStateFlow()
+
+    private val _customIconBitmap = MutableStateFlow<Bitmap?>(null)
+    val customIconBitmap: StateFlow<Bitmap?> = _customIconBitmap.asStateFlow()
+
+    private val _customizationConfig = MutableStateFlow(AppCustomizationConfig())
+    val customizationConfig: StateFlow<AppCustomizationConfig> = _customizationConfig.asStateFlow()
 
     private var activeChatJob: Job? = null
     private var activeBuildJob: Job? = null
     private var previewLoadJob: Job? = null
     private var cachedDeviceId: String = ""
     private var serverDailyLimit: Int = 40
-    private var serverMaxApps: Int = 1
+    private var serverMaxApps: Int = 5
 
     init {
         val bundled = aiRepo.loadBundledTemplates()
@@ -152,13 +171,18 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             prefsRepo.preferences.collect { prefs ->
                 _isDarkTheme.value = prefs.darkTheme
-                if (prefs.builtAppJson.isNotBlank() && _appQuotaStatus.value.builtApp == null) {
-                    decodeBuiltAppRecord(prefs.builtAppJson)?.let { cachedApp ->
+                if (_appQuotaStatus.value.builtApps.isEmpty()) {
+                    val restoredList = decodeBuiltAppsList(prefs.builtAppsJson).ifEmpty {
+                        decodeBuiltAppRecord(prefs.builtAppJson)?.let { listOf(it) } ?: emptyList()
+                    }
+                    if (restoredList.isNotEmpty()) {
+                        val maxApps = serverMaxApps.coerceAtLeast(1)
                         _appQuotaStatus.value = UserAppQuotaStatus(
-                            appsBuiltCount = 1,
-                            maxAppsPerUser = serverMaxApps,
-                            canBuildNewApp = false,
-                            builtApp = cachedApp
+                            appsBuiltCount = restoredList.size,
+                            maxAppsPerUser = maxApps,
+                            canBuildNewApp = restoredList.size < maxApps,
+                            builtApps = restoredList,
+                            builtApp = restoredList.firstOrNull()
                         )
                     }
                 }
@@ -333,13 +357,19 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
         }
         val quota = aiRepo.fetchAppQuotaStatus(deviceId)
         if (quota != null) {
+            serverMaxApps = quota.maxAppsPerUser.coerceAtLeast(1)
             _appQuotaStatus.value = quota
-            val built = quota.builtApp
-            if (built != null) {
-                prefsRepo.saveBuiltAppCache(encodeBuiltAppRecord(built))
-            } else if (quota.appsBuiltCount == 0) {
-                prefsRepo.saveBuiltAppCache("")
-            }
+            persistBuiltAppsList(quota.builtApps)
+        }
+    }
+
+    private suspend fun persistBuiltAppsList(apps: List<BuiltAppRecord>) {
+        if (apps.isEmpty()) {
+            prefsRepo.saveBuiltAppsCache("")
+            prefsRepo.saveBuiltAppCache("")
+        } else {
+            prefsRepo.saveBuiltAppsCache(encodeBuiltAppsList(apps))
+            prefsRepo.saveBuiltAppCache(encodeBuiltAppRecord(apps.first()))
         }
     }
 
@@ -440,16 +470,25 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
             res.fold(
                 onSuccess = { bundle ->
                     val html = bundle.indexHtmlText().orEmpty()
+                    val extras = bundle.toExtraAssetsMap()
+                    val textScan = buildString {
+                        appendLine(html)
+                        extras.forEach { (k, v) ->
+                            if (k.endsWith(".js", true) || k.endsWith(".mjs", true)) appendLine(v.toString(Charsets.UTF_8))
+                        }
+                    }
                     val perms = ApkBinaryPatcher.normalizePermissions(
-                        template.permissions + bundle.permissions + ApkBinaryPatcher.detectPermissionsFromHtml(html)
+                        template.permissions + bundle.permissions + ApkBinaryPatcher.detectPermissionsFromHtml(textScan)
                     )
+                    val loadedSpec = initialSpec.copy(permissions = perms, inlineHtml = html.ifBlank { null })
+                    syncCustomizationFromSpec(loadedSpec)
                     _previewWorkspace.update { cur ->
                         cur.copy(
-                            activeSpec = initialSpec.copy(permissions = perms, inlineHtml = html.ifBlank { null }),
+                            activeSpec = loadedSpec,
                             htmlCode = html.ifBlank { null },
-                            extraAssets = bundle.toExtraAssetsMap(),
+                            extraAssets = extras,
                             isLoading = false,
-                            errorMessage = if (html.isBlank()) "Template has no index.html." else null
+                            errorMessage = if (html.isBlank()) "Template has no main entry screen." else null
                         )
                     }
                 },
@@ -465,19 +504,99 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun openBuiltAppInAiStudio(builtApp: BuiltAppRecord, targetTab: Int = 0) {
+        val loadedSpec = ParsedBuildxAppSpec(
+            appName = builtApp.appName,
+            packageName = builtApp.packageName,
+            versionName = builtApp.versionName,
+            themeColorHex = builtApp.themeColorHex,
+            matchedTemplateId = builtApp.templateId.ifBlank { null },
+            matchedTemplateName = builtApp.templateName.ifBlank { null },
+            permissions = builtApp.permissions,
+            inlineHtml = builtApp.html.ifBlank { null },
+            extraFiles = builtApp.extraFiles,
+            orientation = builtApp.orientation,
+            fullscreen = builtApp.fullscreen,
+            splashEnabled = builtApp.splashEnabled,
+            splashSubtitle = builtApp.splashSubtitle
+        )
+        syncCustomizationFromSpec(loadedSpec)
+        val existingExtraAssets = builtApp.toExtraAssetsMap()
+        val hasInline = builtApp.html.isNotBlank()
+        previewLoadJob?.cancel()
+        _previewWorkspace.value = PreviewWorkspaceState(
+            selectedTab = targetTab.coerceIn(0, 1),
+            activeSpec = loadedSpec,
+            htmlCode = builtApp.html.ifBlank { null },
+            extraAssets = existingExtraAssets,
+            isLoading = !hasInline && builtApp.templateId.isNotBlank(),
+            errorMessage = null
+        )
+
+        if (builtApp.templateId.isNotBlank() && (!hasInline || existingExtraAssets.isEmpty())) {
+            previewLoadJob = viewModelScope.launch {
+                val res = aiRepo.fetchTemplateBundle(
+                    templateId = builtApp.templateId,
+                    appName = builtApp.appName,
+                    packageName = builtApp.packageName
+                )
+                res.onSuccess { bundle ->
+                    val html = builtApp.html.ifBlank { bundle.indexHtmlText().orEmpty() }
+                    val mergedExtras = LinkedHashMap<String, ByteArray>().apply {
+                        putAll(bundle.toExtraAssetsMap())
+                        putAll(existingExtraAssets)
+                    }
+                    val perms = ApkBinaryPatcher.normalizePermissions(
+                        builtApp.permissions + bundle.permissions + ApkBinaryPatcher.detectPermissionsFromHtml(html)
+                    )
+                    _previewWorkspace.update { cur ->
+                        if (cur.activeSpec?.packageName != builtApp.packageName) cur
+                        else cur.copy(
+                            activeSpec = loadedSpec.copy(permissions = perms, inlineHtml = html.ifBlank { null }),
+                            htmlCode = html.ifBlank { null },
+                            extraAssets = mergedExtras,
+                            isLoading = false,
+                            errorMessage = null
+                        )
+                    }
+                }.onFailure { err ->
+                    _previewWorkspace.update { cur ->
+                        cur.copy(
+                            isLoading = false,
+                            errorMessage = if (cur.htmlCode.isNullOrBlank()) {
+                                err.localizedMessage ?: "Could not load project modules."
+                            } else null
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     fun openSpecInPreviewTab(spec: ParsedBuildxAppSpec, switchToPreviewTab: Boolean = true) {
         previewLoadJob?.cancel()
+        syncCustomizationFromSpec(spec)
         val inline = spec.inlineHtml?.trim()?.takeIf { it.isNotEmpty() }
+        val specExtraAssets = spec.toExtraAssetsMap()
         if (inline != null) {
+            val allScan = buildString {
+                appendLine(inline)
+                spec.extraFiles.values.forEach { appendLine(it) }
+            }
             val perms = ApkBinaryPatcher.normalizePermissions(
-                spec.permissions + ApkBinaryPatcher.detectPermissionsFromHtml(inline)
+                spec.permissions + ApkBinaryPatcher.detectPermissionsFromHtml(allScan)
             )
             _previewWorkspace.update { cur ->
+                val baseExtras = if (cur.activeSpec?.matchedTemplateId == spec.matchedTemplateId) cur.extraAssets else emptyMap()
+                val mergedExtras = LinkedHashMap<String, ByteArray>().apply {
+                    putAll(baseExtras)
+                    putAll(specExtraAssets)
+                }
                 PreviewWorkspaceState(
                     selectedTab = if (switchToPreviewTab) 1 else cur.selectedTab,
                     activeSpec = spec.copy(permissions = perms, inlineHtml = inline),
                     htmlCode = inline,
-                    extraAssets = cur.extraAssets.takeIf { cur.activeSpec?.matchedTemplateId == spec.matchedTemplateId } ?: emptyMap(),
+                    extraAssets = mergedExtras,
                     isLoading = false,
                     errorMessage = null
                 )
@@ -501,6 +620,10 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
                 res.fold(
                     onSuccess = { bundle ->
                         val html = bundle.indexHtmlText().orEmpty()
+                        val mergedExtras = LinkedHashMap<String, ByteArray>().apply {
+                            putAll(bundle.toExtraAssetsMap())
+                            putAll(specExtraAssets)
+                        }
                         val perms = ApkBinaryPatcher.normalizePermissions(
                             spec.permissions + bundle.permissions + ApkBinaryPatcher.detectPermissionsFromHtml(html)
                         )
@@ -508,9 +631,9 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
                             cur.copy(
                                 activeSpec = spec.copy(permissions = perms, inlineHtml = html.ifBlank { null }),
                                 htmlCode = html.ifBlank { null },
-                                extraAssets = bundle.toExtraAssetsMap(),
+                                extraAssets = mergedExtras,
                                 isLoading = false,
-                                errorMessage = if (html.isBlank()) "Template has no index.html." else null
+                                errorMessage = if (html.isBlank()) "Template has no main entry screen." else null
                             )
                         }
                     },
@@ -528,8 +651,9 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun previewBuiltApp(builtApp: BuiltAppRecord) {
+        val extras = builtApp.toExtraAssetsMap()
         if (builtApp.html.isNotBlank()) {
-            openHtmlPreview(builtApp.html)
+            openHtmlPreview(builtApp.html, extras, builtApp.permissions)
             return
         }
         if (builtApp.templateId.isNotBlank()) {
@@ -542,14 +666,78 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
                 res.onSuccess { bundle ->
                     val html = bundle.indexHtmlText().orEmpty()
                     if (html.isNotBlank()) {
-                        openHtmlPreview(html)
+                        val mergedExtras = LinkedHashMap<String, ByteArray>().apply {
+                            putAll(bundle.toExtraAssetsMap())
+                            putAll(extras)
+                        }
+                        openHtmlPreview(
+                            html = html,
+                            extraAssets = mergedExtras,
+                            permissions = ApkBinaryPatcher.normalizePermissions(builtApp.permissions + bundle.permissions)
+                        )
                     } else {
-                        Toast.makeText(appContext, "No HTML found in saved app.", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(appContext, "No launch screen found in saved project.", Toast.LENGTH_SHORT).show()
                     }
                 }.onFailure {
                     Toast.makeText(appContext, "Could not load app preview.", Toast.LENGTH_SHORT).show()
                 }
             }
+        }
+    }
+
+    fun setCustomAppIconUri(uri: Uri?) {
+        if (uri == null) {
+            _customIconBitmap.value = null
+            _customizationConfig.update { it.copy(customIconLabel = null) }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val bmp = runCatching {
+                appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream)
+                }?.let { decoded ->
+                    val maxSide = 512
+                    if (decoded.width > maxSide || decoded.height > maxSide) {
+                        val scale = maxSide.toFloat() / maxOf(decoded.width, decoded.height).toFloat()
+                        Bitmap.createScaledBitmap(
+                            decoded,
+                            (decoded.width * scale).toInt().coerceAtLeast(48),
+                            (decoded.height * scale).toInt().coerceAtLeast(48),
+                            true
+                        )
+                    } else {
+                        decoded
+                    }
+                }
+            }.getOrNull()
+            if (bmp != null) {
+                _customIconBitmap.value = bmp
+                _customizationConfig.update { it.copy(customIconLabel = "Custom Icon Selected") }
+            }
+        }
+    }
+
+    fun clearCustomAppIcon() {
+        _customIconBitmap.value = null
+        _customizationConfig.update { it.copy(customIconLabel = null) }
+    }
+
+    fun updateCustomizationConfig(config: AppCustomizationConfig) {
+        _customizationConfig.value = config
+    }
+
+    private fun syncCustomizationFromSpec(spec: ParsedBuildxAppSpec) {
+        _customizationConfig.update { cur ->
+            cur.copy(
+                appName = spec.appName,
+                packageName = spec.normalizedPackage(),
+                versionName = spec.versionName.ifBlank { "1.0.0" },
+                themeColorHex = spec.themeColorHex.ifBlank { "#2563EB" },
+                orientation = spec.orientation,
+                fullscreen = spec.fullscreen,
+                splashEnabled = spec.splashEnabled,
+                splashSubtitle = spec.splashSubtitle.ifBlank { "Powered by Buildx" }
+            )
         }
     }
 
@@ -609,10 +797,22 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
                 errorMessage = null,
                 draftPrompt = if (forceEditActiveHtml) it.draftPrompt else "",
                 liveProgress = LiveChatProgress(
-                    statusText = if (attachHtml) "Customizing app HTML with Buildx AI..." else "Checking templates & preparing Buildx AI..."
+                    statusText = if (attachHtml) "Customizing your app with Buildx AI..." else "Checking templates & preparing Buildx AI..."
                 )
             )
         }
+
+        val workspaceTextFiles = if (attachHtml) {
+            buildMap {
+                workspaceSnapshot.activeSpec?.extraFiles?.forEach { (k, v) -> put(k, v) }
+                workspaceSnapshot.extraAssets.forEach { (k, bytes) ->
+                    val low = k.lowercase()
+                    if ((low.endsWith(".css") || low.endsWith(".js") || low.endsWith(".mjs") || low.endsWith(".json")) && !containsKey(k)) {
+                        put(k, bytes.toString(Charsets.UTF_8))
+                    }
+                }
+            }
+        } else emptyMap()
 
         activeChatJob?.cancel()
         activeChatJob = viewModelScope.launch {
@@ -625,6 +825,7 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
                 mode = effectiveMode,
                 depth = stateSnapshot.selectedDepth,
                 currentHtml = if (attachHtml) workspaceSnapshot.htmlCode else null,
+                currentFiles = workspaceTextFiles,
                 selectedTemplateId = if (attachHtml) workspaceSnapshot.activeSpec?.matchedTemplateId else null,
                 onStatusUpdate = { status ->
                     _chatUiState.update { st ->
@@ -781,55 +982,90 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
         spec: ParsedBuildxAppSpec,
         customAppName: String? = null,
         customPackageName: String? = null,
+        customization: AppCustomizationConfig? = null,
         messageId: Long? = null
     ) {
         if (_apkBuildState.value.isBuilding) return
-        val cleanName = customAppName?.trim()?.ifBlank { null } ?: spec.appName.ifBlank { "Buildx App" }
+        val activeCust = customization ?: _customizationConfig.value
+        val cleanName = customAppName?.trim()?.ifBlank { null }
+            ?: activeCust.appName.trim().ifBlank { null }
+            ?: spec.appName.ifBlank { "Buildx App" }
         val cleanPackage = ApkBinaryPatcher.sanitizePackageName(
-            customPackageName?.trim()?.ifBlank { null } ?: spec.packageName,
+            customPackageName?.trim()?.ifBlank { null }
+                ?: activeCust.packageName.trim().ifBlank { null }
+                ?: spec.packageName,
             cleanName
         )
+        val mergedTheme = activeCust.themeColorHex.takeIf { Regex("^#[0-9a-fA-F]{6}$").matches(it) }
+            ?: spec.themeColorHex
+        val mergedVersion = activeCust.versionName.trim().ifBlank { spec.versionName.ifBlank { "1.0.0" } }
+        val mergedOrientation = activeCust.orientation.ifBlank { spec.orientation }
+        val mergedSplashSub = activeCust.splashSubtitle.trim().ifBlank { spec.splashSubtitle.ifBlank { "Powered by Buildx" } }
+
         val effectiveSpec = spec.copy(
             appName = cleanName.take(30),
-            packageName = cleanPackage
+            packageName = cleanPackage,
+            versionName = mergedVersion,
+            themeColorHex = mergedTheme,
+            orientation = mergedOrientation,
+            fullscreen = activeCust.fullscreen,
+            splashEnabled = activeCust.splashEnabled,
+            splashSubtitle = mergedSplashSub
         )
 
         activeBuildJob?.cancel()
         activeBuildJob = viewModelScope.launch {
+            val currentCount = _appQuotaStatus.value.appsBuiltCount
+            val currentMax = _appQuotaStatus.value.maxAppsPerUser.coerceAtLeast(1)
             _apkBuildState.value = BuildxApkBuildState(
                 isBuilding = true,
                 progressPercent = 6,
-                progressLabel = "Verifying 1-app account slot...",
+                progressLabel = "Verifying project slot ($currentCount/$currentMax)...",
                 activeMessageId = messageId
             )
 
             val deviceId = getOrCreateDeviceId()
-            var extraAssets: Map<String, ByteArray> = emptyMap()
+            val extraAssets = LinkedHashMap<String, ByteArray>()
+            val workspace = _previewWorkspace.value
+            if (workspace.activeSpec?.packageName == effectiveSpec.packageName ||
+                workspace.activeSpec?.matchedTemplateId == effectiveSpec.matchedTemplateId
+            ) {
+                extraAssets.putAll(workspace.extraAssets)
+            }
+            extraAssets.putAll(effectiveSpec.toExtraAssetsMap())
+
             var htmlForClaim = effectiveSpec.inlineHtml.orEmpty()
             var mergedPermissions = ApkBinaryPatcher.normalizePermissions(effectiveSpec.permissions)
             var finalTemplateName = effectiveSpec.matchedTemplateName
 
-            // Step 1: Enforce 1-app per user limit on Render backend before building APK
+            // Step 1: Enforce per-user project slots on backend
             when (val claim = aiRepo.claimBuiltApp(deviceId, effectiveSpec, htmlForClaim)) {
                 is AppClaimResult.Success -> {
-                    _appQuotaStatus.value = claim.status
-                    claim.status.builtApp?.let { prefsRepo.saveBuiltAppCache(encodeBuiltAppRecord(it)) }
+                    val updatedStatus = if (!aiRepo.usesServerProxy) {
+                        mergeLocalProjectClaim(claim.status.builtApp)
+                    } else {
+                        claim.status
+                    }
+                    _appQuotaStatus.value = updatedStatus
+                    persistBuiltAppsList(updatedStatus.builtApps)
                 }
                 is AppClaimResult.LimitReached -> {
-                    if (claim.existingApp != null) {
-                        _appQuotaStatus.value = UserAppQuotaStatus(
+                    if (claim.existingApp != null && _appQuotaStatus.value.builtApps.isEmpty()) {
+                        val fallbackStatus = UserAppQuotaStatus(
                             appsBuiltCount = 1,
                             maxAppsPerUser = serverMaxApps,
                             canBuildNewApp = false,
+                            builtApps = listOf(claim.existingApp),
                             builtApp = claim.existingApp
                         )
-                        prefsRepo.saveBuiltAppCache(encodeBuiltAppRecord(claim.existingApp))
+                        _appQuotaStatus.value = fallbackStatus
+                        persistBuiltAppsList(fallbackStatus.builtApps)
                     }
                     _apkBuildState.value = BuildxApkBuildState(
                         isBuilding = false,
                         errorMessage = claim.message,
                         activeMessageId = messageId,
-                        limitReachedApp = claim.existingApp
+                        limitReachedApp = claim.existingApp ?: _appQuotaStatus.value.builtApps.firstOrNull()
                     )
                     return@launch
                 }
@@ -862,10 +1098,10 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
 
-            // Step 2: Fetch template zip files from Render or bundled 138-template archive if template-backed
+            // Step 2: Fetch template bundle if template-backed
             if (effectiveSpec.isTemplateBacked && !effectiveSpec.matchedTemplateId.isNullOrBlank()) {
                 _apkBuildState.update {
-                    it.copy(progressPercent = 18, progressLabel = "Loading ${effectiveSpec.matchedTemplateName ?: "template"} files...")
+                    it.copy(progressPercent = 18, progressLabel = "Loading ${effectiveSpec.matchedTemplateName ?: "template"} modules...")
                 }
                 val bundleRes = aiRepo.fetchTemplateBundle(
                     templateId = effectiveSpec.matchedTemplateId,
@@ -874,61 +1110,79 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 val bundle: TemplateBundle? = bundleRes.getOrNull()
                 if (bundle != null) {
-                    extraAssets = bundle.toExtraAssetsMap()
+                    val mergedTemplate = LinkedHashMap<String, ByteArray>()
+                    mergedTemplate.putAll(bundle.toExtraAssetsMap())
+                    mergedTemplate.putAll(extraAssets)
+                    extraAssets.clear()
+                    extraAssets.putAll(mergedTemplate)
                     mergedPermissions = ApkBinaryPatcher.normalizePermissions(mergedPermissions + bundle.permissions)
                     if (htmlForClaim.isBlank()) {
                         htmlForClaim = bundle.indexHtmlText().orEmpty()
                     }
                     if (finalTemplateName.isNullOrBlank()) finalTemplateName = bundle.name
-                } else if (htmlForClaim.isBlank()) {
+                } else if (htmlForClaim.isBlank() && extraAssets.isEmpty()) {
                     _apkBuildState.value = BuildxApkBuildState(
                         isBuilding = false,
-                        errorMessage = bundleRes.exceptionOrNull()?.message ?: "Could not load template bundle.",
+                        errorMessage = bundleRes.exceptionOrNull()?.message ?: "Could not load template modules.",
                         activeMessageId = messageId
                     )
                     return@launch
                 }
             }
 
-            if (htmlForClaim.isNotBlank()) {
+            val allCodeToScan = buildString {
+                if (htmlForClaim.isNotBlank()) appendLine(htmlForClaim)
+                extraAssets.forEach { (k, v) ->
+                    val low = k.lowercase()
+                    if (low.endsWith(".html") || low.endsWith(".js") || low.endsWith(".mjs") || low.endsWith(".json")) {
+                        appendLine(v.toString(Charsets.UTF_8))
+                    }
+                }
+            }
+            if (allCodeToScan.isNotBlank()) {
                 mergedPermissions = ApkBinaryPatcher.normalizePermissions(
-                    mergedPermissions + ApkBinaryPatcher.detectPermissionsFromHtml(htmlForClaim)
+                    mergedPermissions + ApkBinaryPatcher.detectPermissionsFromHtml(allCodeToScan)
                 )
             }
 
             if (extraAssets.isEmpty() && htmlForClaim.isBlank()) {
                 _apkBuildState.value = BuildxApkBuildState(
                     isBuilding = false,
-                    errorMessage = "No HTML app code or template bundle found in this response.",
+                    errorMessage = "No app code or template modules found in this project.",
                     activeMessageId = messageId
                 )
                 return@launch
             }
 
-            // Step 3: Build & sign APK purely on-device (no remote compiler)
+            // Step 3: Build & sign APK purely on-device
+            val existingMatch = _appQuotaStatus.value.builtApps.firstOrNull { it.packageName == effectiveSpec.packageName }
             val webConfig = WebAppConfig(
                 appName = effectiveSpec.appName,
                 url = "https://localhost/",
                 packageName = effectiveSpec.packageName,
                 versionName = effectiveSpec.versionName.ifBlank { "1.0.0" },
-                versionCode = (_appQuotaStatus.value.builtApp?.rebuildCount ?: 1).coerceAtLeast(1),
+                versionCode = (existingMatch?.rebuildCount ?: 1).coerceAtLeast(1),
                 themeColorHex = effectiveSpec.themeColorHex,
-                splashEnabled = true,
-                splashSubtitle = finalTemplateName?.let { "Built with Buildx • $it" } ?: "Built with Buildx Studio",
-                splashDurationMs = 800,
-                orientation = "portrait",
-                fullscreen = false,
+                splashEnabled = effectiveSpec.splashEnabled,
+                splashSubtitle = effectiveSpec.splashSubtitle.ifBlank {
+                    finalTemplateName?.let { "Powered by Buildx • $it" } ?: "Powered by Buildx"
+                },
+                splashDurationMs = 750,
+                orientation = effectiveSpec.orientation,
+                fullscreen = effectiveSpec.fullscreen,
                 showToolbar = false,
                 showProgressBar = false,
                 pullToRefresh = false,
                 permissions = mergedPermissions
             )
 
+            val iconToUse = _customIconBitmap.value
             val buildOutcome = withContext(Dispatchers.IO) {
                 runCatching {
                     Web2ApkBuilder.buildApk(
                         context = appContext,
                         rawConfig = webConfig,
+                        customIcon = iconToUse,
                         inlineHtmlContent = htmlForClaim.ifBlank { null },
                         extraAssetFiles = extraAssets,
                         onProgress = { pct, label ->
@@ -963,8 +1217,59 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun rebuildSavedApp() {
-        val saved = _appQuotaStatus.value.builtApp ?: return
+    private fun mergeLocalProjectClaim(claimed: BuiltAppRecord?): UserAppQuotaStatus {
+        val current = _appQuotaStatus.value
+        val existingList = current.builtApps.toMutableList()
+        if (claimed != null) {
+            val idx = existingList.indexOfFirst { it.packageName == claimed.packageName }
+            if (idx >= 0) {
+                val prev = existingList[idx]
+                existingList[idx] = claimed.copy(rebuildCount = prev.rebuildCount + 1)
+            } else {
+                existingList.add(0, claimed)
+            }
+        }
+        val maxApps = serverMaxApps.coerceAtLeast(5)
+        return UserAppQuotaStatus(
+            appsBuiltCount = existingList.size,
+            maxAppsPerUser = maxApps,
+            canBuildNewApp = existingList.size < maxApps,
+            builtApps = existingList,
+            builtApp = existingList.firstOrNull()
+        )
+    }
+
+    fun deleteProject(packageName: String) {
+        viewModelScope.launch {
+            val deviceId = getOrCreateDeviceId()
+            val res = aiRepo.deleteBuiltApp(deviceId, packageName)
+            res.fold(
+                onSuccess = { status ->
+                    val nextStatus = if (!aiRepo.usesServerProxy) {
+                        val remaining = _appQuotaStatus.value.builtApps.filterNot { it.packageName == packageName }
+                        UserAppQuotaStatus(
+                            appsBuiltCount = remaining.size,
+                            maxAppsPerUser = serverMaxApps.coerceAtLeast(5),
+                            canBuildNewApp = remaining.size < serverMaxApps.coerceAtLeast(5),
+                            builtApps = remaining,
+                            builtApp = remaining.firstOrNull()
+                        )
+                    } else {
+                        status
+                    }
+                    _appQuotaStatus.value = nextStatus
+                    persistBuiltAppsList(nextStatus.builtApps)
+                    Toast.makeText(appContext, "Project removed.", Toast.LENGTH_SHORT).show()
+                },
+                onFailure = { err ->
+                    Toast.makeText(appContext, err.localizedMessage ?: "Could not delete project.", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+    }
+
+    fun rebuildSavedApp(target: BuiltAppRecord? = null) {
+        val saved = target ?: _appQuotaStatus.value.builtApps.firstOrNull() ?: _appQuotaStatus.value.builtApp ?: return
         val spec = ParsedBuildxAppSpec(
             appName = saved.appName,
             packageName = saved.packageName,
@@ -973,8 +1278,14 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
             matchedTemplateId = saved.templateId.ifBlank { null },
             matchedTemplateName = saved.templateName.ifBlank { null },
             permissions = saved.permissions,
-            inlineHtml = saved.html.ifBlank { null }
+            inlineHtml = saved.html.ifBlank { null },
+            extraFiles = saved.extraFiles,
+            orientation = saved.orientation,
+            fullscreen = saved.fullscreen,
+            splashEnabled = saved.splashEnabled,
+            splashSubtitle = saved.splashSubtitle
         )
+        syncCustomizationFromSpec(spec)
         buildApkFromSpec(spec = spec, messageId = null)
     }
 
@@ -1025,16 +1336,45 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    fun openHtmlPreview(html: String) {
+    fun openHtmlPreview(
+        html: String,
+        extraAssets: Map<String, ByteArray> = emptyMap(),
+        permissions: List<String> = emptyList()
+    ) {
         _previewHtml.value = html
+        _previewDialog.value = PreviewDialogState(
+            htmlCode = html,
+            extraAssets = extraAssets,
+            permissions = permissions
+        )
     }
 
     fun closeHtmlPreview() {
         _previewHtml.value = null
+        _previewDialog.value = null
     }
 
     fun clearApkError() {
         _apkBuildState.update { it.copy(errorMessage = null, limitReachedApp = null) }
+    }
+
+    private fun encodeBuiltAppsList(records: List<BuiltAppRecord>): String {
+        val arr = JSONArray()
+        records.forEach { arr.put(JSONObject(encodeBuiltAppRecord(it))) }
+        return arr.toString()
+    }
+
+    private fun decodeBuiltAppsList(raw: String): List<BuiltAppRecord> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    decodeBuiltAppRecord(item.toString())?.let { add(it) }
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     private fun encodeBuiltAppRecord(record: BuiltAppRecord): String {
@@ -1047,6 +1387,17 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
             put("versionName", record.versionName)
             put("themeColorHex", record.themeColorHex)
             put("html", record.html.take(220_000))
+            put("orientation", record.orientation)
+            put("fullscreen", record.fullscreen)
+            put("splashEnabled", record.splashEnabled)
+            put("splashSubtitle", record.splashSubtitle)
+            if (record.extraFiles.isNotEmpty()) {
+                val fObj = JSONObject()
+                record.extraFiles.entries.take(24).forEach { (k, v) ->
+                    fObj.put(k, v.take(100_000))
+                }
+                put("extraFiles", fObj)
+            }
             put("builtAt", record.builtAt)
             put("lastBuiltAt", record.lastBuiltAt)
             put("rebuildCount", record.rebuildCount)
@@ -1054,6 +1405,7 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun decodeBuiltAppRecord(raw: String): BuiltAppRecord? {
+        if (raw.isBlank()) return null
         return runCatching {
             val obj = JSONObject(raw)
             val name = obj.optString("appName", "").trim()
@@ -1068,6 +1420,16 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
             }
+            val filesMap = linkedMapOf<String, String>()
+            val filesObj = obj.optJSONObject("extraFiles") ?: obj.optJSONObject("files")
+            if (filesObj != null) {
+                val keys = filesObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = filesObj.optString(k, "")
+                    if (k.isNotBlank() && v.isNotBlank()) filesMap[k] = v
+                }
+            }
             BuiltAppRecord(
                 appName = name.ifBlank { "Buildx App" },
                 packageName = pkg,
@@ -1077,6 +1439,11 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
                 versionName = obj.optString("versionName", "1.0.0"),
                 themeColorHex = obj.optString("themeColorHex", "#2563EB"),
                 html = obj.optString("html", ""),
+                extraFiles = filesMap,
+                orientation = obj.optString("orientation", "portrait").ifBlank { "portrait" },
+                fullscreen = obj.optBoolean("fullscreen", false),
+                splashEnabled = obj.optBoolean("splashEnabled", true),
+                splashSubtitle = obj.optString("splashSubtitle", "Powered by Buildx").ifBlank { "Powered by Buildx" },
                 builtAt = obj.optString("builtAt", ""),
                 lastBuiltAt = obj.optString("lastBuiltAt", ""),
                 rebuildCount = obj.optInt("rebuildCount", 1).coerceAtLeast(1)

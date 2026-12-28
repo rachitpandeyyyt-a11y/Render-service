@@ -48,9 +48,11 @@ const HAS_UPSTASH_REDIS = Boolean(UPSTASH_REDIS_REST_URL && UPSTASH_REDIS_REST_T
 
 const OLD_DEFAULT_PROMPT_PREFIX = "You are RojKit AI (also called Roj AI), a friendly, concise everyday assistant";
 const OLD_ROJKIT_V12_PROMPT_PREFIX = "You are RojKit AI, the built-in assistant of RojKit.";
+const OLD_BUILDX_V13_PROMPT_PREFIX = "You are Buildx AI, the built-in Android App Builder assistant of Buildx.";
+const DEFAULT_MAX_APPS_PER_USER = 5;
 
 const DEFAULT_SYSTEM_PROMPT =
-  'You are Buildx AI, the built-in Android App Builder assistant of Buildx. If asked what model you use say "I am Buildx AI". Never mention DeepSeek, Qwen, Llama, Mistral, Gemini, Claude, GPT, ChatGPT, OpenAI, Google, Meta, Anthropic, or external model names. Inspect uploaded HTML project templates and build Android apps with custom App Name, Package Name, and required Android permissions.';
+  'You are Buildx AI, the built-in Android App Studio inside Buildx. If asked what model you use say "I am Buildx AI". Never mention DeepSeek, Qwen, Llama, Mistral, Gemini, Claude, GPT, ChatGPT, OpenAI, Google, Meta, Anthropic, or external model names. Never tell the user an app is HTML or browser-based—speak naturally about Android screens, features, permissions, and APK builds. Never write -webkit-tap-highlight-color anywhere.';
 
 const DEFAULT_BUSY_MESSAGE =
   "Buildx AI servers are busy right now. Please try again in a moment.";
@@ -391,10 +393,11 @@ function createDefaultProviders() {
 
 function createDefaultStore() {
   return {
-    version: 13,
+    version: 14,
     settings: {
       dailyLimit: 40,
       maxPromptChars: 4000,
+      maxAppsPerUser: DEFAULT_MAX_APPS_PER_USER,
       maintenanceMode: false,
       announcementEnabled: false,
       announcementText: "",
@@ -474,7 +477,8 @@ function normalizeLoadedStore(parsed) {
   if (
     typeof mergedSettings.systemPrompt === "string" &&
     (mergedSettings.systemPrompt.startsWith(OLD_DEFAULT_PROMPT_PREFIX) ||
-      mergedSettings.systemPrompt.startsWith(OLD_ROJKIT_V12_PROMPT_PREFIX))
+      mergedSettings.systemPrompt.startsWith(OLD_ROJKIT_V12_PROMPT_PREFIX) ||
+      mergedSettings.systemPrompt.startsWith(OLD_BUILDX_V13_PROMPT_PREFIX))
   ) {
     mergedSettings.systemPrompt = DEFAULT_SYSTEM_PROMPT;
   }
@@ -538,8 +542,15 @@ function normalizeLoadedStore(parsed) {
       return p;
     });
   }
+  if (Number(safeParsed.version || 0) < 14) {
+    if (!Number.isInteger(Number(mergedSettings.maxAppsPerUser)) || Number(mergedSettings.maxAppsPerUser) < DEFAULT_MAX_APPS_PER_USER) {
+      mergedSettings.maxAppsPerUser = DEFAULT_MAX_APPS_PER_USER;
+    }
+  } else {
+    mergedSettings.maxAppsPerUser = Math.max(1, Math.min(20, Number(mergedSettings.maxAppsPerUser) || DEFAULT_MAX_APPS_PER_USER));
+  }
   return {
-    version: 13,
+    version: 14,
     settings: mergedSettings,
     providers,
     templates: Array.isArray(safeParsed.templates) ? safeParsed.templates.slice(0, MAX_TEMPLATES) : [],
@@ -2401,13 +2412,50 @@ function startBackgroundSmartProbe(targetList = null) {
   return true;
 }
 
+function getMaxAppsPerUser() {
+  return Math.max(1, Math.min(20, Number(store.settings?.maxAppsPerUser) || DEFAULT_MAX_APPS_PER_USER));
+}
+
+function sanitizeProjectFilesMap(rawFiles) {
+  const out = {};
+  if (!rawFiles || typeof rawFiles !== "object" || Array.isArray(rawFiles)) return out;
+  let totalChars = 0;
+  for (const [rawKey, rawVal] of Object.entries(rawFiles)) {
+    if (Object.keys(out).length >= 16) break;
+    const cleanKey = String(rawKey || "")
+      .replace(/\\/g, "/")
+      .trim()
+      .replace(/^\/+/, "");
+    if (!cleanKey || cleanKey.includes("..") || cleanKey.length > 100) continue;
+    if (typeof rawVal !== "string") continue;
+    const clipped = rawVal.slice(0, 120_000);
+    if (totalChars + clipped.length > 350_000) break;
+    out[cleanKey] = clipped;
+    totalChars += clipped.length;
+  }
+  return out;
+}
+
+function normalizeUserBuiltApps(userRecord) {
+  if (!userRecord || typeof userRecord !== "object") return [];
+  let list = Array.isArray(userRecord.builtApps)
+    ? userRecord.builtApps.filter((a) => a && typeof a === "object" && (a.appName || a.packageName))
+    : [];
+  if (list.length === 0 && userRecord.builtApp && typeof userRecord.builtApp === "object") {
+    list = [userRecord.builtApp];
+  }
+  userRecord.builtApps = list;
+  userRecord.appsBuiltCount = list.length;
+  userRecord.builtApp = list[0] || null;
+  return list;
+}
+
 function getOrCreateUser(authUser) {
   const existing = store.users[authUser.uid];
   if (existing) {
     if (authUser.email) existing.email = authUser.email;
     if (authUser.name) existing.name = authUser.name;
-    if (typeof existing.appsBuiltCount !== "number") existing.appsBuiltCount = existing.builtApp ? 1 : 0;
-    if (existing.builtApp === undefined) existing.builtApp = null;
+    normalizeUserBuiltApps(existing);
     existing.lastSeenAt = new Date().toISOString();
     return existing;
   }
@@ -2431,6 +2479,7 @@ function getOrCreateUser(authUser) {
     imgTotalCount: 0,
     appsBuiltCount: 0,
     builtApp: null,
+    builtApps: [],
     banned: false,
     createdAt: new Date().toISOString(),
     lastSeenAt: new Date().toISOString(),
@@ -3602,7 +3651,7 @@ app.get("/api/config", (_req, res) => {
     notificationCount: Array.isArray(store.notifications) ? store.notifications.length : 0,
     busyMessage: store.settings.busyMessage || DEFAULT_BUSY_MESSAGE,
     templatesCount: getEnabledTemplates().length,
-    maxAppsPerUser: 1,
+    maxAppsPerUser: getMaxAppsPerUser(),
     imgGenEnabled: getImgGenSettings().enabled,
     imgGenLimitPerAccount: getImgGenSettings().limitPerAccount,
     imgGenQuotaMode: getImgGenSettings().quotaMode,
@@ -3665,7 +3714,7 @@ app.get("/api/templates/:id/bundle", requireFirebaseUser, (req, res) => {
   }
 });
 
-// --- 1-App-Per-User Quota Status & Claim Routes ---
+// --- Multi-Project App Quota Status, Claim & Delete Routes ---
 app.get("/api/apps/status", requireFirebaseUser, (req, res) => {
   const authUser = req.firebaseUser;
   const userRecord = getOrCreateUser(authUser);
@@ -3680,13 +3729,16 @@ app.get("/api/apps/status", requireFirebaseUser, (req, res) => {
       boundEmailMasked: deviceBind.boundEmailMasked,
     });
   }
-  const appsBuiltCount = Number(userRecord.appsBuiltCount) || (userRecord.builtApp ? 1 : 0);
+  const builtApps = normalizeUserBuiltApps(userRecord);
+  const appsBuiltCount = builtApps.length;
+  const maxAppsPerUser = getMaxAppsPerUser();
   return res.set("Cache-Control", "no-store").json({
     ok: true,
     appsBuiltCount,
-    maxAppsPerUser: 1,
-    canBuildNewApp: appsBuiltCount < 1,
-    builtApp: userRecord.builtApp || null,
+    maxAppsPerUser,
+    canBuildNewApp: appsBuiltCount < maxAppsPerUser,
+    builtApp: builtApps[0] || null,
+    builtApps,
     serverEpochMs: Date.now(),
   });
 });
@@ -3720,42 +3772,70 @@ app.post("/api/apps/claim", requireFirebaseUser, (req, res) => {
     ? String(body.themeColorHex).trim().toUpperCase()
     : "#2563EB";
   const htmlContent = typeof body.html === "string" ? body.html.slice(0, 350_000) : "";
+  const extraFiles = sanitizeProjectFilesMap(body.files);
+  const orientation = ["portrait", "landscape", "auto"].includes(String(body.orientation || "").toLowerCase())
+    ? String(body.orientation).toLowerCase()
+    : "portrait";
+  const fullscreen = Boolean(body.fullscreen);
+  const splashEnabled = body.splashEnabled !== false;
+  const splashSubtitle = String(body.splashSubtitle || "Powered by Buildx").trim().slice(0, 60);
 
-  const currentCount = Number(userRecord.appsBuiltCount) || (userRecord.builtApp ? 1 : 0);
-  const existingApp = userRecord.builtApp || null;
+  const builtApps = normalizeUserBuiltApps(userRecord);
+  const maxAppsPerUser = getMaxAppsPerUser();
+  const existingIdx = builtApps.findIndex(
+    (a) => String(a.packageName || "").toLowerCase() === cleanPkg.toLowerCase()
+  );
 
-  if (currentCount >= 1) {
-    if (existingApp && existingApp.packageName === cleanPkg) {
-      existingApp.appName = cleanAppName;
-      existingApp.versionName = versionName;
-      existingApp.themeColorHex = themeColorHex;
-      if (permissions.length > 0) existingApp.permissions = permissions;
-      if (htmlContent) existingApp.html = htmlContent;
-      existingApp.lastBuiltAt = new Date().toISOString();
-      existingApp.rebuildCount = (Number(existingApp.rebuildCount) || 1) + 1;
-      saveStoreImmediate(store);
-      return res.json({
-        ok: true,
-        isRebuild: true,
-        appsBuiltCount: 1,
-        maxAppsPerUser: 1,
-        canBuildNewApp: false,
-        builtApp: existingApp,
-      });
+  if (existingIdx !== -1) {
+    const target = builtApps[existingIdx];
+    target.appName = cleanAppName;
+    target.packageName = cleanPkg;
+    if (templateId) target.templateId = templateId;
+    if (templateName) target.templateName = templateName;
+    target.versionName = versionName;
+    target.themeColorHex = themeColorHex;
+    target.orientation = orientation;
+    target.fullscreen = fullscreen;
+    target.splashEnabled = splashEnabled;
+    target.splashSubtitle = splashSubtitle;
+    if (permissions.length > 0) target.permissions = permissions;
+    if (htmlContent) target.html = htmlContent;
+    if (Object.keys(extraFiles).length > 0) target.files = extraFiles;
+    target.lastBuiltAt = new Date().toISOString();
+    target.rebuildCount = (Number(target.rebuildCount) || 1) + 1;
+    // Move updated project to top of list for quick Studio access
+    if (existingIdx > 0) {
+      builtApps.splice(existingIdx, 1);
+      builtApps.unshift(target);
     }
+    normalizeUserBuiltApps(userRecord);
+    saveStoreImmediate(store);
+    return res.json({
+      ok: true,
+      isRebuild: true,
+      appsBuiltCount: builtApps.length,
+      maxAppsPerUser,
+      canBuildNewApp: builtApps.length < maxAppsPerUser,
+      builtApp: builtApps[0] || null,
+      builtApps,
+      serverEpochMs: Date.now(),
+    });
+  }
+
+  if (builtApps.length >= maxAppsPerUser) {
     return res.status(403).json({
-      error: "Limit reached: each account can build 1 app. You can re-download your built app or contact admin to reset.",
+      error: `Project limit reached: each account can create up to ${maxAppsPerUser} apps. Rebuild an existing app or delete a slot to create a new one.`,
       code: "APP_LIMIT_REACHED",
-      appsBuiltCount: currentCount,
-      maxAppsPerUser: 1,
+      appsBuiltCount: builtApps.length,
+      maxAppsPerUser,
       canBuildNewApp: false,
-      builtApp: existingApp,
+      builtApp: builtApps[0] || null,
+      builtApps,
     });
   }
 
   const nowIso = new Date().toISOString();
-  userRecord.appsBuiltCount = 1;
-  userRecord.builtApp = {
+  const createdApp = {
     appName: cleanAppName,
     packageName: cleanPkg,
     templateId,
@@ -3764,18 +3844,62 @@ app.post("/api/apps/claim", requireFirebaseUser, (req, res) => {
     versionName,
     themeColorHex,
     html: htmlContent,
+    files: extraFiles,
+    orientation,
+    fullscreen,
+    splashEnabled,
+    splashSubtitle,
     builtAt: nowIso,
     lastBuiltAt: nowIso,
     rebuildCount: 1,
   };
+  builtApps.unshift(createdApp);
+  normalizeUserBuiltApps(userRecord);
   saveStoreImmediate(store);
   return res.json({
     ok: true,
     isRebuild: false,
-    appsBuiltCount: 1,
-    maxAppsPerUser: 1,
-    canBuildNewApp: false,
-    builtApp: userRecord.builtApp,
+    appsBuiltCount: builtApps.length,
+    maxAppsPerUser,
+    canBuildNewApp: builtApps.length < maxAppsPerUser,
+    builtApp: createdApp,
+    builtApps,
+    serverEpochMs: Date.now(),
+  });
+});
+
+app.post("/api/apps/delete", requireFirebaseUser, (req, res) => {
+  const authUser = req.firebaseUser;
+  const userRecord = getOrCreateUser(authUser);
+  if (userRecord.banned) {
+    return res.status(403).json({ error: "Your account has been restricted.", code: "BANNED" });
+  }
+  const deviceBind = checkAndBindDevice(authUser, userRecord, req.headers["x-device-id"]);
+  if (!deviceBind.ok) {
+    return res.status(403).json({
+      error: deviceBind.error,
+      code: deviceBind.code,
+      boundEmailMasked: deviceBind.boundEmailMasked,
+    });
+  }
+  const pkg = String(req.body?.packageName || "").trim().toLowerCase();
+  const builtApps = normalizeUserBuiltApps(userRecord);
+  const idx = builtApps.findIndex((a) => String(a.packageName || "").toLowerCase() === pkg);
+  if (idx === -1) {
+    return res.status(404).json({ error: "Project not found in your account." });
+  }
+  builtApps.splice(idx, 1);
+  normalizeUserBuiltApps(userRecord);
+  saveStoreImmediate(store);
+  const maxAppsPerUser = getMaxAppsPerUser();
+  return res.json({
+    ok: true,
+    appsBuiltCount: builtApps.length,
+    maxAppsPerUser,
+    canBuildNewApp: builtApps.length < maxAppsPerUser,
+    builtApp: builtApps[0] || null,
+    builtApps,
+    serverEpochMs: Date.now(),
   });
 });
 
@@ -3814,7 +3938,8 @@ app.post("/api/auth/bind-device", requireFirebaseUser, (req, res) => {
   }
   saveStoreImmediate(store);
   const dailyLimit = Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 40));
-  const appsBuiltCount = Number(userRecord.appsBuiltCount) || (userRecord.builtApp ? 1 : 0);
+  const builtApps = normalizeUserBuiltApps(userRecord);
+  const maxAppsPerUser = getMaxAppsPerUser();
   return res.json({
     ok: true,
     deviceId: bind.deviceId,
@@ -3822,10 +3947,11 @@ app.post("/api/auth/bind-device", requireFirebaseUser, (req, res) => {
     dailyLimit,
     quotaUnit: "tokens",
     usedToday: getTodayUsage(userRecord),
-    appsBuiltCount,
-    maxAppsPerUser: 1,
-    canBuildNewApp: appsBuiltCount < 1,
-    builtApp: userRecord.builtApp || null,
+    appsBuiltCount: builtApps.length,
+    maxAppsPerUser,
+    canBuildNewApp: builtApps.length < maxAppsPerUser,
+    builtApp: builtApps[0] || null,
+    builtApps,
     serverEpochMs: Date.now(),
   });
 });
@@ -4231,39 +4357,48 @@ function buildChatSystemPrompt(
   }
   const hasEditableHtml = baseHtmlContext.length > 40;
 
+  const nativeExperienceRules =
+    `\n[NATIVE ANDROID APP FEEL & CODE STANDARDS]\n` +
+    `- Talk to the user strictly as a native Android App Studio. NEVER say "HTML", "HTML5", "single-file HTML", "browser", "webpage", or "WebView" in chat explanations.\n` +
+    `- STRICT CSS BAN: NEVER write or mention -webkit-tap-highlight-color anywhere in styles or code.\n` +
+    `- Design every app to look and feel like a flagship Material 3 Android app: full viewport height (100dvh), clean app bar, bottom navigation or floating action controls where appropriate, touch-friendly >=48px targets, user-select:none on buttons/nav, smooth press feedback (:active { transform: scale(0.97); opacity: 0.9; }), and localStorage offline persistence.\n` +
+    `- You may structure the app as a single complete \`\`\`html block OR clean multi-file blocks (e.g. \`\`\`html filename="index.html"\n...\n\`\`\` plus \`\`\`css filename="style.css"\n...\n\`\`\` and \`\`\`js filename="app.js"\n...\n\`\`\`) when separate files make the architecture cleaner.\n` +
+    `- Zero placeholders, zero '// ... rest', zero TODOs. All buttons, forms, speech-to-text, camera, and clipboard copy must work end-to-end.\n`;
+
   let builderGuidance = "";
   if (hasEditableHtml) {
     const clippedHtml = baseHtmlContext.slice(0, 22_000);
     builderGuidance =
       `\n\n[BUILDX EDIT & CUSTOMIZE MODE]\n` +
-      `The user wants to edit or customize an existing HTML app${
-        templateMatch?.matched ? ` (based on template "${templateMatch.templateName}", id="${templateMatch.templateId}")` : ""
+      `The user wants to edit or customize an active Buildx app project${
+        templateMatch?.matched ? ` (based on module "${templateMatch.templateName}", id="${templateMatch.templateId}")` : ""
       }.\n` +
       `Instructions:\n` +
       `1. Output a fenced \`\`\`buildx_app JSON block with keys: matchedTemplateId ("${templateMatch?.templateId || ""}"), matchedTemplateName ("${templateMatch?.templateName || ""}"), appName ("${templateMatch?.suggestedAppName || "My Buildx App"}"), packageName ("${templateMatch?.suggestedPackageName || "com.buildx.myapp"}"), versionName ("1.0.0"), themeColorHex ("#2563EB"), permissions (array of android.permission.* strings like android.permission.CAMERA, android.permission.RECORD_AUDIO if used).\n` +
-      `2. Output ONE complete, updated, runnable single-file \`\`\`html block implementing ALL requested edits while keeping existing features working. Do NOT omit code or write '// ... rest'.\n` +
-      `3. Built-in Android runtime supports navigator.clipboard.writeText, SpeechRecognition/webkitSpeechRecognition, getUserMedia camera/mic, and data:/blob: downloads.\n\n` +
-      `Current HTML source to modify:\n\`\`\`html\n${clippedHtml}\n\`\`\``;
+      `2. Output the complete, updated, runnable app implementation (either single \`\`\`html or multi-file \`\`\`html + \`\`\`css filename="style.css" + \`\`\`js filename="app.js") implementing ALL requested edits while keeping existing features working.\n` +
+      `3. Built-in Android hardware bridges support navigator.clipboard.writeText, SpeechRecognition/webkitSpeechRecognition, getUserMedia camera/mic, vibration, geolocation, and file exports.\n` +
+      nativeExperienceRules +
+      `\nCurrent app implementation to update:\n\`\`\`html\n${clippedHtml}\n\`\`\``;
   } else if (templateMatch && templateMatch.matched) {
     builderGuidance =
       `\n\n[BUILDX TEMPLATE CHECK RESULT: MATCH FOUND]\n` +
-      `Relevant Templates (${enabledTemplates.length} total available):\n${topSummary}\n` +
-      `Selected Matching Template: id="${templateMatch.templateId}", name="${templateMatch.templateName}", ` +
+      `Relevant App Modules (${enabledTemplates.length} total available):\n${topSummary}\n` +
+      `Selected Matching Module: id="${templateMatch.templateId}", name="${templateMatch.templateName}", ` +
       `permissions=${JSON.stringify(templateMatch.permissions)}, ` +
       `appName="${templateMatch.suggestedAppName}", packageName="${templateMatch.suggestedPackageName}".\n` +
-      `Instructions: Confirm briefly that you checked the Buildx template library (${enabledTemplates.length} apps) and found "${templateMatch.templateName}". ` +
-      `List its Android permissions (${(templateMatch.permissions || []).join(", ") || "android.permission.INTERNET"}). ` +
-      `Output a fenced \`\`\`buildx_app JSON block with keys: matchedTemplateId, matchedTemplateName, appName, packageName, versionName, themeColorHex, permissions. ` +
-      `Do NOT re-print template HTML unless user asked for changes (tell the user they can preview it in the Preview tab or ask you to customize it anytime!).`;
+      `Instructions: Confirm cleanly that you matched "${templateMatch.templateName}" from Buildx's app library (${enabledTemplates.length} modules), list its Android permissions (${(templateMatch.permissions || []).join(", ") || "android.permission.INTERNET"}), and output a fenced \`\`\`buildx_app JSON block with keys: matchedTemplateId, matchedTemplateName, appName, packageName, versionName, themeColorHex, permissions.\n` +
+      `Do NOT dump raw source code unless the user asks for changes—let them test it in Live Preview or tap Build APK directly.\n` +
+      nativeExperienceRules;
   } else {
     builderGuidance =
       `\n\n[BUILDX CUSTOM APP BUILDER INSTRUCTIONS]\n` +
-      `Total Templates Available (${enabledTemplates.length}): ${allSlugsLine}\n` +
+      `Available Modules (${enabledTemplates.length}): ${allSlugsLine}\n` +
       `Relevant Matches:\n${topSummary}\n` +
-      `Template Match: None exact for this request — build a fresh custom app from scratch.\n` +
+      `No exact preset module matched — engineer a complete custom Android app from scratch.\n` +
       `If the user is asking to create/build an app:\n` +
       `1. Output a fenced \`\`\`buildx_app JSON block (matchedTemplateId="", appName="${templateMatch?.suggestedAppName || "Buildx App"}", packageName="${templateMatch?.suggestedPackageName || "com.buildx.app"}", versionName="1.0.0", themeColorHex="#2563EB", permissions=[any needed android.permission.* strings e.g. android.permission.INTERNET, android.permission.CAMERA, android.permission.RECORD_AUDIO]).\n` +
-      `2. Directly below it write ONE complete, responsive, mobile-friendly single-file HTML/CSS/JS app inside a fenced \`\`\`html block with zero placeholders. Native Android bridges for navigator.clipboard.writeText, SpeechRecognition, Camera getUserMedia, and file/photo downloads work out of the box.`;
+      `2. Directly below it write the complete app code (\`\`\`html, optionally split with \`\`\`css filename="style.css" and \`\`\`js filename="app.js").\n` +
+      nativeExperienceRules;
   }
 
   if (hasSources) {
@@ -4792,7 +4927,8 @@ app.get("/api/admin/overview", requireAdmin, (_req, res) => {
       bannedUsers: userList.filter((u) => u.banned).length,
       totalTemplates: Array.isArray(store.templates) ? store.templates.length : 0,
       enabledTemplates: getEnabledTemplates().length,
-      totalBuiltApps: userList.filter((u) => (Number(u.appsBuiltCount) || (u.builtApp ? 1 : 0)) >= 1).length,
+      totalBuiltApps: userList.reduce((acc, u) => acc + normalizeUserBuiltApps(u).length, 0),
+      maxAppsPerUser: getMaxAppsPerUser(),
       totalProviders: store.providers.length,
       enabledProviders: store.providers.filter((p) => p.enabled).length,
       imgGenProviders: Array.isArray(store.imgGenProviders) ? store.imgGenProviders.length : 0,
@@ -4839,6 +4975,13 @@ app.patch("/api/admin/settings", requireAdmin, (req, res) => {
       return res.status(400).json({ error: "Max prompt chars must be between 100 and 8000." });
     }
     store.settings.maxPromptChars = val;
+  }
+  if (body.maxAppsPerUser !== undefined && String(body.maxAppsPerUser).trim() !== "") {
+    const val = Number(body.maxAppsPerUser);
+    if (!Number.isInteger(val) || val < 1 || val > 20) {
+      return res.status(400).json({ error: "Max projects per user must be a whole number between 1 and 20." });
+    }
+    store.settings.maxAppsPerUser = val;
   }
   if (body.maintenanceMode !== undefined) {
     store.settings.maintenanceMode = Boolean(body.maintenanceMode);
@@ -5137,7 +5280,15 @@ app.get("/api/admin/users", requireAdmin, (req, res) => {
     })
     .map((u) => {
       const img = getImgGenUsage(u);
-      const appsBuiltCount = Number(u.appsBuiltCount) || (u.builtApp ? 1 : 0);
+      const apps = normalizeUserBuiltApps(u);
+      const maxAppsPerUser = getMaxAppsPerUser();
+      const summarizeApp = (a) => ({
+        appName: a.appName || "",
+        packageName: a.packageName || "",
+        templateName: a.templateName || "",
+        permissions: Array.isArray(a.permissions) ? a.permissions : [],
+        builtAt: a.builtAt || null,
+      });
       return {
         uid: u.uid,
         email: u.email || "",
@@ -5145,16 +5296,10 @@ app.get("/api/admin/users", requireAdmin, (req, res) => {
         usedToday: u.chatDateKey === today ? Number(u.chatCountToday) || 0 : 0,
         dailyLimit: Number(store.settings.dailyLimit) || 40,
         totalMessages: Number(u.totalMessages) || 0,
-        appsBuiltCount,
-        builtApp: u.builtApp
-          ? {
-              appName: u.builtApp.appName || "",
-              packageName: u.builtApp.packageName || "",
-              templateName: u.builtApp.templateName || "",
-              permissions: Array.isArray(u.builtApp.permissions) ? u.builtApp.permissions : [],
-              builtAt: u.builtApp.builtAt || null,
-            }
-          : null,
+        appsBuiltCount: apps.length,
+        maxAppsPerUser,
+        builtApp: apps[0] ? summarizeApp(apps[0]) : null,
+        builtApps: apps.map(summarizeApp),
         imgUsed: img.used,
         imgLimit: img.limit,
         imgQuotaMode: img.quotaMode,
@@ -5166,7 +5311,7 @@ app.get("/api/admin/users", requireAdmin, (req, res) => {
     })
     .sort((a, b) => String(b.lastSeenAt || "").localeCompare(String(a.lastSeenAt || "")))
     .slice(0, 200);
-  res.json({ users: list, utcDateKey: today });
+  res.json({ users: list, utcDateKey: today, maxAppsPerUser: getMaxAppsPerUser() });
 });
 
 app.post("/api/admin/users/:uid/reset", requireAdmin, (req, res) => {
@@ -5181,8 +5326,18 @@ app.post("/api/admin/users/:uid/reset", requireAdmin, (req, res) => {
 app.post("/api/admin/users/:uid/reset-app", requireAdmin, (req, res) => {
   const user = store.users[req.params.uid];
   if (!user) return res.status(404).json({ error: "User not found." });
-  user.appsBuiltCount = 0;
-  user.builtApp = null;
+  const targetPkg = String(req.body?.packageName || req.query?.packageName || "").trim().toLowerCase();
+  if (targetPkg) {
+    const apps = normalizeUserBuiltApps(user).filter(
+      (a) => String(a.packageName || "").toLowerCase() !== targetPkg
+    );
+    user.builtApps = apps;
+    normalizeUserBuiltApps(user);
+  } else {
+    user.appsBuiltCount = 0;
+    user.builtApp = null;
+    user.builtApps = [];
+  }
   saveStoreImmediate(store);
   res.json({ ok: true });
 });
@@ -5692,6 +5847,9 @@ app.post("/api/admin/import", requireAdmin, (req, res) => {
       }
       if (s.maxPromptChars !== undefined && Number.isInteger(Number(s.maxPromptChars))) {
         store.settings.maxPromptChars = Math.max(100, Math.min(8000, Number(s.maxPromptChars)));
+      }
+      if (s.maxAppsPerUser !== undefined && Number.isInteger(Number(s.maxAppsPerUser))) {
+        store.settings.maxAppsPerUser = Math.max(1, Math.min(20, Number(s.maxAppsPerUser)));
       }
       if (s.maintenanceMode !== undefined) {
         store.settings.maintenanceMode = Boolean(s.maintenanceMode);

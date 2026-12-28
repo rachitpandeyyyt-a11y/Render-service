@@ -82,7 +82,12 @@ object AiChatHelpers {
         RegexOption.IGNORE_CASE
     )
 
-    data class CodeBlock(val language: String, val code: String, val isClosed: Boolean)
+    data class CodeBlock(
+        val language: String,
+        val code: String,
+        val isClosed: Boolean,
+        val filename: String? = null
+    )
 
     data class DelimiterBalance(
         val braces: Int = 0,
@@ -151,10 +156,14 @@ object AiChatHelpers {
         return htmlTagHintRegex.containsMatchIn(trimmed) && (trimmed.contains("</") || trimmed.contains("/>"))
     }
 
-    fun prepareHtmlForPreview(rawHtml: String): String {
+    fun prepareHtmlForPreview(
+        rawHtml: String,
+        extraAssets: Map<String, ByteArray> = emptyMap()
+    ): String {
         var trimmed = rawHtml.trim()
         if (trimmed.isEmpty()) {
-            return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"></head><body></body></html>"
+            val baseEmpty = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"></head><body></body></html>"
+            return attachExtraAssets(baseEmpty, extraAssets)
         }
         val unclosed = findUnclosedHtmlTags(trimmed)
         if (unclosed.isNotEmpty()) {
@@ -179,22 +188,22 @@ object AiChatHelpers {
         }
         val lower = trimmed.lowercase(Locale.US)
         val hasDocumentShell = lower.contains("<!doctype") || lower.contains("<html")
-        if (hasDocumentShell) {
+        val normalized = if (hasDocumentShell) {
             if (!lower.contains("viewport") && lower.contains("<head")) {
-                return trimmed.replaceFirst(
+                trimmed.replaceFirst(
                     Regex("<head([^>]*)>", RegexOption.IGNORE_CASE),
                     "<head$1><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">"
                 )
-            }
-            if (!lower.contains("viewport") && lower.contains("<html")) {
-                return trimmed.replaceFirst(
+            } else if (!lower.contains("viewport") && lower.contains("<html")) {
+                trimmed.replaceFirst(
                     Regex("<html([^>]*)>", RegexOption.IGNORE_CASE),
                     "<html$1><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"></head>"
                 )
+            } else {
+                trimmed
             }
-            return trimmed
-        }
-        return """
+        } else {
+            """
             <!DOCTYPE html>
             <html lang="en">
             <head>
@@ -216,7 +225,58 @@ object AiChatHelpers {
             $trimmed
             </body>
             </html>
-        """.trimIndent()
+            """.trimIndent()
+        }
+        return attachExtraAssets(normalized, extraAssets)
+    }
+
+    private fun attachExtraAssets(
+        html: String,
+        extraAssets: Map<String, ByteArray>
+    ): String {
+        if (extraAssets.isEmpty()) return html
+        var doc = html
+        var lower = doc.lowercase(Locale.US)
+        val origin = "https://app.buildx.local/"
+        val headExtras = StringBuilder()
+        val bodyExtras = StringBuilder()
+
+        extraAssets.keys
+            .map { it.replace('\\', '/').trim().trimStart('/') }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+            .forEach { rel ->
+                val relLower = rel.lowercase(Locale.US)
+                if (relLower == "index.html" || relLower == "index.htm") return@forEach
+                val fileNameOnly = relLower.substringAfterLast('/')
+                val alreadyReferenced = lower.contains(relLower) || lower.contains(fileNameOnly)
+                if (alreadyReferenced) return@forEach
+                if (relLower.endsWith(".css")) {
+                    headExtras.append("<link rel=\"stylesheet\" href=\"").append(origin).append(rel).append("\">\n")
+                } else if (relLower.endsWith(".js") || relLower.endsWith(".mjs")) {
+                    bodyExtras.append("<script src=\"").append(origin).append(rel).append("\"></script>\n")
+                }
+            }
+
+        if (headExtras.isNotEmpty()) {
+            val headClose = lower.indexOf("</head>")
+            doc = if (headClose >= 0) {
+                doc.substring(0, headClose) + headExtras.toString() + doc.substring(headClose)
+            } else {
+                headExtras.toString() + doc
+            }
+            lower = doc.lowercase(Locale.US)
+        }
+        if (bodyExtras.isNotEmpty()) {
+            val bodyClose = lower.lastIndexOf("</body>")
+            doc = if (bodyClose >= 0) {
+                doc.substring(0, bodyClose) + bodyExtras.toString() + doc.substring(bodyClose)
+            } else {
+                doc + "\n" + bodyExtras.toString()
+            }
+        }
+        return doc
     }
 
     /**
@@ -241,6 +301,10 @@ object AiChatHelpers {
         var jsonThemeColor = ""
         var jsonTemplateId = ""
         var jsonTemplateName = ""
+        var jsonOrientation = ""
+        var jsonFullscreen: Boolean? = null
+        var jsonSplashEnabled: Boolean? = null
+        var jsonSplashSubtitle = ""
         val jsonPermissions = mutableListOf<String>()
 
         if (buildxJsonBlock != null) {
@@ -255,12 +319,20 @@ object AiChatHelpers {
                     }
                     return ""
                 }
+                fun boolOrNull(key: String): Boolean? {
+                    val m = Regex(""""${Regex.escape(key)}"\s*:\s*(true|false)""", RegexOption.IGNORE_CASE).find(rawJson)
+                    return m?.groupValues?.getOrNull(1)?.lowercase(Locale.US)?.toBooleanStrictOrNull()
+                }
                 jsonAppName = str("appName")
                 jsonPackageName = str("packageName")
                 jsonVersionName = str("versionName")
                 jsonThemeColor = str("themeColor", "themeColorHex")
                 jsonTemplateId = str("matchedTemplateId", "templateId")
                 jsonTemplateName = str("matchedTemplateName", "templateName")
+                jsonOrientation = str("orientation")
+                jsonFullscreen = boolOrNull("fullscreen")
+                jsonSplashEnabled = boolOrNull("splashEnabled")
+                jsonSplashSubtitle = str("splashSubtitle")
                 val permMatch = Regex(""""permissions"\s*:\s*\[([\s\S]*?)\]""").find(rawJson)
                 if (permMatch != null) {
                     val itemRegex = Regex(""""((?:\\.|[^"\\])*)"""")
@@ -272,9 +344,38 @@ object AiChatHelpers {
             }
         }
 
-        val htmlBlock = blocks.lastOrNull {
+        val htmlBlockEntry = blocks.lastOrNull {
             isHtmlPreviewable(it.language, it.code) && (it.isClosed || it.code.length >= 160)
-        }?.code?.trim()
+        }
+        val htmlBlock = htmlBlockEntry?.code?.trim()
+
+        val extraFiles = linkedMapOf<String, String>()
+        var cssFallbackCount = 0
+        var jsFallbackCount = 0
+        for (block in blocks) {
+            if (block === buildxJsonBlock || block === htmlBlockEntry) continue
+            val lang = block.language.lowercase(Locale.US)
+            if (lang == "buildx_app" || (!block.isClosed && block.code.length < 40)) continue
+            val explicitName = sanitizeRelativeModuleName(block.filename)
+            val inferredName = when {
+                explicitName != null -> explicitName
+                lang in setOf("css", "scss") -> {
+                    cssFallbackCount++
+                    if (cssFallbackCount == 1) "style.css" else "style_$cssFallbackCount.css"
+                }
+                lang in setOf("js", "javascript", "mjs") -> {
+                    jsFallbackCount++
+                    if (jsFallbackCount == 1) "app.js" else "app_$jsFallbackCount.js"
+                }
+                lang == "svg" -> "icon.svg"
+                lang == "json" && block.code.contains("\"appName\"", ignoreCase = true) -> null
+                else -> null
+            } ?: continue
+            if (inferredName.equals("index.html", ignoreCase = true)) continue
+            if (block.code.isNotBlank()) {
+                extraFiles[inferredName] = block.code.trim()
+            }
+        }
 
         val hasTemplateMatch = templateMatch != null && templateMatch.matched && templateMatch.templateId.isNotBlank()
         val resolvedTemplateId = jsonTemplateId.ifBlank {
@@ -311,13 +412,23 @@ object AiChatHelpers {
         } else {
             "#2563EB"
         }
+        val cleanOrientation = when (jsonOrientation.lowercase(Locale.US)) {
+            "landscape" -> "landscape"
+            "auto" -> "auto"
+            else -> "portrait"
+        }
+
+        val allSourceText = buildString {
+            if (!htmlBlock.isNullOrBlank()) appendLine(htmlBlock)
+            extraFiles.values.forEach { appendLine(it) }
+        }
 
         val mergedPerms = ApkBinaryPatcher.normalizePermissions(
             buildList {
                 addAll(jsonPermissions)
                 if (templateMatch != null) addAll(templateMatch.permissions)
                 if (matchedCatalogTemplate != null) addAll(matchedCatalogTemplate.permissions)
-                addAll(ApkBinaryPatcher.detectPermissionsFromHtml(htmlBlock))
+                addAll(ApkBinaryPatcher.detectPermissionsFromHtml(allSourceText.ifBlank { null }))
             }
         )
 
@@ -329,8 +440,22 @@ object AiChatHelpers {
             matchedTemplateId = finalTemplateId.ifBlank { null },
             matchedTemplateName = finalTemplateName.ifBlank { null },
             permissions = mergedPerms,
-            inlineHtml = htmlBlock
+            inlineHtml = htmlBlock,
+            extraFiles = extraFiles,
+            orientation = cleanOrientation,
+            fullscreen = jsonFullscreen ?: false,
+            splashEnabled = jsonSplashEnabled ?: true,
+            splashSubtitle = jsonSplashSubtitle.ifBlank { "Powered by Buildx" }
         )
+    }
+
+    private fun sanitizeRelativeModuleName(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val norm = raw.replace('\\', '/').trim().trimStart('/')
+        val parts = norm.split('/').filter { it.isNotBlank() && it != "." && it != ".." }
+        if (parts.isEmpty()) return null
+        val joined = parts.joinToString("/")
+        return if (joined.length <= 80) joined else null
     }
 
     private fun unescapeJsonString(raw: String): String {
@@ -444,18 +569,36 @@ object AiChatHelpers {
         val lines = text.replace("\r\n", "\n").split("\n")
         var inBlock = false
         var lang = ""
+        var headerFilename: String? = null
         val buf = StringBuilder()
         for (line in lines) {
             val trimmed = line.trimStart()
             if (trimmed.startsWith("```")) {
                 if (!inBlock) {
                     inBlock = true
-                    lang = trimmed.removePrefix("```").trim().lowercase(Locale.US).substringBefore(' ')
+                    val header = trimmed.removePrefix("```").trim()
+                    val tokens = header.split(Regex("\\s+")).filter { it.isNotBlank() }
+                    val firstTok = tokens.firstOrNull().orEmpty().lowercase(Locale.US)
+                    if (firstTok.contains('.') && tokens.size == 1) {
+                        headerFilename = sanitizeRelativeModuleName(tokens.first())
+                        lang = firstTok.substringAfterLast('.')
+                    } else {
+                        lang = firstTok
+                        val fileTok = tokens.drop(1).firstOrNull { tok ->
+                            tok.contains('.') || tok.startsWith("file=", ignoreCase = true)
+                        }
+                        headerFilename = sanitizeRelativeModuleName(
+                            fileTok?.substringAfter('=', fileTok)?.trim('"', '\'', ':')
+                        )
+                    }
                     buf.clear()
                 } else {
-                    blocks.add(CodeBlock(lang, buf.toString().trimEnd('\n'), isClosed = true))
+                    val codeStr = buf.toString().trimEnd('\n')
+                    val resolvedName = headerFilename ?: extractFilenameComment(codeStr)
+                    blocks.add(CodeBlock(lang, codeStr, isClosed = true, filename = resolvedName))
                     inBlock = false
                     lang = ""
+                    headerFilename = null
                     buf.clear()
                 }
             } else if (inBlock) {
@@ -464,9 +607,18 @@ object AiChatHelpers {
             }
         }
         if (inBlock) {
-            blocks.add(CodeBlock(lang, buf.toString().trimEnd('\n'), isClosed = false))
+            val codeStr = buf.toString().trimEnd('\n')
+            val resolvedName = headerFilename ?: extractFilenameComment(codeStr)
+            blocks.add(CodeBlock(lang, codeStr, isClosed = false, filename = resolvedName))
         }
         return blocks
+    }
+
+    private fun extractFilenameComment(code: String): String? {
+        val firstLine = code.lineSequence().firstOrNull()?.trim().orEmpty()
+        val m = Regex("""^(?://|/\*|<!--)\s*(?:file(?:name)?\s*[:=]\s*)?([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\s*(?:\*/|-->)?$""", RegexOption.IGNORE_CASE)
+            .find(firstLine)
+        return sanitizeRelativeModuleName(m?.groupValues?.getOrNull(1))
     }
 
     fun extractOpenCodeFenceLang(text: String): String? {

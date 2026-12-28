@@ -56,8 +56,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import android.graphics.Bitmap
+import android.net.Uri
 import android.content.ClipData
 import android.content.ClipboardManager
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -68,12 +71,14 @@ import androidx.compose.ui.unit.sp
 import com.example.data.AiChatHelpers
 import com.example.data.AiChatMode
 import com.example.data.AiResponseDepth
+import com.example.data.AppCustomizationConfig
 import com.example.data.ChatMessage
 import com.example.data.LivePhase
 import com.example.data.ParsedBuildxAppSpec
 import com.example.data.PreviewWorkspaceState
 import com.example.ui.BuildxApkBuildState
 import com.example.ui.BuildxChatUiState
+import com.example.ui.components.ApkCustomizerDialog
 import com.example.ui.components.BuildxCard
 import com.example.ui.components.BuildxIconActionButton
 import com.example.ui.components.BuildxLivePreviewPane
@@ -110,6 +115,9 @@ fun AiChatScreen(
     chatState: BuildxChatUiState,
     previewWorkspace: PreviewWorkspaceState,
     apkBuildState: BuildxApkBuildState,
+    templateCount: Int,
+    customIconBitmap: Bitmap?,
+    customizationConfig: AppCustomizationConfig,
     onBack: () -> Unit,
     onSelectTab: (Int) -> Unit,
     onBrowseTemplates: () -> Unit,
@@ -125,7 +133,10 @@ fun AiChatScreen(
     onReportMessage: (snippet: String, reason: String, note: String) -> Unit,
     onPreviewHtml: (String) -> Unit,
     onOpenSpecInPreview: (ParsedBuildxAppSpec) -> Unit,
-    onBuildApk: (spec: ParsedBuildxAppSpec, appName: String, packageName: String, messageId: Long?) -> Unit,
+    onPickCustomIconUri: (Uri?) -> Unit,
+    onClearCustomIcon: () -> Unit,
+    onUpdateCustomization: (AppCustomizationConfig) -> Unit,
+    onBuildApk: (spec: ParsedBuildxAppSpec, appName: String, packageName: String, customization: AppCustomizationConfig?, messageId: Long?) -> Unit,
     onRebuildExistingApp: () -> Unit,
     onInstallApk: (File) -> Unit,
     onSaveApkToDownloads: () -> Unit,
@@ -142,6 +153,7 @@ fun AiChatScreen(
 
     val listState = rememberLazyListState()
     var reportTargetSnippet by remember { mutableStateOf<String?>(null) }
+    var customizerTarget by remember { mutableStateOf<Pair<ParsedBuildxAppSpec, Long?>?>(null) }
 
     LaunchedEffect(chatState.messages.size, chatState.messages.lastOrNull()?.text?.length) {
         if (chatState.messages.isNotEmpty()) {
@@ -155,6 +167,35 @@ fun AiChatScreen(
             onSubmit = { reason, note ->
                 onReportMessage(snippet, reason, note)
                 reportTargetSnippet = null
+            }
+        )
+    }
+
+    customizerTarget?.let { (spec, msgId) ->
+        val initialCfg = remember(spec, customizationConfig) {
+            customizationConfig.copy(
+                appName = customizationConfig.appName.ifBlank { spec.appName },
+                packageName = customizationConfig.packageName.ifBlank { spec.packageName },
+                versionName = customizationConfig.versionName.ifBlank { spec.versionName },
+                themeColorHex = customizationConfig.themeColorHex.ifBlank { spec.themeColorHex },
+                orientation = customizationConfig.orientation.ifBlank { spec.orientation },
+                splashSubtitle = customizationConfig.splashSubtitle.ifBlank { spec.splashSubtitle }
+            )
+        }
+        ApkCustomizerDialog(
+            initialConfig = initialCfg,
+            customIconBitmap = customIconBitmap,
+            onPickCustomIconUri = onPickCustomIconUri,
+            onClearCustomIcon = onClearCustomIcon,
+            onDismiss = { customizerTarget = null },
+            onApplyOnly = { cfg ->
+                onUpdateCustomization(cfg)
+                customizerTarget = null
+            },
+            onApplyAndBuild = { cfg ->
+                onUpdateCustomization(cfg)
+                customizerTarget = null
+                onBuildApk(spec, cfg.appName, cfg.packageName, cfg, msgId)
             }
         )
     }
@@ -256,11 +297,13 @@ fun AiChatScreen(
                     apkBuildState = apkBuildState,
                     isSendingAi = chatState.isSending,
                     remainingTokens = chatState.remainingToday,
+                    templateCount = templateCount,
                     onSwitchToChat = { onSelectTab(0) },
                     onBrowseTemplates = onBrowseTemplates,
                     onCustomizeWithAi = onCustomizePreviewWithAi,
+                    onOpenApkCustomizer = { spec -> customizerTarget = spec to null },
                     onBuildApk = { spec, appName, pkg ->
-                        onBuildApk(spec, appName, pkg, null)
+                        onBuildApk(spec, appName, pkg, customizationConfig, null)
                     },
                     onRebuildExistingApp = onRebuildExistingApp,
                     onInstallApk = onInstallApk,
@@ -308,9 +351,49 @@ fun AiChatScreen(
                     }
                 }
 
+                // Active Project context pill when editing an existing app or template
+                val loadedSpec = previewWorkspace.activeSpec
+                if (loadedSpec != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = softTint(BuildxBlue, BuildxBlueSoft),
+                        border = BorderStroke(1.dp, BuildxBlue.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Active Workspace: ${loadedSpec.appName}",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = BuildxBlue,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Ask AI to customize features, design, or switch to Live Preview",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            TextButton(onClick = { onSelectTab(1) }) {
+                                Text("Preview")
+                            }
+                        }
+                    }
+                }
+
                 // Conversation list or empty studio prompt starters
                 if (chatState.messages.isEmpty()) {
                     EmptyBuilderState(
+                        activeProjectName = loadedSpec?.appName,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
@@ -341,9 +424,10 @@ fun AiChatScreen(
                                     onReport = { reportTargetSnippet = msg.text.take(400) },
                                     onPreviewHtml = onPreviewHtml,
                                     onOpenSpecInPreview = onOpenSpecInPreview,
+                                    onCustomizeSpec = { spec -> customizerTarget = spec to msg.id },
                                     onBuildApk = { appName, pkg ->
                                         msg.appSpec?.let { spec ->
-                                            onBuildApk(spec, appName, pkg, msg.id)
+                                            onBuildApk(spec, appName, pkg, customizationConfig, msg.id)
                                         }
                                     },
                                     onRebuildExistingApp = onRebuildExistingApp,
@@ -458,14 +542,23 @@ private fun <T> SegmentedPillRow(
 
 @Composable
 private fun EmptyBuilderState(
+    activeProjectName: String? = null,
     modifier: Modifier = Modifier,
     onPickStarter: (String) -> Unit
 ) {
-    val starters = listOf(
-        "Create a calculator app",
-        "Create a QR camera scanner app",
-        "Build a personal expense tracker app"
-    )
+    val starters = if (!activeProjectName.isNullOrBlank()) {
+        listOf(
+            "Redesign $activeProjectName with a modern dark Material UI",
+            "Add haptic feedback, sound effects, and history log to $activeProjectName",
+            "Add a settings screen and export button to $activeProjectName"
+        )
+    } else {
+        listOf(
+            "Create a calculator app",
+            "Create a QR camera scanner app",
+            "Build a personal expense tracker app"
+        )
+    }
     Column(
         modifier = modifier.padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -487,14 +580,18 @@ private fun EmptyBuilderState(
         }
         Spacer(Modifier.height(16.dp))
         Text(
-            text = "What app should we build?",
+            text = if (!activeProjectName.isNullOrBlank()) "Customize $activeProjectName" else "What app should we build?",
             style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.onBackground,
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Buildx checks uploaded ZIP templates first, replaces your app name & package ID, adds Android permissions, and compiles a signed APK.",
+            text = if (!activeProjectName.isNullOrBlank()) {
+                "Your project is loaded. Tell Buildx AI what features or UI upgrades to add, then preview and rebuild your APK."
+            } else {
+                "Buildx checks ready app blueprints first, sets your app name & package ID, adds Android permissions, and compiles a signed APK."
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -570,6 +667,7 @@ private fun AssistantBuilderMessage(
     onReport: () -> Unit,
     onPreviewHtml: (String) -> Unit,
     onOpenSpecInPreview: (ParsedBuildxAppSpec) -> Unit,
+    onCustomizeSpec: (ParsedBuildxAppSpec) -> Unit,
     onBuildApk: (appName: String, packageName: String) -> Unit,
     onRebuildExistingApp: () -> Unit,
     onInstallApk: (File) -> Unit,
@@ -693,6 +791,7 @@ private fun AssistantBuilderMessage(
                 onPreviewHtml = {
                     onOpenSpecInPreview(spec)
                 },
+                onCustomize = { onCustomizeSpec(spec) },
                 onBuildApk = onBuildApk,
                 onRebuildExistingApp = onRebuildExistingApp,
                 onInstallApk = onInstallApk,
@@ -754,6 +853,7 @@ private fun BuildxAppBuilderCard(
     spec: ParsedBuildxAppSpec,
     apkBuildState: BuildxApkBuildState,
     onPreviewHtml: () -> Unit,
+    onCustomize: () -> Unit,
     onBuildApk: (appName: String, packageName: String) -> Unit,
     onRebuildExistingApp: () -> Unit,
     onInstallApk: (File) -> Unit,
@@ -805,12 +905,13 @@ private fun BuildxAppBuilderCard(
                         if (spec.isTemplateBacked) CatPurpleBg else CatBlueBg
                     )
                 ) {
+                    val badgeLabel = when {
+                        spec.isTemplateBacked -> spec.matchedTemplateName ?: "Blueprint"
+                        spec.extraFiles.isNotEmpty() -> "${spec.extraFiles.size + 1} Modules"
+                        else -> "Custom App"
+                    }
                     Text(
-                        text = if (spec.isTemplateBacked) {
-                            spec.matchedTemplateName ?: "Template ZIP"
-                        } else {
-                            "Custom HTML5"
-                        },
+                        text = badgeLabel,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = if (spec.isTemplateBacked) CatPurpleFg else CatBlueFg,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
@@ -927,13 +1028,20 @@ private fun BuildxAppBuilderCard(
                         modifier = Modifier.weight(0.9f),
                         testTag = "card_preview_html_button"
                     )
+                    BuildxIconActionButton(
+                        icon = Icons.Rounded.Edit,
+                        contentDescription = "Customize APK icon & theme",
+                        accentColor = CatPurpleFg,
+                        onClick = onCustomize,
+                        testTag = "card_customize_apk_button"
+                    )
                 }
                 GradientPillButton(
                     text = if (isThisBuilding) "Building APK..." else "Build & Sign APK",
                     leadingIcon = AppIcons.AndroidApk,
                     enabled = !apkBuildState.isBuilding && spec.isReadyToBuild,
                     onClick = { onBuildApk(appName, packageName) },
-                    modifier = Modifier.weight(1.3f),
+                    modifier = Modifier.weight(1.2f),
                     testTag = "build_apk_button"
                 )
             }

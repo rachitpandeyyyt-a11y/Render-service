@@ -20,13 +20,17 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Base64
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -132,7 +136,12 @@ class BuildxPreviewHost(
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
     fun createConfiguredWebView(): WebView {
         val wv = WebView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
             setBackgroundColor(AndroidColor.WHITE)
+            overScrollMode = View.OVER_SCROLL_NEVER
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -144,10 +153,10 @@ class BuildxPreviewHost(
                 @Suppress("DEPRECATION")
                 allowUniversalAccessFromFileURLs = false
                 mediaPlaybackRequiresUserGesture = false
-                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 useWideViewPort = true
                 loadWithOverviewMode = true
-                builtInZoomControls = true
+                builtInZoomControls = false
                 displayZoomControls = false
             }
 
@@ -283,6 +292,34 @@ class BuildxPreviewHost(
                     }
                     return true
                 }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?
+                ) {
+                    if (request?.isForMainFrame == true) {
+                        val desc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            error?.description?.toString().orEmpty()
+                        } else {
+                            ""
+                        }
+                        if (desc.isNotBlank()) {
+                            onJsError(desc.take(180))
+                        }
+                    }
+                }
+
+                override fun onRenderProcessGone(
+                    view: WebView?,
+                    detail: RenderProcessGoneDetail?
+                ): Boolean {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        onJsError("App preview renderer reset. Tap Reload.")
+                        return true
+                    }
+                    return super.onRenderProcessGone(view, detail)
+                }
             }
         }
         boundWebView = wv
@@ -291,7 +328,13 @@ class BuildxPreviewHost(
 
     fun loadHtml(view: WebView, preparedHtml: String) {
         setCurrentHtml(preparedHtml)
-        view.loadUrl("${VIRTUAL_ORIGIN}index.html")
+        view.loadDataWithBaseURL(
+            VIRTUAL_ORIGIN,
+            currentHtmlDocument,
+            "text/html",
+            "UTF-8",
+            "${VIRTUAL_ORIGIN}index.html"
+        )
     }
 
     fun destroy() {
@@ -751,8 +794,11 @@ class BuildxPreviewController(
     fun loadDocument(htmlCode: String, extraAssets: Map<String, ByteArray> = emptyMap()) {
         lastHtmlCode = htmlCode
         lastExtraAssets = extraAssets
-        val prepared = AiChatHelpers.prepareHtmlForPreview(htmlCode)
-        val tagKey = "${prepared.hashCode()}_${extraAssets.size}_$reloadNonce"
+        val prepared = AiChatHelpers.prepareHtmlForPreview(htmlCode, extraAssets)
+        val assetsHash = extraAssets.entries
+            .sortedBy { it.key }
+            .fold(17) { acc, (k, v) -> 31 * (31 * acc + k.hashCode()) + v.contentHashCode() }
+        val tagKey = "${prepared.hashCode()}_${extraAssets.size}_${assetsHash}_$reloadNonce"
         if (lastLoadedTag != tagKey) {
             lastLoadedTag = tagKey
             jsErrorText = null
@@ -868,9 +914,18 @@ fun rememberBuildxPreviewController(
         ctrl
     }
 
-    val mergedPerms = remember(htmlCode, declaredPermissions) {
+    val mergedPerms = remember(htmlCode, extraAssets, declaredPermissions) {
+        val sourceScan = buildString {
+            appendLine(htmlCode)
+            extraAssets.forEach { (path, bytes) ->
+                val lower = path.lowercase(Locale.US)
+                if (lower.endsWith(".html") || lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".json")) {
+                    appendLine(bytes.toString(StandardCharsets.UTF_8))
+                }
+            }
+        }
         ApkBinaryPatcher.normalizePermissions(
-            declaredPermissions + ApkBinaryPatcher.detectPermissionsFromHtml(htmlCode)
+            declaredPermissions + ApkBinaryPatcher.detectPermissionsFromHtml(sourceScan)
         )
     }
 

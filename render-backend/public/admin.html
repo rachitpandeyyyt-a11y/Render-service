@@ -381,6 +381,10 @@
               <label for="maxCharsInput">Max Prompt Characters</label>
               <input id="maxCharsInput" type="number" min="100" max="8000" required />
             </div>
+            <div class="field">
+              <label for="maxAppsInput">Max Projects per User</label>
+              <input id="maxAppsInput" type="number" min="1" max="20" required />
+            </div>
           </div>
           <div class="checkbox-row">
             <input id="maintenanceInput" type="checkbox" />
@@ -628,7 +632,7 @@
             <thead>
               <tr>
                 <th>User</th>
-                <th>App Built (Max 1)</th>
+                <th>Projects Built</th>
                 <th>Tokens Today</th>
                 <th>Total</th>
                 <th>Status</th>

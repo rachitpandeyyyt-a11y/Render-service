@@ -171,4 +171,51 @@ class Web2ApkSignerVerificationTest {
         assertTrue("android.permission.CAMERA" in spec.permissions)
         assertTrue("android.permission.ACCESS_FINE_LOCATION" in spec.permissions)
     }
+
+    @Test
+    fun parsesMultiFileModulesAndPreparesPreviewWithoutTapHighlightCss() {
+        val reply = """
+            Your modular app **Habit Pulse** is ready!
+            ```buildx_app
+            {
+              "appName": "Habit Pulse",
+              "packageName": "gr.builx.habitpulse",
+              "versionName": "1.1.0",
+              "themeColor": "#7C3AED",
+              "orientation": "portrait",
+              "fullscreen": false,
+              "splashEnabled": true,
+              "splashSubtitle": "Powered by Buildx"
+            }
+            ```
+            ```html index.html
+            <!DOCTYPE html>
+            <html><head><title>Habit Pulse</title></head><body><main id="app">Hi</main></body></html>
+            ```
+            ```css style.css
+            body { margin: 0; font-family: system-ui, sans-serif; }
+            ```
+            ```js app.js
+            document.getElementById('app').textContent = 'Ready';
+            ```
+        """.trimIndent()
+
+        val spec = AiChatHelpers.parseBuildxAppSpec(replyText = reply)
+        assertNotNull("Multi-file spec should parse", spec)
+        assertEquals("Habit Pulse", spec!!.appName)
+        assertEquals("portrait", spec.orientation)
+        assertTrue("extraFiles should include style.css", spec.extraFiles.containsKey("style.css"))
+        assertTrue("extraFiles should include app.js", spec.extraFiles.containsKey("app.js"))
+
+        val prepared = AiChatHelpers.prepareHtmlForPreview(
+            rawHtml = spec.inlineHtml.orEmpty(),
+            extraAssets = spec.toExtraAssetsMap()
+        )
+        assertTrue("Prepared preview should link style.css", prepared.contains("https://app.buildx.local/style.css"))
+        assertTrue("Prepared preview should link app.js", prepared.contains("https://app.buildx.local/app.js"))
+        assertFalse(
+            "Must never include webkit tap highlight color",
+            prepared.contains("webkit-tap-highlight-color", ignoreCase = true)
+        )
+    }
 }

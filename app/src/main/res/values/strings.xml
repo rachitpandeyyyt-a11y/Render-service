@@ -2,6 +2,6 @@
     <string name="app_name">Buildx</string>
     <string name="app_tagline">AI App Builder Studio</string>
     <string name="create_app_cta">Create an App</string>
-    <string name="templates_heading">Uploaded Templates</string>
-    <string name="your_app_heading">Your Built App</string>
+    <string name="templates_heading">App Templates</string>
+    <string name="your_app_heading">Your Projects</string>
 </resources>

@@ -33,7 +33,8 @@ data class UserPreferences(
     val boundEmailMasked: String = "",
     val proxyChatDateKey: String = "",
     val proxyChatUsedToday: Int = 0,
-    val builtAppJson: String = ""
+    val builtAppJson: String = "",
+    val builtAppsJson: String = ""
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -52,6 +53,7 @@ class PreferencesRepository(private val context: Context) {
         val PROXY_CHAT_DATE_KEY = stringPreferencesKey("proxy_chat_date_key")
         val PROXY_CHAT_USED_TODAY = intPreferencesKey("proxy_chat_used_today")
         val BUILT_APP_JSON = stringPreferencesKey("built_app_json")
+        val BUILT_APPS_JSON = stringPreferencesKey("built_apps_json")
     }
 
     val preferences: Flow<UserPreferences> = context.buildxDataStore.data.map { prefs ->
@@ -74,7 +76,8 @@ class PreferencesRepository(private val context: Context) {
             boundEmailMasked = prefs[Keys.BOUND_EMAIL_MASKED] ?: "",
             proxyChatDateKey = prefs[Keys.PROXY_CHAT_DATE_KEY] ?: "",
             proxyChatUsedToday = prefs[Keys.PROXY_CHAT_USED_TODAY] ?: 0,
-            builtAppJson = prefs[Keys.BUILT_APP_JSON] ?: ""
+            builtAppJson = prefs[Keys.BUILT_APP_JSON] ?: "",
+            builtAppsJson = prefs[Keys.BUILT_APPS_JSON] ?: ""
         )
     }
 
@@ -141,6 +144,16 @@ class PreferencesRepository(private val context: Context) {
                 prefs.remove(Keys.BUILT_APP_JSON)
             } else {
                 prefs[Keys.BUILT_APP_JSON] = json
+            }
+        }
+    }
+
+    suspend fun saveBuiltAppsCache(json: String) {
+        context.buildxDataStore.edit { prefs ->
+            if (json.isBlank()) {
+                prefs.remove(Keys.BUILT_APPS_JSON)
+            } else {
+                prefs[Keys.BUILT_APPS_JSON] = json
             }
         }
     }
