@@ -23,12 +23,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -36,12 +40,16 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -125,8 +133,9 @@ fun BuildxHomeScreen(
     onToggleDarkTheme: () -> Unit,
     onRefresh: () -> Unit,
     onOpenAiBuilder: (seedPrompt: String?) -> Unit,
+    onPreviewTemplate: (TemplateSummary) -> Unit,
     onRebuildSavedApp: () -> Unit,
-    onPreviewSavedApp: (String) -> Unit,
+    onPreviewSavedApp: (BuiltAppRecord) -> Unit,
     onInstallApk: (File) -> Unit,
     onSaveApkToDownloads: () -> Unit,
     onShareApk: (File) -> Unit,
@@ -142,6 +151,33 @@ fun BuildxHomeScreen(
     var showAccountSheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("All") }
+
+    val filteredTemplates = remember(templates, searchQuery, selectedCategory) {
+        val q = searchQuery.trim().lowercase(Locale.US)
+        templates.filter { tpl ->
+            val catMatch = when (selectedCategory) {
+                "Camera & Mic" -> tpl.permissions.any {
+                    it.contains("CAMERA") || it.contains("RECORD_AUDIO") || it.contains("LOCATION")
+                } || tpl.slug.contains("camera") || tpl.slug.contains("speech") || tpl.slug.contains("voice") || tpl.slug.contains("audio")
+                "Calculators" -> listOf("calc", "converter", "bmi", "loan", "tip", "currency", "gpa", "age", "discount", "percentage")
+                    .any { kw -> tpl.slug.contains(kw) || tpl.name.lowercase(Locale.US).contains(kw) }
+                "Games" -> listOf("game", "snake", "chess", "tic", "tetris", "sudoku", "2048", "flappy", "pong", "quiz", "memory", "dino", "breakout", "minesweeper", "whack", "simon")
+                    .any { kw -> tpl.slug.contains(kw) || tpl.name.lowercase(Locale.US).contains(kw) || tpl.description.lowercase(Locale.US).contains(kw) }
+                "Tools" -> listOf("note", "todo", "timer", "clock", "paint", "draw", "qr", "password", "markdown", "json", "regex", "color", "editor", "clipboard", "calendar")
+                    .any { kw -> tpl.slug.contains(kw) || tpl.name.lowercase(Locale.US).contains(kw) }
+                else -> true
+            }
+            if (!catMatch) return@filter false
+            if (q.isEmpty()) return@filter true
+            tpl.name.lowercase(Locale.US).contains(q) ||
+                tpl.slug.lowercase(Locale.US).contains(q) ||
+                tpl.description.lowercase(Locale.US).contains(q) ||
+                tpl.keywords.any { it.lowercase(Locale.US).contains(q) } ||
+                tpl.permissions.any { it.lowercase(Locale.US).contains(q) }
+        }
+    }
 
     if (showNotificationsSheet) {
         ModalBottomSheet(
@@ -446,7 +482,7 @@ fun BuildxHomeScreen(
                         builtApp = builtApp,
                         apkBuildState = apkBuildState,
                         onRebuild = onRebuildSavedApp,
-                        onPreview = { onPreviewSavedApp(builtApp.html) },
+                        onPreview = { onPreviewSavedApp(builtApp) },
                         onOpenBuilder = { onOpenAiBuilder(null) },
                         onInstallApk = onInstallApk,
                         onSaveApk = onSaveApkToDownloads,
@@ -499,6 +535,69 @@ fun BuildxHomeScreen(
                 }
             }
 
+            if (templates.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search ${templates.size} templates (camera, speech, calc...)") },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = BuildxBlue,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("template_search_input")
+                        )
+
+                        val categories = listOf("All", "Camera & Mic", "Calculators", "Games", "Tools")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            categories.forEach { cat ->
+                                val selected = selectedCategory == cat
+                                val labelText = if (cat == "All") "All (${templates.size})" else cat
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (selected) BuildxBlue else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) BuildxBlue else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    onClick = { selectedCategory = cat },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text(
+                                        text = labelText,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (templatesLoading && templates.isEmpty()) {
                 item {
                     BuildxCard(modifier = Modifier.fillMaxWidth()) {
@@ -541,10 +640,40 @@ fun BuildxHomeScreen(
                         }
                     }
                 }
+            } else if (filteredTemplates.isEmpty()) {
+                item {
+                    BuildxCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "No matching template found",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "You can build \"$searchQuery\" from scratch using Buildx AI!",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            GradientPillButton(
+                                text = "Ask Buildx AI to Build It",
+                                leadingIcon = AppIcons.AutoAwesome,
+                                onClick = {
+                                    val q = searchQuery.trim()
+                                    onOpenAiBuilder(if (q.isNotEmpty()) "Create a $q app" else null)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
             } else {
-                items(templates, key = { it.id }) { tpl ->
+                items(filteredTemplates, key = { it.id }) { tpl ->
                     TemplateCatalogCard(
                         template = tpl,
+                        onPreviewTemplate = { onPreviewTemplate(tpl) },
                         onUseTemplate = {
                             onOpenAiBuilder("Create a ${tpl.name} app")
                         }
@@ -781,7 +910,7 @@ private fun BuiltAppSummaryCard(
                     modifier = Modifier.weight(1f),
                     testTag = "rebuild_saved_app_button"
                 )
-                if (builtApp.html.isNotBlank()) {
+                if (builtApp.html.isNotBlank() || builtApp.templateId.isNotBlank()) {
                     BuildxIconActionButton(
                         icon = Icons.Rounded.PlayArrow,
                         contentDescription = "Preview HTML",
@@ -850,6 +979,7 @@ private fun BuiltAppSummaryCard(
 @Composable
 private fun TemplateCatalogCard(
     template: TemplateSummary,
+    onPreviewTemplate: () -> Unit,
     onUseTemplate: () -> Unit
 ) {
     BuildxCard(
@@ -885,16 +1015,28 @@ private fun TemplateCatalogCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = softTint(BuildxBlue, BuildxBlueSoft)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = "Use",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = BuildxBlue,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    BuildxIconActionButton(
+                        icon = Icons.Rounded.PlayArrow,
+                        contentDescription = "Preview ${template.name}",
+                        accentColor = BuildxEmerald,
+                        onClick = onPreviewTemplate,
+                        testTag = "preview_tpl_${template.slug}"
                     )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = softTint(BuildxBlue, BuildxBlueSoft)
+                    ) {
+                        Text(
+                            text = "Use",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = BuildxBlue,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
 

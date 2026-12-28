@@ -62,10 +62,23 @@ const ADMIN_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days (HttpOnly cook
 const MAX_KEYS_PER_PROVIDER = 20;
 const MAX_PROVIDERS = 50;
 const MAX_IMG_PROVIDERS = 25;
-const MAX_TEMPLATES = 40;
+const MAX_TEMPLATES = 300;
+const SEED_TEMPLATES_FILE = path.join(__dirname, "seed-templates.json");
 const MAX_TEMPLATE_ZIP_BYTES = 2_500_000;
 const MAX_TEMPLATE_EXTRACT_BYTES = 8_000_000;
 const MAX_TEMPLATE_ENTRIES = 200;
+
+let SEED_TEMPLATES = [];
+try {
+  if (fs.existsSync(SEED_TEMPLATES_FILE)) {
+    const rawSeeds = JSON.parse(fs.readFileSync(SEED_TEMPLATES_FILE, "utf8"));
+    if (Array.isArray(rawSeeds)) {
+      SEED_TEMPLATES = rawSeeds.filter((t) => t && t.id && t.name && t.zipBase64);
+    }
+  }
+} catch (err) {
+  console.warn("Seed templates load skipped:", err.message);
+}
 const MAX_LOGS = 200;
 const MAX_REPORTS = 300;
 const MAX_NOTIFICATIONS = 100;
@@ -393,6 +406,7 @@ function createDefaultStore() {
     },
     providers: createDefaultProviders(),
     templates: [],
+    disabledSeedIds: [],
     imgGenSettings: {
       enabled: true,
       limitPerAccount: 5,
@@ -529,6 +543,9 @@ function normalizeLoadedStore(parsed) {
     settings: mergedSettings,
     providers,
     templates: Array.isArray(safeParsed.templates) ? safeParsed.templates.slice(0, MAX_TEMPLATES) : [],
+    disabledSeedIds: Array.isArray(safeParsed.disabledSeedIds)
+      ? safeParsed.disabledSeedIds.map((s) => String(s || "").trim()).filter(Boolean).slice(0, MAX_TEMPLATES)
+      : [],
     imgGenSettings: mergedImgSettings,
     imgGenProviders,
     imgGenStats: {
@@ -3321,42 +3338,67 @@ function extractAppDetailsFromPrompt(prompt, matchedTemplate = null) {
   return { appName: cleanAppName, packageName: cleanPkg };
 }
 
-function getEnabledTemplates() {
-  if (!Array.isArray(store.templates)) return [];
-  return store.templates.filter((t) => t && t.enabled !== false && t.zipBase64);
+function getAllMergedTemplates() {
+  const customList = Array.isArray(store.templates) ? store.templates : [];
+  const disabledSet = new Set(Array.isArray(store.disabledSeedIds) ? store.disabledSeedIds : []);
+  const byId = new Map();
+  const bySlug = new Set();
+  const merged = [];
+
+  for (const t of customList) {
+    if (!t || !t.id) continue;
+    byId.set(t.id, t);
+    if (t.slug) bySlug.add(String(t.slug).toLowerCase());
+    merged.push(t);
+  }
+  for (const s of SEED_TEMPLATES) {
+    if (!s || !s.id) continue;
+    if (byId.has(s.id) || (s.slug && bySlug.has(String(s.slug).toLowerCase()))) continue;
+    const isEnabled = s.enabled !== false && !disabledSet.has(s.id);
+    merged.push({ ...s, enabled: isEnabled });
+  }
+  return merged;
 }
 
-function scoreTemplateMatch(prompt) {
-  const templates = getEnabledTemplates();
-  const detailsDefault = extractAppDetailsFromPrompt(prompt, null);
-  if (templates.length === 0) {
-    return {
-      matched: false,
-      templateId: "",
-      templateName: "",
-      description: "",
-      permissions: [],
-      fileCount: 0,
-      suggestedAppName: detailsDefault.appName,
-      suggestedPackageName: detailsDefault.packageName,
-    };
+function getEnabledTemplates() {
+  return getAllMergedTemplates().filter((t) => t && t.enabled !== false && t.zipBase64);
+}
+
+function extractTemplateIndexHtml(tpl) {
+  if (!tpl || !tpl.zipBase64) return "";
+  try {
+    const parsed = parseZipArchive(Buffer.from(tpl.zipBase64, "base64"));
+    const indexEntry =
+      parsed.files.find((f) => String(f.path || "").toLowerCase() === "index.html") ||
+      parsed.files.find((f) => String(f.path || "").toLowerCase().endsWith(".html"));
+    return indexEntry ? indexEntry.buffer.toString("utf8") : "";
+  } catch {
+    return "";
   }
+}
 
-  const lowerPrompt = String(prompt || "").toLowerCase();
-  const promptTokens = new Set(
-    lowerPrompt
-      .replace(/[^a-z0-9]+/g, " ")
-      .split(/\s+/)
-      .filter((w) => w.length >= 2)
+function detectCustomizationIntent(prompt, hasCurrentHtml = false) {
+  if (hasCurrentHtml) return true;
+  const p = String(prompt || "").toLowerCase();
+  if (!p) return false;
+  return /\b(edit|modify|customize|customise|change|update|improve|add|remove|dark\s*mode|dark\s*theme|light\s*theme|theme|color|colour|font|layout|style|hindi|rename|feature|history|chart|save|export|fix|bug|better|redesign|upgrade)\b/.test(
+    p
   );
+}
 
-  let best = null;
-  let bestScore = 0;
+function rankTemplatesForPrompt(prompt, limit = 15) {
+  const templates = getEnabledTemplates();
+  const lowerPrompt = String(prompt || "").toLowerCase();
+  const normalizedPrompt = lowerPrompt.replace(/[^a-z0-9]+/g, " ").trim();
+  const promptTokens = new Set(normalizedPrompt.split(/\s+/).filter((w) => w.length >= 2));
 
+  const scored = [];
   for (const t of templates) {
     let score = 0;
     const nameLower = String(t.name || "").toLowerCase().trim();
-    const slugWords = String(t.slug || "").toLowerCase().split("-").filter((w) => w.length >= 2);
+    const slugLower = String(t.slug || "").toLowerCase().trim();
+    const slugPhrase = slugLower.replace(/-/g, " ").trim();
+    const slugWords = slugLower.split("-").filter((w) => w.length >= 2);
     const keywords = Array.isArray(t.keywords) ? t.keywords : [];
     const descWords = String(t.description || "")
       .toLowerCase()
@@ -3364,35 +3406,91 @@ function scoreTemplateMatch(prompt) {
       .split(/\s+/)
       .filter((w) => w.length >= 3);
 
-    if (nameLower && lowerPrompt.includes(nameLower)) {
-      score += 120;
-    }
+    if (nameLower && lowerPrompt.includes(nameLower)) score += 130;
+    if (slugPhrase && normalizedPrompt.includes(slugPhrase)) score += 120;
+
     for (const kw of keywords) {
       const k = String(kw || "").toLowerCase().trim();
       if (!k) continue;
       if (lowerPrompt.includes(k)) {
-        score += k.length >= 5 ? 70 : 50;
+        score += k.length >= 5 ? 72 : 52;
       } else if (promptTokens.has(k)) {
-        score += 55;
+        score += 58;
       }
     }
+    let slugWordHits = 0;
     for (const sw of slugWords) {
-      if (promptTokens.has(sw)) score += 30;
+      if (promptTokens.has(sw)) {
+        score += 32;
+        slugWordHits += 1;
+      }
+    }
+    if (slugWords.length > 0 && slugWordHits === slugWords.length) {
+      score += 45;
     }
     for (const dw of descWords) {
       if (promptTokens.has(dw)) score += 10;
     }
+    if (score > 0) scored.push({ tpl: t, score });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, limit);
+}
 
-    if (score > bestScore) {
-      bestScore = score;
-      best = t;
+function scoreTemplateMatch(prompt, currentHtml = "", selectedTemplateId = "") {
+  const templates = getEnabledTemplates();
+  const detailsDefault = extractAppDetailsFromPrompt(prompt, null);
+  const lowerPrompt = String(prompt || "").toLowerCase();
+  const wantsFromScratch = /\b(from\s+scratch|without\s+template|no\s+template|custom\s+html)\b/.test(lowerPrompt);
+  const hasCurrentHtml = typeof currentHtml === "string" && currentHtml.trim().length > 40;
+  const wantsEdit = detectCustomizationIntent(prompt, hasCurrentHtml);
+
+  if (selectedTemplateId) {
+    const directTpl = templates.find((t) => t.id === selectedTemplateId || t.slug === selectedTemplateId);
+    if (directTpl) {
+      const details = extractAppDetailsFromPrompt(prompt, directTpl);
+      return {
+        matched: true,
+        score: 200,
+        wantsEdit: true,
+        templateId: directTpl.id,
+        templateName: directTpl.name,
+        description: directTpl.description || "",
+        permissions: Array.isArray(directTpl.permissions) ? directTpl.permissions : [],
+        fileCount: Number(directTpl.fileCount) || 1,
+        suggestedAppName: details.appName,
+        suggestedPackageName: details.packageName,
+        keywords: Array.isArray(directTpl.keywords) ? directTpl.keywords : [],
+      };
     }
   }
 
-  if (best && bestScore >= 30) {
+  if (templates.length === 0 || wantsFromScratch) {
+    return {
+      matched: false,
+      score: 0,
+      wantsEdit,
+      templateId: "",
+      templateName: "",
+      description: "",
+      permissions: [],
+      fileCount: 0,
+      suggestedAppName: detailsDefault.appName,
+      suggestedPackageName: detailsDefault.packageName,
+      keywords: [],
+    };
+  }
+
+  const ranked = rankTemplatesForPrompt(prompt, 1);
+  const best = ranked[0]?.tpl || null;
+  const bestScore = ranked[0]?.score || 0;
+
+  if (best && bestScore >= 32) {
     const details = extractAppDetailsFromPrompt(prompt, best);
     return {
       matched: true,
+      score: bestScore,
+      wantsEdit,
       templateId: best.id,
       templateName: best.name,
       description: best.description || "",
@@ -3400,11 +3498,14 @@ function scoreTemplateMatch(prompt) {
       fileCount: Number(best.fileCount) || 1,
       suggestedAppName: details.appName,
       suggestedPackageName: details.packageName,
+      keywords: Array.isArray(best.keywords) ? best.keywords : [],
     };
   }
 
   return {
     matched: false,
+    score: bestScore,
+    wantsEdit,
     templateId: "",
     templateName: "",
     description: "",
@@ -3412,6 +3513,7 @@ function scoreTemplateMatch(prompt) {
     fileCount: 0,
     suggestedAppName: detailsDefault.appName,
     suggestedPackageName: detailsDefault.packageName,
+    keywords: [],
   };
 }
 
@@ -4089,6 +4191,8 @@ function prepareChatSession(req, res) {
     webSearchRequested,
     webSearchHandledByClient,
     history: req.body?.history,
+    currentHtml: typeof req.body?.currentHtml === "string" ? req.body.currentHtml.slice(0, 32_000) : "",
+    selectedTemplateId: typeof req.body?.selectedTemplateId === "string" ? req.body.selectedTemplateId.trim().slice(0, 80) : "",
     get chargedTokens() {
       return chargedTokens;
     },
@@ -4097,37 +4201,70 @@ function prepareChatSession(req, res) {
   };
 }
 
-function buildChatSystemPrompt(isCoderMode, simpleShort, hasSources, templateMatch = null) {
+function buildChatSystemPrompt(
+  isCoderMode,
+  simpleShort,
+  hasSources,
+  templateMatch = null,
+  userPrompt = "",
+  currentHtml = ""
+) {
   const baseSystemPrompt = store.settings.systemPrompt || DEFAULT_SYSTEM_PROMPT;
   const enabledTemplates = getEnabledTemplates();
-  const catalogSummary =
-    enabledTemplates.length > 0
-      ? enabledTemplates
-          .slice(0, 20)
+  const topCandidates = rankTemplatesForPrompt(userPrompt, 15).map((r) => r.tpl);
+  const sampleForPrompt = topCandidates.length > 0 ? topCandidates : enabledTemplates.slice(0, 18);
+  const topSummary =
+    sampleForPrompt.length > 0
+      ? sampleForPrompt
           .map(
             (t) =>
-              `- id="${t.id}" | name="${t.name}" | keywords=[${(t.keywords || []).join(",")}] | permissions=[${(t.permissions || []).join(",")}]`
+              `- id="${t.id}" | name="${t.name}" | permissions=[${(t.permissions || []).join(",")}]`
           )
           .join("\n")
       : "(No templates uploaded yet)";
+  const allSlugsLine = enabledTemplates.map((t) => t.slug || t.name).join(", ").slice(0, 2200);
 
-  const builderGuidance =
-    templateMatch && templateMatch.matched
-      ? `\n\n[BUILDX TEMPLATE CHECK RESULT: MATCH FOUND]\n` +
-        `Uploaded Templates:\n${catalogSummary}\n` +
-        `Selected Matching Template: id="${templateMatch.templateId}", name="${templateMatch.templateName}", ` +
-        `permissions=${JSON.stringify(templateMatch.permissions)}, ` +
-        `appName="${templateMatch.suggestedAppName}", packageName="${templateMatch.suggestedPackageName}".\n` +
-        `Instructions: Confirm briefly that you checked the Buildx template library and found "${templateMatch.templateName}". ` +
-        `Mention its Android permissions (${(templateMatch.permissions || []).join(", ") || "INTERNET"}). ` +
-        `Output a fenced \`\`\`buildx_app JSON block with keys: matchedTemplateId, matchedTemplateName, appName, packageName, versionName, themeColorHex, permissions. ` +
-        `Do NOT output raw HTML because the .zip template files will be packaged directly into the APK.`
-      : `\n\n[BUILDX APP BUILDER INSTRUCTIONS]\n` +
-        `Uploaded Templates:\n${catalogSummary}\n` +
-        `Template Match: None found for this request.\n` +
-        `If the user is asking to create/build an app: tell them no matching template was found in the template catalog, output a fenced \`\`\`buildx_app JSON block ` +
-        `(matchedTemplateId="", appName="${templateMatch?.suggestedAppName || "Buildx App"}", packageName="${templateMatch?.suggestedPackageName || "com.buildx.app"}", versionName="1.0.0", themeColorHex="#2563EB", permissions=["android.permission.INTERNET"]), ` +
-        `AND directly below it write a complete, self-contained single-file HTML/CSS/JS mobile web app inside a fenced \`\`\`html block with no placeholders.`;
+  let baseHtmlContext = typeof currentHtml === "string" ? currentHtml.trim() : "";
+  if (!baseHtmlContext && templateMatch && templateMatch.matched && templateMatch.wantsEdit) {
+    const matchedTpl = enabledTemplates.find((t) => t.id === templateMatch.templateId);
+    baseHtmlContext = extractTemplateIndexHtml(matchedTpl);
+  }
+  const hasEditableHtml = baseHtmlContext.length > 40;
+
+  let builderGuidance = "";
+  if (hasEditableHtml) {
+    const clippedHtml = baseHtmlContext.slice(0, 22_000);
+    builderGuidance =
+      `\n\n[BUILDX EDIT & CUSTOMIZE MODE]\n` +
+      `The user wants to edit or customize an existing HTML app${
+        templateMatch?.matched ? ` (based on template "${templateMatch.templateName}", id="${templateMatch.templateId}")` : ""
+      }.\n` +
+      `Instructions:\n` +
+      `1. Output a fenced \`\`\`buildx_app JSON block with keys: matchedTemplateId ("${templateMatch?.templateId || ""}"), matchedTemplateName ("${templateMatch?.templateName || ""}"), appName ("${templateMatch?.suggestedAppName || "My Buildx App"}"), packageName ("${templateMatch?.suggestedPackageName || "com.buildx.myapp"}"), versionName ("1.0.0"), themeColorHex ("#2563EB"), permissions (array of android.permission.* strings like android.permission.CAMERA, android.permission.RECORD_AUDIO if used).\n` +
+      `2. Output ONE complete, updated, runnable single-file \`\`\`html block implementing ALL requested edits while keeping existing features working. Do NOT omit code or write '// ... rest'.\n` +
+      `3. Built-in Android runtime supports navigator.clipboard.writeText, SpeechRecognition/webkitSpeechRecognition, getUserMedia camera/mic, and data:/blob: downloads.\n\n` +
+      `Current HTML source to modify:\n\`\`\`html\n${clippedHtml}\n\`\`\``;
+  } else if (templateMatch && templateMatch.matched) {
+    builderGuidance =
+      `\n\n[BUILDX TEMPLATE CHECK RESULT: MATCH FOUND]\n` +
+      `Relevant Templates (${enabledTemplates.length} total available):\n${topSummary}\n` +
+      `Selected Matching Template: id="${templateMatch.templateId}", name="${templateMatch.templateName}", ` +
+      `permissions=${JSON.stringify(templateMatch.permissions)}, ` +
+      `appName="${templateMatch.suggestedAppName}", packageName="${templateMatch.suggestedPackageName}".\n` +
+      `Instructions: Confirm briefly that you checked the Buildx template library (${enabledTemplates.length} apps) and found "${templateMatch.templateName}". ` +
+      `List its Android permissions (${(templateMatch.permissions || []).join(", ") || "android.permission.INTERNET"}). ` +
+      `Output a fenced \`\`\`buildx_app JSON block with keys: matchedTemplateId, matchedTemplateName, appName, packageName, versionName, themeColorHex, permissions. ` +
+      `Do NOT re-print template HTML unless user asked for changes (tell the user they can preview it in the Preview tab or ask you to customize it anytime!).`;
+  } else {
+    builderGuidance =
+      `\n\n[BUILDX CUSTOM APP BUILDER INSTRUCTIONS]\n` +
+      `Total Templates Available (${enabledTemplates.length}): ${allSlugsLine}\n` +
+      `Relevant Matches:\n${topSummary}\n` +
+      `Template Match: None exact for this request — build a fresh custom app from scratch.\n` +
+      `If the user is asking to create/build an app:\n` +
+      `1. Output a fenced \`\`\`buildx_app JSON block (matchedTemplateId="", appName="${templateMatch?.suggestedAppName || "Buildx App"}", packageName="${templateMatch?.suggestedPackageName || "com.buildx.app"}", versionName="1.0.0", themeColorHex="#2563EB", permissions=[any needed android.permission.* strings e.g. android.permission.INTERNET, android.permission.CAMERA, android.permission.RECORD_AUDIO]).\n` +
+      `2. Directly below it write ONE complete, responsive, mobile-friendly single-file HTML/CSS/JS app inside a fenced \`\`\`html block with zero placeholders. Native Android bridges for navigator.clipboard.writeText, SpeechRecognition, Camera getUserMedia, and file/photo downloads work out of the box.`;
+  }
 
   if (hasSources) {
     return `${baseSystemPrompt} Answer directly using [LIVE] results with inline [1],[2] citations.${builderGuidance}`;
@@ -4146,7 +4283,9 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
   const ctx = prepareChatSession(req, res);
   if (!ctx) return;
 
-  const templateMatch = ctx.isContinuation ? null : scoreTemplateMatch(ctx.prompt);
+  const templateMatch = ctx.isContinuation
+    ? null
+    : scoreTemplateMatch(ctx.prompt, ctx.currentHtml, ctx.selectedTemplateId);
 
   let serverSources = [];
   let serverSearchQuery = "";
@@ -4166,7 +4305,14 @@ app.post("/api/chat", requireFirebaseUser, async (req, res) => {
   }
 
   const hasWeb = serverSources.length > 0 || ctx.webSearchHandledByClient;
-  const systemPrompt = buildChatSystemPrompt(ctx.isCoderMode, ctx.simpleShort && !hasWeb, hasWeb, templateMatch);
+  const systemPrompt = buildChatSystemPrompt(
+    ctx.isCoderMode,
+    ctx.simpleShort && !hasWeb,
+    hasWeb,
+    templateMatch,
+    ctx.prompt,
+    ctx.currentHtml
+  );
   const messages = buildMessages(systemPrompt, ctx.history, enrichedPrompt, ctx.isCoderMode, ctx.simpleShort && !hasWeb, ctx.isContinuation);
 
   const startedTotal = Date.now();
@@ -4307,7 +4453,9 @@ app.post("/api/chat/stream", requireFirebaseUser, async (req, res) => {
   };
 
   const startedTotal = Date.now();
-  const templateMatch = ctx.isContinuation ? null : scoreTemplateMatch(ctx.prompt);
+  const templateMatch = ctx.isContinuation
+    ? null
+    : scoreTemplateMatch(ctx.prompt, ctx.currentHtml, ctx.selectedTemplateId);
 
   if (isIdentityQuestion(ctx.prompt)) {
     const directReply = enforceBuildxIdentity("", ctx.prompt);
@@ -4379,14 +4527,23 @@ app.post("/api/chat/stream", requireFirebaseUser, async (req, res) => {
   if (templateMatch && templateMatch.matched) {
     sendSse("status", {
       phase: "checking_templates",
-      text: `Matched template: ${templateMatch.templateName}`,
+      text: templateMatch.wantsEdit
+        ? `Customizing template: ${templateMatch.templateName}...`
+        : `Matched template: ${templateMatch.templateName}`,
       query: templateMatch.templateName,
       isNews: false,
     });
   }
 
   const hasWeb = serverSources.length > 0 || ctx.webSearchHandledByClient;
-  const systemPrompt = buildChatSystemPrompt(ctx.isCoderMode, ctx.simpleShort && !hasWeb, hasWeb, templateMatch);
+  const systemPrompt = buildChatSystemPrompt(
+    ctx.isCoderMode,
+    ctx.simpleShort && !hasWeb,
+    hasWeb,
+    templateMatch,
+    ctx.prompt,
+    ctx.currentHtml
+  );
   const messages = buildMessages(systemPrompt, ctx.history, enrichedPrompt, ctx.isCoderMode, ctx.simpleShort && !hasWeb, ctx.isContinuation);
 
   sendSse("status", {
@@ -5042,18 +5199,18 @@ app.post("/api/admin/users/:uid/reset-img", requireAdmin, (req, res) => {
 
 // --- Admin HTML App Templates (.zip + Android Permissions) ---
 app.get("/api/admin/templates", requireAdmin, (_req, res) => {
-  if (!Array.isArray(store.templates)) store.templates = [];
+  const all = getAllMergedTemplates();
   res.json({
-    templates: store.templates.map((t) => {
+    templates: all.map((t) => {
       let fileList = [];
       try {
         if (t.zipBase64) {
-          fileList = parseZipArchive(Buffer.from(t.zipBase64, "base64")).files.map((f) => f.path).slice(0, 30);
+          fileList = parseZipArchive(Buffer.from(t.zipBase64, "base64")).files.map((f) => f.path).slice(0, 12);
         }
       } catch {
         fileList = [];
       }
-      return { ...sanitizeTemplateForPublic(t), fileList };
+      return { ...sanitizeTemplateForPublic(t), isBuiltInSeed: Boolean(t.isBuiltInSeed), fileList };
     }),
   });
 });
@@ -5062,7 +5219,7 @@ app.post("/api/admin/templates", requireAdmin, (req, res) => {
   try {
     if (!Array.isArray(store.templates)) store.templates = [];
     if (store.templates.length >= MAX_TEMPLATES) {
-      return res.status(400).json({ error: `Maximum of ${MAX_TEMPLATES} templates reached.` });
+      return res.status(400).json({ error: `Maximum of ${MAX_TEMPLATES} custom templates reached.` });
     }
     const body = req.body || {};
     const name = String(body.name || "").trim().slice(0, 80);
@@ -5112,11 +5269,35 @@ app.post("/api/admin/templates", requireAdmin, (req, res) => {
 
 app.patch("/api/admin/templates/:id", requireAdmin, (req, res) => {
   if (!Array.isArray(store.templates)) store.templates = [];
-  const tpl = store.templates.find((t) => t.id === req.params.id);
-  if (!tpl) return res.status(404).json({ error: "Template not found." });
+  if (!Array.isArray(store.disabledSeedIds)) store.disabledSeedIds = [];
+  let tpl = store.templates.find((t) => t.id === req.params.id);
+  const seedTpl = !tpl ? SEED_TEMPLATES.find((s) => s.id === req.params.id) : null;
+  if (!tpl && !seedTpl) return res.status(404).json({ error: "Template not found." });
 
   try {
     const body = req.body || {};
+    if (!tpl && seedTpl) {
+      const onlyToggle =
+        body.enabled !== undefined &&
+        body.name === undefined &&
+        body.description === undefined &&
+        body.keywords === undefined &&
+        body.permissions === undefined &&
+        !body.zipBase64;
+      if (onlyToggle) {
+        if (body.enabled) {
+          store.disabledSeedIds = store.disabledSeedIds.filter((id) => id !== seedTpl.id);
+        } else if (!store.disabledSeedIds.includes(seedTpl.id)) {
+          store.disabledSeedIds.push(seedTpl.id);
+        }
+        saveStoreImmediate(store);
+        return res.json({ ok: true, template: sanitizeTemplateForPublic({ ...seedTpl, enabled: Boolean(body.enabled) }) });
+      }
+      tpl = { ...seedTpl, isBuiltInSeed: false };
+      store.templates.unshift(tpl);
+      store.disabledSeedIds = store.disabledSeedIds.filter((id) => id !== seedTpl.id);
+    }
+
     if (body.name !== undefined) {
       const name = String(body.name || "").trim().slice(0, 80);
       if (!name) return res.status(400).json({ error: "Template name cannot be empty." });
@@ -5156,11 +5337,22 @@ app.patch("/api/admin/templates/:id", requireAdmin, (req, res) => {
 
 app.delete("/api/admin/templates/:id", requireAdmin, (req, res) => {
   if (!Array.isArray(store.templates)) store.templates = [];
+  if (!Array.isArray(store.disabledSeedIds)) store.disabledSeedIds = [];
   const idx = store.templates.findIndex((t) => t.id === req.params.id);
-  if (idx === -1) return res.status(404).json({ error: "Template not found." });
-  store.templates.splice(idx, 1);
-  saveStoreImmediate(store);
-  res.json({ ok: true });
+  if (idx !== -1) {
+    store.templates.splice(idx, 1);
+    saveStoreImmediate(store);
+    return res.json({ ok: true });
+  }
+  const seedTpl = SEED_TEMPLATES.find((s) => s.id === req.params.id);
+  if (seedTpl) {
+    if (!store.disabledSeedIds.includes(seedTpl.id)) {
+      store.disabledSeedIds.push(seedTpl.id);
+    }
+    saveStoreImmediate(store);
+    return res.json({ ok: true });
+  }
+  return res.status(404).json({ error: "Template not found." });
 });
 
 // --- Admin AI Image Generator Settings & Providers ---

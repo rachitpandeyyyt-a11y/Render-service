@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.content.Context
 import android.util.Base64
 import android.util.Log
 import com.example.BuildConfig
@@ -18,15 +19,20 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.ZipInputStream
 import kotlin.math.abs
 
 interface AiChatRepository {
     val maxPromptChars: Int
     val usesServerProxy: Boolean
 
+    fun loadBundledTemplates(): List<TemplateSummary> = emptyList()
     suspend fun fetchRemoteConfig(): RemoteChatConfig?
     suspend fun fetchNotifications(): RemoteNotificationsPayload?
     suspend fun fetchTemplates(): List<TemplateSummary>
@@ -60,6 +66,8 @@ interface AiChatRepository {
         deviceId: String = "",
         mode: AiChatMode = AiChatMode.CODER,
         depth: AiResponseDepth = AiResponseDepth.MEDIUM,
+        currentHtml: String? = null,
+        selectedTemplateId: String? = null,
         onStatusUpdate: (String) -> Unit = {},
         onProgress: (LiveChatProgress) -> Unit = {},
         onPartialReply: (partialText: String) -> Unit = {}
@@ -78,7 +86,9 @@ interface AiChatRepository {
     ): ChatResult
 }
 
-class KeylessMultiProviderChatRepository : AiChatRepository {
+class KeylessMultiProviderChatRepository(
+    private val appContext: Context? = null
+) : AiChatRepository {
     override val maxPromptChars: Int = 4000
 
     private val rawConfiguredUrl: String
@@ -113,6 +123,9 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
 
     @Volatile
     private var serverStreamSupported: Boolean? = null
+
+    @Volatile
+    private var cachedBundledTemplates: List<TemplateSummary>? = null
 
     private val client by lazy(LazyThreadSafetyMode.NONE) {
         SharedHttpClient.withTimeouts(connectSec = 15, readSec = 90, writeSec = 15)
@@ -227,47 +240,203 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         }
     }
 
+    override fun loadBundledTemplates(): List<TemplateSummary> {
+        cachedBundledTemplates?.let { return it }
+        val ctx = appContext ?: return emptyList()
+        val parsed = runCatching {
+            ctx.assets.open("buildx_templates.zip").use { input ->
+                ZipInputStream(input).use { zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        if (!entry.isDirectory && entry.name == "catalog.json") {
+                            val bytes = readZipEntryBytes(zis)
+                            val arr = JSONArray(String(bytes, StandardCharsets.UTF_8))
+                            return@use parseTemplateJsonArray(arr)
+                        }
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                    }
+                    emptyList()
+                }
+            }
+        }.getOrElse { emptyList() }
+        if (parsed.isNotEmpty()) {
+            cachedBundledTemplates = parsed
+        }
+        return parsed
+    }
+
+    private fun parseTemplateJsonArray(arr: JSONArray): List<TemplateSummary> {
+        val out = mutableListOf<TemplateSummary>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("id", "").trim()
+            val name = obj.optString("name", "").trim()
+            if (id.isEmpty() || name.isEmpty()) continue
+            out.add(
+                TemplateSummary(
+                    id = id,
+                    name = name,
+                    slug = obj.optString("slug", "").trim(),
+                    description = obj.optString("description", "").trim(),
+                    keywords = jsonArrayToStrings(obj.optJSONArray("keywords")),
+                    permissions = ApkBinaryPatcher.normalizePermissions(
+                        jsonArrayToStrings(obj.optJSONArray("permissions"))
+                    ),
+                    entryFile = obj.optString("entryFile", "index.html").ifBlank { "index.html" },
+                    fileCount = obj.optInt("fileCount", 1).coerceAtLeast(1),
+                    sizeBytes = obj.optLong("sizeBytes", obj.optLong("totalBytes", 0L)).coerceAtLeast(0L),
+                    updatedAt = obj.optString("updatedAt", "")
+                )
+            )
+        }
+        return out
+    }
+
     override suspend fun fetchTemplates(): List<TemplateSummary> = withContext(Dispatchers.IO) {
-        if (!usesServerProxy) return@withContext emptyList()
-        try {
+        val bundled = loadBundledTemplates()
+        if (!usesServerProxy) return@withContext bundled
+        val remote = try {
             val request = Request.Builder()
                 .url(proxyTemplatesUrl)
                 .header("Accept", "application/json")
                 .get()
                 .build()
             proxyClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext emptyList()
-                val json = JSONObject(response.body?.string().orEmpty())
-                val arr = json.optJSONArray("templates") ?: return@withContext emptyList()
-                val out = mutableListOf<TemplateSummary>()
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val id = obj.optString("id", "").trim()
-                    val name = obj.optString("name", "").trim()
-                    if (id.isEmpty() || name.isEmpty()) continue
-                    out.add(
-                        TemplateSummary(
-                            id = id,
-                            name = name,
-                            slug = obj.optString("slug", "").trim(),
-                            description = obj.optString("description", "").trim(),
-                            keywords = jsonArrayToStrings(obj.optJSONArray("keywords")),
-                            permissions = ApkBinaryPatcher.normalizePermissions(
-                                jsonArrayToStrings(obj.optJSONArray("permissions"))
-                            ),
-                            entryFile = obj.optString("entryFile", "index.html").ifBlank { "index.html" },
-                            fileCount = obj.optInt("fileCount", 1).coerceAtLeast(1),
-                            sizeBytes = obj.optLong("sizeBytes", 0L).coerceAtLeast(0L),
-                            updatedAt = obj.optString("updatedAt", "")
-                        )
-                    )
+                if (!response.isSuccessful) emptyList()
+                else {
+                    val json = JSONObject(response.body?.string().orEmpty())
+                    val arr = json.optJSONArray("templates")
+                    if (arr != null) parseTemplateJsonArray(arr) else emptyList()
                 }
-                out
             }
         } catch (e: Exception) {
             Log.w(tag, "Templates sync skipped: ${e.javaClass.simpleName}")
             emptyList()
         }
+        if (remote.isEmpty()) return@withContext bundled
+        val seenIds = HashSet<String>(remote.size + bundled.size)
+        val seenSlugs = HashSet<String>(remote.size + bundled.size)
+        val merged = ArrayList<TemplateSummary>(remote.size + bundled.size)
+        for (tpl in remote) {
+            seenIds.add(tpl.id.lowercase(Locale.US))
+            if (tpl.slug.isNotBlank()) seenSlugs.add(tpl.slug.lowercase(Locale.US))
+            merged.add(tpl)
+        }
+        for (tpl in bundled) {
+            val idKey = tpl.id.lowercase(Locale.US)
+            val slugKey = tpl.slug.lowercase(Locale.US)
+            if (idKey !in seenIds && (slugKey.isBlank() || slugKey !in seenSlugs)) {
+                merged.add(tpl)
+            }
+        }
+        merged
+    }
+
+    private fun loadBundledTemplateBundle(
+        templateId: String,
+        appName: String,
+        packageName: String
+    ): Result<TemplateBundle> {
+        val ctx = appContext
+            ?: return Result.failure(IllegalStateException("App context unavailable for bundled templates."))
+        val catalog = loadBundledTemplates()
+        val key = templateId.trim()
+        val matched = catalog.firstOrNull {
+            it.id.equals(key, ignoreCase = true) ||
+                it.slug.equals(key, ignoreCase = true) ||
+                "seed-${it.slug}".equals(key, ignoreCase = true) ||
+                it.name.equals(key, ignoreCase = true)
+        } ?: return Result.failure(IllegalStateException("Template not found in offline bundle."))
+
+        val cleanAppName = appName.trim().ifBlank { matched.name }.take(30)
+        val cleanPkg = ApkBinaryPatcher.sanitizePackageName(packageName, cleanAppName)
+        val targetZipPath = "projects/${matched.slug}.zip"
+
+        return runCatching {
+            var innerZipBytes: ByteArray? = null
+            ctx.assets.open("buildx_templates.zip").use { input ->
+                ZipInputStream(input).use { outer ->
+                    var oe = outer.nextEntry
+                    while (oe != null) {
+                        if (!oe.isDirectory && oe.name.equals(targetZipPath, ignoreCase = true)) {
+                            innerZipBytes = readZipEntryBytes(outer)
+                            break
+                        }
+                        outer.closeEntry()
+                        oe = outer.nextEntry
+                    }
+                }
+            }
+            val projectZip = innerZipBytes
+                ?: error("Missing bundled archive $targetZipPath")
+
+            val files = mutableListOf<TemplateFileEntry>()
+            val detectedPerms = LinkedHashSet<String>()
+            detectedPerms.addAll(matched.permissions)
+
+            ZipInputStream(ByteArrayInputStream(projectZip)).use { inner ->
+                var ie = inner.nextEntry
+                while (ie != null) {
+                    if (!ie.isDirectory) {
+                        val rel = ie.name.replace('\\', '/').trimStart('/')
+                        if (rel.isNotBlank() && !rel.startsWith("__MACOSX/", ignoreCase = true)) {
+                            val rawBytes = readZipEntryBytes(inner)
+                            val ext = rel.substringAfterLast('.', "").lowercase(Locale.US)
+                            val isText = ext in setOf("html", "htm", "js", "mjs", "css", "json", "svg", "txt", "xml")
+                            val finalBytes = if (isText) {
+                                var txt = String(rawBytes, StandardCharsets.UTF_8)
+                                    .replace("{{APP_NAME}}", cleanAppName)
+                                    .replace("__APP_NAME__", cleanAppName)
+                                    .replace("{{PACKAGE_NAME}}", cleanPkg)
+                                    .replace("__PACKAGE_NAME__", cleanPkg)
+                                if (ext == "html" || ext == "htm") {
+                                    detectedPerms.addAll(ApkBinaryPatcher.detectPermissionsFromHtml(txt))
+                                    txt = txt.replaceFirst(
+                                        Regex("""<title[^>]*>[\s\S]*?</title>""", RegexOption.IGNORE_CASE),
+                                        "<title>$cleanAppName</title>"
+                                    )
+                                }
+                                txt.toByteArray(StandardCharsets.UTF_8)
+                            } else {
+                                rawBytes
+                            }
+                            files.add(
+                                TemplateFileEntry(
+                                    path = rel,
+                                    sizeBytes = finalBytes.size.toLong(),
+                                    isText = isText,
+                                    bytes = finalBytes
+                                )
+                            )
+                        }
+                    }
+                    inner.closeEntry()
+                    ie = inner.nextEntry
+                }
+            }
+
+            if (files.isEmpty()) error("Bundled template $targetZipPath was empty.")
+            TemplateBundle(
+                id = matched.id,
+                name = matched.name,
+                appName = cleanAppName,
+                packageName = cleanPkg,
+                permissions = ApkBinaryPatcher.normalizePermissions(detectedPerms.toList()),
+                files = files
+            )
+        }
+    }
+
+    private fun readZipEntryBytes(zis: ZipInputStream): ByteArray {
+        val baos = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        while (true) {
+            val n = zis.read(buf)
+            if (n <= 0) break
+            baos.write(buf, 0, n)
+        }
+        return baos.toByteArray()
     }
 
     override suspend fun fetchTemplateBundle(
@@ -275,72 +444,77 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         appName: String,
         packageName: String
     ): Result<TemplateBundle> = withContext(Dispatchers.IO) {
-        if (!usesServerProxy) {
-            return@withContext Result.failure(IllegalStateException("Backend URL not configured."))
-        }
-        try {
-            val user = Firebase.auth.currentUser
-                ?: return@withContext Result.failure(IllegalStateException("Please sign in with Google first."))
-            val idToken = user.getIdToken(false).await().token
-                ?: return@withContext Result.failure(IllegalStateException("Authentication token expired."))
-            val encId = URLEncoder.encode(templateId.trim(), "UTF-8")
-            val encName = URLEncoder.encode(appName.trim(), "UTF-8")
-            val encPkg = URLEncoder.encode(packageName.trim(), "UTF-8")
-            val url = "$proxyBaseUrl/api/templates/$encId/bundle?appName=$encName&packageName=$encPkg"
-            val request = Request.Builder()
-                .url(url)
-                .header("Accept", "application/json")
-                .header("Authorization", "Bearer $idToken")
-                .get()
-                .build()
-            proxyClient.newCall(request).execute().use { response ->
-                val raw = response.body?.string().orEmpty()
-                val json = runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
-                if (!response.isSuccessful) {
-                    val msg = json.optString("error").ifBlank { "Could not download template bundle (HTTP ${response.code})." }
-                    return@withContext Result.failure(IllegalStateException(msg))
+        if (usesServerProxy) {
+            try {
+                val user = Firebase.auth.currentUser
+                val idToken = user?.getIdToken(false)?.await()?.token
+                if (idToken != null) {
+                    val encId = URLEncoder.encode(templateId.trim(), "UTF-8")
+                    val encName = URLEncoder.encode(appName.trim(), "UTF-8")
+                    val encPkg = URLEncoder.encode(packageName.trim(), "UTF-8")
+                    val url = "$proxyBaseUrl/api/templates/$encId/bundle?appName=$encName&packageName=$encPkg"
+                    val request = Request.Builder()
+                        .url(url)
+                        .header("Accept", "application/json")
+                        .header("Authorization", "Bearer $idToken")
+                        .get()
+                        .build()
+                    proxyClient.newCall(request).execute().use { response ->
+                        val raw = response.body?.string().orEmpty()
+                        val json = runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
+                        if (response.isSuccessful) {
+                            val tplObj = json.optJSONObject("template")
+                            val filesArr = tplObj?.optJSONArray("files")
+                            if (tplObj != null && filesArr != null) {
+                                val files = mutableListOf<TemplateFileEntry>()
+                                val detectedPerms = LinkedHashSet<String>()
+                                detectedPerms.addAll(
+                                    ApkBinaryPatcher.normalizePermissions(jsonArrayToStrings(tplObj.optJSONArray("permissions")))
+                                )
+                                for (i in 0 until filesArr.length()) {
+                                    val fObj = filesArr.optJSONObject(i) ?: continue
+                                    val path = fObj.optString("path", "").trim()
+                                    val b64 = fObj.optString("contentBase64", "")
+                                    if (path.isBlank() || b64.isBlank()) continue
+                                    val bytes = Base64.decode(b64, Base64.DEFAULT)
+                                    val isText = fObj.optBoolean("isText", false)
+                                    if (path.endsWith(".html", ignoreCase = true)) {
+                                        detectedPerms.addAll(
+                                            ApkBinaryPatcher.detectPermissionsFromHtml(String(bytes, StandardCharsets.UTF_8))
+                                        )
+                                    }
+                                    files.add(
+                                        TemplateFileEntry(
+                                            path = path,
+                                            sizeBytes = fObj.optLong("sizeBytes", bytes.size.toLong()),
+                                            isText = isText,
+                                            bytes = bytes
+                                        )
+                                    )
+                                }
+                                if (files.isNotEmpty()) {
+                                    return@withContext Result.success(
+                                        TemplateBundle(
+                                            id = tplObj.optString("id", templateId),
+                                            name = tplObj.optString("name", appName),
+                                            appName = tplObj.optString("appName", appName),
+                                            packageName = tplObj.optString("packageName", packageName),
+                                            permissions = ApkBinaryPatcher.normalizePermissions(detectedPerms.toList()),
+                                            files = files
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
-                val tplObj = json.optJSONObject("template")
-                    ?: return@withContext Result.failure(IllegalStateException("Malformed template bundle from server."))
-                val filesArr = tplObj.optJSONArray("files")
-                    ?: return@withContext Result.failure(IllegalStateException("Template archive contains no files."))
-                val files = mutableListOf<TemplateFileEntry>()
-                for (i in 0 until filesArr.length()) {
-                    val fObj = filesArr.optJSONObject(i) ?: continue
-                    val path = fObj.optString("path", "").trim()
-                    val b64 = fObj.optString("contentBase64", "")
-                    if (path.isBlank() || b64.isBlank()) continue
-                    val bytes = Base64.decode(b64, Base64.DEFAULT)
-                    files.add(
-                        TemplateFileEntry(
-                            path = path,
-                            sizeBytes = fObj.optLong("sizeBytes", bytes.size.toLong()),
-                            isText = fObj.optBoolean("isText", false),
-                            bytes = bytes
-                        )
-                    )
-                }
-                if (files.isEmpty()) {
-                    return@withContext Result.failure(IllegalStateException("Template bundle was empty."))
-                }
-                Result.success(
-                    TemplateBundle(
-                        id = tplObj.optString("id", templateId),
-                        name = tplObj.optString("name", appName),
-                        appName = tplObj.optString("appName", appName),
-                        packageName = tplObj.optString("packageName", packageName),
-                        permissions = ApkBinaryPatcher.normalizePermissions(
-                            jsonArrayToStrings(tplObj.optJSONArray("permissions"))
-                        ),
-                        files = files
-                    )
-                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(tag, "Remote bundle fallback to offline zip: ${e.javaClass.simpleName}")
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(IllegalStateException(e.localizedMessage ?: "Failed to load template files."))
         }
+        loadBundledTemplateBundle(templateId, appName, packageName)
     }
 
     override suspend fun fetchAppQuotaStatus(deviceId: String): UserAppQuotaStatus? = withContext(Dispatchers.IO) {
@@ -370,7 +544,9 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         inlineHtml: String
     ): AppClaimResult = withContext(Dispatchers.IO) {
         if (!usesServerProxy) {
-            val nowIso = java.time.Instant.now().toString()
+            val nowIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+                .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+                .format(java.util.Date())
             return@withContext AppClaimResult.Success(
                 isRebuild = false,
                 status = UserAppQuotaStatus(
@@ -590,6 +766,8 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         deviceId: String,
         mode: AiChatMode,
         depth: AiResponseDepth,
+        currentHtml: String?,
+        selectedTemplateId: String?,
         onStatusUpdate: (String) -> Unit,
         onProgress: (LiveChatProgress) -> Unit,
         onPartialReply: (partialText: String) -> Unit
@@ -619,6 +797,8 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         )
 
         val effectivePrompt = decoratePromptForMode(cleanPrompt, mode, depth)
+        val cleanHtml = currentHtml?.trim()?.take(32_000)?.ifBlank { null }
+        val cleanTplId = selectedTemplateId?.trim()?.take(80)?.ifBlank { null }
 
         if (usesServerProxy) {
             val proxyResult = callServerBackendWithAutoContinue(
@@ -629,13 +809,15 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 deviceId = deviceId,
                 mode = mode,
                 depth = depth,
+                currentHtml = cleanHtml,
+                selectedTemplateId = cleanTplId,
                 onProgress = emitProgress,
                 onPartialReply = onPartialReply
             )
             if (proxyResult is ChatResult.Success && isUpstreamErrorReply(proxyResult.reply)) {
                 val fallback = tryKeylessFallback(
                     cleanPrompt = cleanPrompt,
-                    effectivePrompt = effectivePrompt,
+                    effectivePrompt = appendEditHtmlFallback(effectivePrompt, cleanHtml),
                     history = history,
                     userId = userId,
                     mode = mode,
@@ -659,7 +841,7 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
 
         return@withContext tryKeylessFallback(
             cleanPrompt = cleanPrompt,
-            effectivePrompt = effectivePrompt,
+            effectivePrompt = appendEditHtmlFallback(effectivePrompt, cleanHtml),
             history = history,
             userId = userId,
             mode = mode,
@@ -667,6 +849,11 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
             onProgress = emitProgress,
             onPartialReply = onPartialReply
         )
+    }
+
+    private fun appendEditHtmlFallback(prompt: String, currentHtml: String?): String {
+        if (currentHtml.isNullOrBlank()) return prompt
+        return "$prompt\n\n[ACTIVE HTML TO EDIT — return complete updated ```html + ```buildx_app JSON]\n```html\n${currentHtml.take(14_000)}\n```"
     }
 
     override suspend fun continueMessage(
@@ -817,6 +1004,8 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         deviceId: String,
         mode: AiChatMode,
         depth: AiResponseDepth,
+        currentHtml: String? = null,
+        selectedTemplateId: String? = null,
         onProgress: (LiveChatProgress) -> Unit,
         onPartialReply: (String) -> Unit
     ): ChatResult {
@@ -827,6 +1016,8 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
             deviceId = deviceId,
             mode = mode,
             depth = depth,
+            currentHtml = currentHtml,
+            selectedTemplateId = selectedTemplateId,
             onProgress = onProgress,
             onPartialReply = onPartialReply
         )
@@ -975,6 +1166,8 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
         depth: AiResponseDepth,
         isContinuation: Boolean = false,
         isAutoContinue: Boolean = false,
+        currentHtml: String? = null,
+        selectedTemplateId: String? = null,
         onProgress: (LiveChatProgress) -> Unit = {},
         onPartialReply: (String) -> Unit = {}
     ): ChatResult {
@@ -1017,6 +1210,8 @@ class KeylessMultiProviderChatRepository : AiChatRepository {
                 )
                 if (isContinuation) put("isContinuation", true)
                 if (isAutoContinue) put("isAutoContinue", true)
+                if (!isContinuation && !currentHtml.isNullOrBlank()) put("currentHtml", currentHtml.take(32_000))
+                if (!isContinuation && !selectedTemplateId.isNullOrBlank()) put("selectedTemplateId", selectedTemplateId.take(80))
             }
             val bodyStr = payload.toString()
 

@@ -254,3 +254,35 @@ sealed interface ChatResult {
         val usedToday: Int? = null
     ) : ChatResult
 }
+
+data class PreviewWorkspaceState(
+    val selectedTab: Int = 0, // 0 = AI Chat, 1 = Live Preview
+    val activeSpec: ParsedBuildxAppSpec? = null,
+    val htmlCode: String? = null,
+    val extraAssets: Map<String, ByteArray> = emptyMap(),
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PreviewWorkspaceState) return false
+        if (selectedTab != other.selectedTab) return false
+        if (activeSpec != other.activeSpec) return false
+        if (htmlCode != other.htmlCode) return false
+        if (isLoading != other.isLoading) return false
+        if (errorMessage != other.errorMessage) return false
+        if (extraAssets.size != other.extraAssets.size) return false
+        return extraAssets.all { (k, v) -> other.extraAssets[k]?.contentEquals(v) == true }
+    }
+
+    override fun hashCode(): Int {
+        var result = selectedTab
+        result = 31 * result + (activeSpec?.hashCode() ?: 0)
+        result = 31 * result + (htmlCode?.hashCode() ?: 0)
+        result = 31 * result + isLoading.hashCode()
+        result = 31 * result + (errorMessage?.hashCode() ?: 0)
+        result = 31 * result + extraAssets.size
+        return result
+    }
+}
+

@@ -278,10 +278,11 @@ object AiChatHelpers {
 
         val hasTemplateMatch = templateMatch != null && templateMatch.matched && templateMatch.templateId.isNotBlank()
         val resolvedTemplateId = jsonTemplateId.ifBlank {
-            if (hasTemplateMatch) templateMatch!!.templateId else ""
+            if (hasTemplateMatch) templateMatch.templateId else ""
         }
         val matchedCatalogTemplate = availableTemplates.firstOrNull {
-            it.id == resolvedTemplateId || (jsonTemplateName.isNotBlank() && it.name.equals(jsonTemplateName, ignoreCase = true))
+            (resolvedTemplateId.isNotBlank() && (it.id.equals(resolvedTemplateId, ignoreCase = true) || it.slug.equals(resolvedTemplateId, ignoreCase = true))) ||
+                (jsonTemplateName.isNotBlank() && (it.name.equals(jsonTemplateName, ignoreCase = true) || it.slug.equals(jsonTemplateName, ignoreCase = true)))
         }
         val finalTemplateId = resolvedTemplateId.ifBlank { matchedCatalogTemplate?.id.orEmpty() }
         val finalTemplateName = jsonTemplateName.ifBlank {
@@ -316,6 +317,7 @@ object AiChatHelpers {
                 addAll(jsonPermissions)
                 if (templateMatch != null) addAll(templateMatch.permissions)
                 if (matchedCatalogTemplate != null) addAll(matchedCatalogTemplate.permissions)
+                addAll(ApkBinaryPatcher.detectPermissionsFromHtml(htmlBlock))
             }
         )
 

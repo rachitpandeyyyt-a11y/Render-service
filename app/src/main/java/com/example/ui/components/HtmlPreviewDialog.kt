@@ -1,15 +1,10 @@
 package com.example.ui.components
 
-import android.annotation.SuppressLint
-import android.graphics.Color as AndroidColor
-import android.webkit.ConsoleMessage
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
@@ -35,9 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,90 +39,34 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.example.data.AiChatHelpers
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.BuildxBlue
+import com.example.ui.theme.BuildxEmerald
+import com.example.ui.theme.BuildxGold
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun HtmlPreviewDialog(
     htmlCode: String,
+    extraAssets: Map<String, ByteArray> = emptyMap(),
+    declaredPermissions: List<String> = emptyList(),
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
-    val preparedHtml = remember(htmlCode) { AiChatHelpers.prepareHtmlForPreview(htmlCode) }
+    val controller = rememberBuildxPreviewController(
+        htmlCode = htmlCode,
+        extraAssets = extraAssets,
+        declaredPermissions = declaredPermissions
+    )
     var mobileViewport by remember { mutableStateOf(false) }
     var copied by remember(htmlCode) { mutableStateOf(false) }
-    var loadProgress by remember { mutableIntStateOf(15) }
-    var reloadNonce by remember { mutableIntStateOf(0) }
-    var jsErrorText by remember(htmlCode) { mutableStateOf<String?>(null) }
-
-    val webView = remember(context) {
-        WebView(context).apply {
-            setBackgroundColor(AndroidColor.WHITE)
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                allowFileAccess = false
-                allowContentAccess = false
-                @Suppress("DEPRECATION")
-                allowFileAccessFromFileURLs = false
-                @Suppress("DEPRECATION")
-                allowUniversalAccessFromFileURLs = false
-                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                useWideViewPort = true
-                loadWithOverviewMode = true
-                builtInZoomControls = true
-                displayZoomControls = false
-            }
-            webChromeClient = object : WebChromeClient() {
-                override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                    loadProgress = newProgress.coerceIn(0, 100)
-                }
-
-                override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                    if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                        val msg = consoleMessage.message().orEmpty().trim()
-                        if (msg.isNotBlank() && !msg.contains("favicon", ignoreCase = true)) {
-                            val lineInfo = if (consoleMessage.lineNumber() > 0) " (line ${consoleMessage.lineNumber()})" else ""
-                            jsErrorText = "$msg$lineInfo".take(180)
-                        }
-                    }
-                    return true
-                }
-            }
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(
-                    view: WebView?,
-                    request: WebResourceRequest?
-                ): Boolean {
-                    val scheme = request?.url?.scheme?.lowercase().orEmpty()
-                    return scheme != "http" && scheme != "https" && scheme != "about" && scheme != "data"
-                }
-            }
-        }
-    }
-
-    DisposableEffect(webView) {
-        onDispose {
-            webView.stopLoading()
-            webView.loadUrl("about:blank")
-            webView.clearHistory()
-            webView.removeAllViews()
-            webView.destroy()
-        }
-    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -200,11 +138,7 @@ fun HtmlPreviewDialog(
                                 )
                             }
                             IconButton(
-                                onClick = {
-                                    loadProgress = 15
-                                    jsErrorText = null
-                                    reloadNonce++
-                                },
+                                onClick = { controller.reload() },
                                 modifier = Modifier.testTag("html_preview_reload_button")
                             ) {
                                 Icon(
@@ -216,7 +150,8 @@ fun HtmlPreviewDialog(
                             }
                             IconButton(
                                 onClick = {
-                                    clipboard.setText(AnnotatedString(htmlCode))
+                                    context.getSystemService(ClipboardManager::class.java)
+                                        ?.setPrimaryClip(ClipData.newPlainText("HTML", htmlCode))
                                     copied = true
                                 },
                                 modifier = Modifier.testTag("html_preview_copy_button")
@@ -243,9 +178,47 @@ fun HtmlPreviewDialog(
                     }
                 }
 
-                if (loadProgress in 1..99) {
+                val runtimePerms = controller.permissionStatuses.filter { it.isRuntime }
+                if (runtimePerms.isNotEmpty()) {
+                    Surface(color = Color(0xFF161B22)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            runtimePerms.forEach { info ->
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (info.isGranted) BuildxEmerald.copy(alpha = 0.2f) else BuildxGold.copy(alpha = 0.2f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (info.isGranted) BuildxEmerald.copy(alpha = 0.5f) else BuildxGold.copy(alpha = 0.6f)
+                                    ),
+                                    onClick = {
+                                        if (!info.isGranted) {
+                                            controller.requestPermissions(listOf(info.permission))
+                                        }
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text(
+                                        text = if (info.isGranted) "${info.shortLabel}: Granted" else "Grant ${info.shortLabel}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (info.isGranted) Color(0xFF6EE7B7) else Color(0xFFFCD34D),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (controller.loadProgress in 1..99) {
                     LinearProgressIndicator(
-                        progress = { loadProgress / 100f },
+                        progress = { controller.loadProgress / 100f },
                         color = BuildxBlue,
                         trackColor = Color(0xFF21262D),
                         modifier = Modifier
@@ -275,29 +248,16 @@ fun HtmlPreviewDialog(
                         color = Color.White
                     ) {
                         AndroidView(
-                            factory = { webView },
-                            update = { view ->
-                                val tagKey = "${preparedHtml.hashCode()}_$reloadNonce"
-                                if (view.tag != tagKey) {
-                                    view.tag = tagKey
-                                    view.loadDataWithBaseURL(
-                                        "https://localhost/",
-                                        preparedHtml,
-                                        "text/html",
-                                        "UTF-8",
-                                        null
-                                    )
-                                }
-                            },
+                            factory = { controller.webView },
+                            update = { controller.loadDocument(htmlCode, extraAssets) },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
                 }
 
-                jsErrorText?.let { err ->
+                controller.jsErrorText?.let { err ->
                     Surface(
                         color = Color(0xFF2D1B12),
-                        border = BorderStroke(1.dp, Color(0xFF7C3AED).copy(alpha = 0f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("html_preview_js_error_bar")
@@ -318,7 +278,7 @@ fun HtmlPreviewDialog(
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(
-                                onClick = { jsErrorText = null },
+                                onClick = { controller.dismissError() },
                                 modifier = Modifier.testTag("html_preview_dismiss_error_button")
                             ) {
                                 Icon(

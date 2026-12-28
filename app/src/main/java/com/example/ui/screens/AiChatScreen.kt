@@ -56,10 +56,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,10 +71,12 @@ import com.example.data.AiResponseDepth
 import com.example.data.ChatMessage
 import com.example.data.LivePhase
 import com.example.data.ParsedBuildxAppSpec
+import com.example.data.PreviewWorkspaceState
 import com.example.ui.BuildxApkBuildState
 import com.example.ui.BuildxChatUiState
 import com.example.ui.components.BuildxCard
 import com.example.ui.components.BuildxIconActionButton
+import com.example.ui.components.BuildxLivePreviewPane
 import com.example.ui.components.BuildxOutlinedPillButton
 import com.example.ui.components.CircleIconButton
 import com.example.ui.components.FileShareHelper
@@ -106,25 +108,37 @@ private val BuilderEmblemBrush = Brush.linearGradient(listOf(BuildxBlue, BuildxI
 @Composable
 fun AiChatScreen(
     chatState: BuildxChatUiState,
+    previewWorkspace: PreviewWorkspaceState,
     apkBuildState: BuildxApkBuildState,
     onBack: () -> Unit,
+    onSelectTab: (Int) -> Unit,
+    onBrowseTemplates: () -> Unit,
     onDraftChange: (String) -> Unit,
     onModeChange: (AiChatMode) -> Unit,
     onDepthChange: (AiResponseDepth) -> Unit,
     onSendPrompt: (String) -> Unit,
+    onCustomizePreviewWithAi: (String) -> Unit,
     onStopGeneration: () -> Unit,
     onContinueMessage: (Long) -> Unit,
     onRegenerateLast: () -> Unit,
     onClearChat: () -> Unit,
     onReportMessage: (snippet: String, reason: String, note: String) -> Unit,
     onPreviewHtml: (String) -> Unit,
-    onBuildApk: (spec: ParsedBuildxAppSpec, appName: String, packageName: String, messageId: Long) -> Unit,
+    onOpenSpecInPreview: (ParsedBuildxAppSpec) -> Unit,
+    onBuildApk: (spec: ParsedBuildxAppSpec, appName: String, packageName: String, messageId: Long?) -> Unit,
     onRebuildExistingApp: () -> Unit,
     onInstallApk: (File) -> Unit,
     onSaveApkToDownloads: () -> Unit,
     onShareApk: (File) -> Unit
 ) {
-    BackHandler(onBack = onBack)
+    val activeTab = previewWorkspace.selectedTab
+    BackHandler {
+        if (activeTab == 1) {
+            onSelectTab(0)
+        } else {
+            onBack()
+        }
+    }
 
     val listState = rememberLazyListState()
     var reportTargetSnippet by remember { mutableStateOf<String?>(null) }
@@ -208,101 +222,197 @@ fun AiChatScreen(
                 )
             }
 
-            // Mode & Depth toggles
+            // Top Studio Tab Switcher: AI Chat | Live Preview
+            val hasPreviewReady = !previewWorkspace.htmlCode.isNullOrBlank() || previewWorkspace.isLoading
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                SegmentedPillRow(
-                    options = AiChatMode.entries.map { it to it.label },
-                    selected = chatState.selectedMode,
-                    onSelect = onModeChange
-                )
-                SegmentedPillRow(
-                    options = AiResponseDepth.entries.map { it to it.label },
-                    selected = chatState.selectedDepth,
-                    onSelect = onDepthChange
-                )
-            }
-
-            if (!chatState.errorMessage.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = softTint(CatRedFg, CatRedBg),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = chatState.errorMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = CatRedFg,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-            }
-
-            // Conversation list or empty studio prompt starters
-            if (chatState.messages.isEmpty()) {
-                EmptyBuilderState(
+                BuilderWorkspaceTabPill(
+                    label = "AI Chat",
+                    selected = activeTab == 0,
+                    showReadyDot = false,
+                    onClick = { onSelectTab(0) },
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
-                    onPickStarter = { starter -> onSendPrompt(starter) }
+                        .testTag("builder_tab_chat")
+                )
+                BuilderWorkspaceTabPill(
+                    label = "Live Preview",
+                    selected = activeTab == 1,
+                    showReadyDot = hasPreviewReady,
+                    onClick = { onSelectTab(1) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("builder_tab_preview")
+                )
+            }
+
+            if (activeTab == 1) {
+                BuildxLivePreviewPane(
+                    workspace = previewWorkspace,
+                    apkBuildState = apkBuildState,
+                    isSendingAi = chatState.isSending,
+                    remainingTokens = chatState.remainingToday,
+                    onSwitchToChat = { onSelectTab(0) },
+                    onBrowseTemplates = onBrowseTemplates,
+                    onCustomizeWithAi = onCustomizePreviewWithAi,
+                    onBuildApk = { spec, appName, pkg ->
+                        onBuildApk(spec, appName, pkg, null)
+                    },
+                    onRebuildExistingApp = onRebuildExistingApp,
+                    onInstallApk = onInstallApk,
+                    onSaveApkToDownloads = onSaveApkToDownloads,
+                    onShareApk = onShareApk,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
                 )
             } else {
-                LazyColumn(
-                    state = listState,
+                // Mode & Depth toggles
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    items(chatState.messages, key = { it.id }) { msg ->
-                        if (msg.isUser) {
-                            UserPromptBubble(message = msg)
-                        } else {
-                            AssistantBuilderMessage(
-                                message = msg,
-                                liveProgress = if (msg.isStreaming) chatState.liveProgress else null,
-                                isLastAssistant = chatState.messages.lastOrNull { !it.isUser }?.id == msg.id,
-                                isSending = chatState.isSending,
-                                apkBuildState = apkBuildState,
-                                onCopy = {},
-                                onContinue = { onContinueMessage(msg.id) },
-                                onRegenerate = onRegenerateLast,
-                                onReport = { reportTargetSnippet = msg.text.take(400) },
-                                onPreviewHtml = onPreviewHtml,
-                                onBuildApk = { appName, pkg ->
-                                    msg.appSpec?.let { spec ->
-                                        onBuildApk(spec, appName, pkg, msg.id)
-                                    }
-                                },
-                                onRebuildExistingApp = onRebuildExistingApp,
-                                onInstallApk = onInstallApk,
-                                onSaveApkToDownloads = onSaveApkToDownloads,
-                                onShareApk = onShareApk
-                            )
+                    SegmentedPillRow(
+                        options = AiChatMode.entries.map { it to it.label },
+                        selected = chatState.selectedMode,
+                        onSelect = onModeChange
+                    )
+                    SegmentedPillRow(
+                        options = AiResponseDepth.entries.map { it to it.label },
+                        selected = chatState.selectedDepth,
+                        onSelect = onDepthChange
+                    )
+                }
+
+                if (!chatState.errorMessage.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = softTint(CatRedFg, CatRedBg),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = chatState.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CatRedFg,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                // Conversation list or empty studio prompt starters
+                if (chatState.messages.isEmpty()) {
+                    EmptyBuilderState(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        onPickStarter = { starter -> onSendPrompt(starter) }
+                    )
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        items(chatState.messages, key = { it.id }) { msg ->
+                            if (msg.isUser) {
+                                UserPromptBubble(message = msg)
+                            } else {
+                                AssistantBuilderMessage(
+                                    message = msg,
+                                    liveProgress = if (msg.isStreaming) chatState.liveProgress else null,
+                                    isLastAssistant = chatState.messages.lastOrNull { !it.isUser }?.id == msg.id,
+                                    isSending = chatState.isSending,
+                                    apkBuildState = apkBuildState,
+                                    onCopy = {},
+                                    onContinue = { onContinueMessage(msg.id) },
+                                    onRegenerate = onRegenerateLast,
+                                    onReport = { reportTargetSnippet = msg.text.take(400) },
+                                    onPreviewHtml = onPreviewHtml,
+                                    onOpenSpecInPreview = onOpenSpecInPreview,
+                                    onBuildApk = { appName, pkg ->
+                                        msg.appSpec?.let { spec ->
+                                            onBuildApk(spec, appName, pkg, msg.id)
+                                        }
+                                    },
+                                    onRebuildExistingApp = onRebuildExistingApp,
+                                    onInstallApk = onInstallApk,
+                                    onSaveApkToDownloads = onSaveApkToDownloads,
+                                    onShareApk = onShareApk
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            // Bottom composer
-            ChatComposerBar(
-                draft = chatState.draftPrompt,
-                placeholder = chatState.selectedMode.placeholder,
-                isSending = chatState.isSending,
-                remainingTokens = chatState.remainingToday,
-                mode = chatState.selectedMode,
-                depth = chatState.selectedDepth,
-                onDraftChange = onDraftChange,
-                onSend = { onSendPrompt(chatState.draftPrompt) },
-                onStop = onStopGeneration
+                // Bottom composer
+                ChatComposerBar(
+                    draft = chatState.draftPrompt,
+                    placeholder = chatState.selectedMode.placeholder,
+                    isSending = chatState.isSending,
+                    remainingTokens = chatState.remainingToday,
+                    mode = chatState.selectedMode,
+                    depth = chatState.selectedDepth,
+                    onDraftChange = onDraftChange,
+                    onSend = { onSendPrompt(chatState.draftPrompt) },
+                    onStop = onStopGeneration
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BuilderWorkspaceTabPill(
+    label: String,
+    selected: Boolean,
+    showReadyDot: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDark = LocalIsDarkTheme.current
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = when {
+            selected -> BuildxBlue
+            isDark -> Color(0xFF161E2E)
+            else -> Color(0xFFE8EEF8)
+        },
+        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        onClick = onClick,
+        modifier = modifier.minimumInteractiveComponentSize()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (showReadyDot) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) Color(0xFF6EE7B7) else BuildxEmerald)
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                ),
+                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
             )
         }
     }
@@ -459,13 +569,13 @@ private fun AssistantBuilderMessage(
     onRegenerate: () -> Unit,
     onReport: () -> Unit,
     onPreviewHtml: (String) -> Unit,
+    onOpenSpecInPreview: (ParsedBuildxAppSpec) -> Unit,
     onBuildApk: (appName: String, packageName: String) -> Unit,
     onRebuildExistingApp: () -> Unit,
     onInstallApk: (File) -> Unit,
     onSaveApkToDownloads: () -> Unit,
     onShareApk: (File) -> Unit
 ) {
-    val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     var copied by remember(message.id) { mutableStateOf(false) }
 
@@ -581,7 +691,7 @@ private fun AssistantBuilderMessage(
                 spec = spec,
                 apkBuildState = apkBuildState,
                 onPreviewHtml = {
-                    spec.inlineHtml?.let(onPreviewHtml)
+                    onOpenSpecInPreview(spec)
                 },
                 onBuildApk = onBuildApk,
                 onRebuildExistingApp = onRebuildExistingApp,
@@ -601,7 +711,8 @@ private fun AssistantBuilderMessage(
                     icon = if (copied) Icons.Rounded.Check else AppIcons.ContentCopy,
                     label = if (copied) "Copied" else "Copy",
                     onClick = {
-                        clipboard.setText(AnnotatedString(message.text))
+                        context.getSystemService(ClipboardManager::class.java)
+                            ?.setPrimaryClip(ClipData.newPlainText("Buildx", message.text))
                         copied = true
                         onCopy()
                     }
@@ -807,7 +918,7 @@ private fun BuildxAppBuilderCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (!spec.inlineHtml.isNullOrBlank()) {
+                if (spec.isReadyToBuild) {
                     BuildxOutlinedPillButton(
                         text = "Preview",
                         leadingIcon = Icons.Rounded.PlayArrow,

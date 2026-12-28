@@ -14,10 +14,14 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.KeyFactory
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 data class Web2ApkResult(
     val file: File,
@@ -50,7 +54,17 @@ object Web2ApkBuilder {
         val cleanName = rawConfig.appName.trim().ifBlank { "Buildx App" }.take(30)
         val cleanPackage = ApkBinaryPatcher.sanitizePackageName(rawConfig.packageName, cleanName)
         val cleanVersion = rawConfig.versionName.trim().ifBlank { "1.0.0" }.take(20)
-        val cleanPerms = ApkBinaryPatcher.normalizePermissions(rawConfig.permissions)
+
+        val trimmedHtml = inlineHtmlContent?.trim()?.takeIf { it.isNotEmpty() }
+        val indexBytesForScan = trimmedHtml?.toByteArray(Charsets.UTF_8)
+            ?: extraAssetFiles.entries.firstOrNull {
+                sanitizeRelativeAssetPath(it.key)?.equals("index.html", ignoreCase = true) == true
+            }?.value
+        val autoPerms = ApkBinaryPatcher.detectPermissionsFromHtml(
+            indexBytesForScan?.toString(Charsets.UTF_8)
+        )
+        val cleanPerms = ApkBinaryPatcher.normalizePermissions(rawConfig.permissions + autoPerms)
+
         val config = rawConfig.copy(
             appName = cleanName,
             url = rawConfig.normalizedUrl(),
@@ -100,38 +114,28 @@ object Web2ApkBuilder {
             stored = true
         )
 
-        onProgress(45, "Embedding HTML bundle & app config...")
+        onProgress(45, "Protecting & embedding HTML bundle...")
         entryMap["assets/web_app_config.json"] = ApkSignerV2.RawZipEntry(
             name = "assets/web_app_config.json",
             bytes = config.toJsonBytes(),
             stored = false
         )
 
-        var hasIndexHtml = false
+        val mergedAssets = LinkedHashMap<String, ByteArray>()
         for ((rawPath, fileBytes) in extraAssetFiles) {
             val cleanRel = sanitizeRelativeAssetPath(rawPath) ?: continue
-            if (cleanRel.equals("index.html", ignoreCase = true)) {
-                hasIndexHtml = true
-            }
-            val assetEntryName = "assets/web2apk/$cleanRel"
-            val keepUncompressed = cleanRel.endsWith(".png", ignoreCase = true) ||
-                cleanRel.endsWith(".jpg", ignoreCase = true) ||
-                cleanRel.endsWith(".jpeg", ignoreCase = true) ||
-                cleanRel.endsWith(".webp", ignoreCase = true) ||
-                cleanRel.endsWith(".mp3", ignoreCase = true) ||
-                cleanRel.endsWith(".wav", ignoreCase = true)
-            entryMap[assetEntryName] = ApkSignerV2.RawZipEntry(
-                name = assetEntryName,
-                bytes = fileBytes,
-                stored = keepUncompressed
-            )
+            mergedAssets[cleanRel] = fileBytes
+        }
+        if (trimmedHtml != null) {
+            mergedAssets["index.html"] = trimmedHtml.toByteArray(Charsets.UTF_8)
         }
 
-        val trimmedHtml = inlineHtmlContent?.trim()
-        if (!trimmedHtml.isNullOrEmpty() && !hasIndexHtml) {
-            entryMap["assets/web2apk/index.html"] = ApkSignerV2.RawZipEntry(
-                name = "assets/web2apk/index.html",
-                bytes = trimmedHtml.toByteArray(Charsets.UTF_8),
+        for ((cleanRel, fileBytes) in mergedAssets) {
+            val assetEntryName = "assets/web2apk/$cleanRel.bxe"
+            val encrypted = encryptVaultBytes(config.packageName, fileBytes)
+            entryMap[assetEntryName] = ApkSignerV2.RawZipEntry(
+                name = assetEntryName,
+                bytes = encrypted,
                 stored = false
             )
         }
@@ -289,5 +293,40 @@ object Web2ApkBuilder {
             baos.write(buf, 0, n)
         }
         return baos.toByteArray()
+    }
+
+    fun encryptVaultBytes(packageName: String, plainBytes: ByteArray): ByteArray {
+        val keyBytes = MessageDigest.getInstance("SHA-256")
+            .digest("buildx-vault-v1:$packageName".toByteArray(Charsets.UTF_8))
+            .copyOf(16)
+        val iv = ByteArray(12)
+        SecureRandom().nextBytes(iv)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+        val encrypted = cipher.doFinal(plainBytes)
+        val out = ByteArray(4 + 12 + encrypted.size)
+        out[0] = 'B'.code.toByte()
+        out[1] = 'X'.code.toByte()
+        out[2] = 'E'.code.toByte()
+        out[3] = '1'.code.toByte()
+        System.arraycopy(iv, 0, out, 4, 12)
+        System.arraycopy(encrypted, 0, out, 16, encrypted.size)
+        return out
+    }
+
+    fun decryptVaultBytes(packageName: String, blob: ByteArray): ByteArray? {
+        if (blob.size < 20) return null
+        if (blob[0] != 'B'.code.toByte() || blob[1] != 'X'.code.toByte() ||
+            blob[2] != 'E'.code.toByte() || blob[3] != '1'.code.toByte()
+        ) {
+            return null
+        }
+        val keyBytes = MessageDigest.getInstance("SHA-256")
+            .digest("buildx-vault-v1:$packageName".toByteArray(Charsets.UTF_8))
+            .copyOf(16)
+        val iv = blob.copyOfRange(4, 16)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+        return cipher.doFinal(blob, 16, blob.size - 16)
     }
 }

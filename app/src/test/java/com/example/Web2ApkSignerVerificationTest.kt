@@ -1,26 +1,48 @@
 package com.example
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import com.example.data.AiChatHelpers
+import com.example.data.KeylessMultiProviderChatRepository
 import com.example.data.TemplateMatchInfo
 import com.example.util.ApkBinaryPatcher
-import com.example.util.ApkSignerV2
+import com.example.util.Web2ApkBuilder
 import com.example.util.WebAppConfig
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.ByteArrayInputStream
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.zip.ZipInputStream
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class Web2ApkSignerVerificationTest {
 
     @Test
-    fun buildsValidAlignedSignedApkWithDynamicPermissionsAndAssets() {
-        val shell = File("src/main/assets/web2apk_shell.apk")
-        assertTrue("web2apk_shell.apk missing at ${shell.absolutePath}", shell.exists())
+    fun buildsValidEncryptedSignedApkWithAutoDetectedPermissionsAndAssets() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val html = """
+            <!DOCTYPE html>
+            <html>
+            <head><title>Camera & Voice Studio</title></head>
+            <body>
+              <video id="cam"></video>
+              <script>
+                navigator.mediaDevices.getUserMedia({ video: true });
+                const sr = new (window.SpeechRecognition || window.webkitSpeechRecognition)();
+                navigator.clipboard.writeText("ok");
+              </script>
+            </body>
+            </html>
+        """.trimIndent()
 
         val config = WebAppConfig(
             appName = "Smart Scanner Pro",
@@ -35,21 +57,30 @@ class Web2ApkSignerVerificationTest {
             splashSubtitle = "Built with Buildx",
             splashDurationMs = 800,
             allowHttp = true,
-            permissions = listOf("CAMERA", "android.permission.record_audio", "CAMERA")
+            permissions = emptyList()
         )
 
-        val entries = LinkedHashMap<String, ApkSignerV2.RawZipEntry>()
-        shell.inputStream().use { fis ->
+        val result = Web2ApkBuilder.buildApk(
+            context = context,
+            rawConfig = config,
+            inlineHtmlContent = html,
+            extraAssetFiles = mapOf(
+                "index.html" to "<html><body>old</body></html>".toByteArray(StandardCharsets.UTF_8),
+                "app.js" to "console.log('Buildx ready');".toByteArray(StandardCharsets.UTF_8)
+            )
+        )
+
+        assertTrue("Built APK should exist and be non-trivial", result.file.exists() && result.sizeBytes > 10_000)
+
+        val entries = LinkedHashMap<String, ByteArray>()
+        result.file.inputStream().use { fis ->
             ZipInputStream(fis).use { zis ->
                 var ze = zis.nextEntry
                 while (ze != null) {
-                    if (!ze.isDirectory && !ze.name.startsWith("META-INF/", ignoreCase = true)) {
+                    if (!ze.isDirectory) {
                         val baos = ByteArrayOutputStream()
                         zis.copyTo(baos)
-                        val keepStored = ze.name == "resources.arsc" ||
-                            ze.name == "classes.dex" ||
-                            ze.name.endsWith(".png", ignoreCase = true)
-                        entries[ze.name] = ApkSignerV2.RawZipEntry(ze.name, baos.toByteArray(), keepStored)
+                        entries[ze.name] = baos.toByteArray()
                     }
                     zis.closeEntry()
                     ze = zis.nextEntry
@@ -57,66 +88,55 @@ class Web2ApkSignerVerificationTest {
             }
         }
 
-        val patchedManifest = ApkBinaryPatcher.patchManifestAxml(
-            entries.getValue("AndroidManifest.xml").bytes,
-            config
-        )
-        entries["AndroidManifest.xml"] = ApkSignerV2.RawZipEntry(
-            "AndroidManifest.xml",
-            patchedManifest,
-            stored = false
-        )
-        entries["resources.arsc"] = ApkSignerV2.RawZipEntry(
-            "resources.arsc",
-            ApkBinaryPatcher.patchResourcesArsc(entries.getValue("resources.arsc").bytes, config.packageName),
-            stored = true
-        )
-        entries["assets/web_app_config.json"] = ApkSignerV2.RawZipEntry(
-            "assets/web_app_config.json",
-            config.toJsonBytes(),
-            stored = false
-        )
-        entries["assets/web2apk/index.html"] = ApkSignerV2.RawZipEntry(
-            "assets/web2apk/index.html",
-            "<!DOCTYPE html><html><head><title>Smart Scanner Pro</title></head><body><h1>Scanner</h1></body></html>"
-                .toByteArray(StandardCharsets.UTF_8),
-            stored = false
-        )
-        entries["assets/web2apk/app.js"] = ApkSignerV2.RawZipEntry(
-            "assets/web2apk/app.js",
-            "console.log('Buildx ready');".toByteArray(StandardCharsets.UTF_8),
-            stored = false
-        )
-
-        val manifestStrings = ApkBinaryPatcher.extractManifestStrings(patchedManifest)
+        val manifestBytes = entries["AndroidManifest.xml"]
+        assertNotNull("AndroidManifest.xml missing", manifestBytes)
+        val manifestStrings = ApkBinaryPatcher.extractManifestStrings(manifestBytes!!)
         assertTrue("Manifest should include package name", "gr.builx.smartscanner" in manifestStrings)
         assertTrue("Manifest should include app name", "Smart Scanner Pro" in manifestStrings)
-        assertTrue("Manifest should inject CAMERA permission", "android.permission.CAMERA" in manifestStrings)
-        assertTrue("Manifest should inject RECORD_AUDIO permission", "android.permission.RECORD_AUDIO" in manifestStrings)
+        assertTrue("Manifest should auto-detect CAMERA permission", "android.permission.CAMERA" in manifestStrings)
+        assertTrue("Manifest should auto-detect RECORD_AUDIO permission", "android.permission.RECORD_AUDIO" in manifestStrings)
 
-        val identity = ApkSignerV2.generateSigningIdentity(config.appName)
-        val signedApk = ApkSignerV2.buildAlignedAndSignedApk(entries.values.toList(), identity)
-        assertTrue("Signed APK should be non-trivial", signedApk.size > 10_000)
+        assertFalse("Plaintext index.html should NOT exist inside APK", "assets/web2apk/index.html" in entries)
+        assertTrue("Encrypted index.html.bxe should exist", "assets/web2apk/index.html.bxe" in entries)
+        assertTrue("Encrypted app.js.bxe should exist", "assets/web2apk/app.js.bxe" in entries)
 
-        val entryNames = HashSet<String>()
-        ZipInputStream(ByteArrayInputStream(signedApk)).use { zis ->
-            var ze = zis.nextEntry
-            while (ze != null) {
-                entryNames.add(ze.name)
-                zis.closeEntry()
-                ze = zis.nextEntry
-            }
-        }
-        assertTrue("Built APK should embed index.html", "assets/web2apk/index.html" in entryNames)
-        assertTrue("Built APK should embed template app.js", "assets/web2apk/app.js" in entryNames)
+        val decryptedHtml = Web2ApkBuilder.decryptVaultBytes(
+            "gr.builx.smartscanner",
+            entries.getValue("assets/web2apk/index.html.bxe")
+        )?.toString(StandardCharsets.UTF_8)
+        assertEquals("Decrypted index.html must match edited inlineHtml (not old bundle)", html, decryptedHtml)
 
-        val outFile = File("/tmp/buildx_web2apk_verify.apk")
-        outFile.writeBytes(signedApk)
-        assertTrue(outFile.exists() && outFile.length() > 10_000)
+        val decryptedJs = Web2ApkBuilder.decryptVaultBytes(
+            "gr.builx.smartscanner",
+            entries.getValue("assets/web2apk/app.js.bxe")
+        )?.toString(StandardCharsets.UTF_8)
+        assertEquals("console.log('Buildx ready');", decryptedJs)
+
+        val verifyCopy = File("/tmp/buildx_web2apk_verify.apk")
+        result.file.copyTo(verifyCopy, overwrite = true)
+        assertTrue(verifyCopy.exists() && verifyCopy.length() > 10_000)
     }
 
     @Test
-    fun parsesBuildxAppSpecFromAiReplyAndTemplateMatch() {
+    fun loadsAll138BundledTemplatesAndExtractsCameraAndSpeechBundles() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = KeylessMultiProviderChatRepository(context)
+        val templates = repo.loadBundledTemplates()
+        assertEquals("Expected all 138 bundled templates", 138, templates.size)
+
+        val camBundle = repo.fetchTemplateBundle("seed-camera", "My Camera", "gr.builx.mycam").getOrNull()
+        assertNotNull("Camera template bundle must resolve offline", camBundle)
+        assertTrue("Camera template must include CAMERA perm", "android.permission.CAMERA" in camBundle!!.permissions)
+        assertTrue("Camera bundle must have non-empty HTML", !camBundle.indexHtmlText().isNullOrBlank())
+
+        val sttBundle = repo.fetchTemplateBundle("seed-speech-to-text", "Voice Notes", "gr.builx.voicenotes").getOrNull()
+        assertNotNull("Speech-to-text template bundle must resolve offline", sttBundle)
+        assertTrue("Speech template must include RECORD_AUDIO perm", "android.permission.RECORD_AUDIO" in sttBundle!!.permissions)
+        assertTrue("Speech bundle must have non-empty HTML", !sttBundle.indexHtmlText().isNullOrBlank())
+    }
+
+    @Test
+    fun parsesBuildxAppSpecFromAiReplyAndAutoDetectsHtmlPermissions() {
         val reply = """
             I checked your templates and matched **Calculator Studio**! Here is your app package config:
             ```buildx_app
@@ -128,6 +148,9 @@ class Web2ApkSignerVerificationTest {
               "permissions": ["VIBRATE"],
               "matchedTemplateId": "tpl_calc_01"
             }
+            ```
+            ```html
+            <!DOCTYPE html><html><body><script>navigator.geolocation.getCurrentPosition(()=>{});</script></body></html>
             ```
         """.trimIndent()
 
@@ -146,5 +169,6 @@ class Web2ApkSignerVerificationTest {
         assertEquals("tpl_calc_01", spec.matchedTemplateId)
         assertTrue("android.permission.VIBRATE" in spec.permissions)
         assertTrue("android.permission.CAMERA" in spec.permissions)
+        assertTrue("android.permission.ACCESS_FINE_LOCATION" in spec.permissions)
     }
 }

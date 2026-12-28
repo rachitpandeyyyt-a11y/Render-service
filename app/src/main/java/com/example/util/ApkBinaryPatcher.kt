@@ -152,6 +152,38 @@ object ApkBinaryPatcher {
         return out.toList()
     }
 
+    fun detectPermissionsFromHtml(html: String?): List<String> {
+        if (html.isNullOrBlank()) return emptyList()
+        val found = LinkedHashSet<String>()
+        val lower = html.lowercase(Locale.US)
+        if (lower.contains("getusermedia") || lower.contains("facingmode") ||
+            (lower.contains("mediadevices") && lower.contains("video"))
+        ) {
+            found.add("android.permission.CAMERA")
+            if (lower.contains("audio:") || lower.contains("audio :")) {
+                found.add("android.permission.RECORD_AUDIO")
+            }
+        }
+        if (lower.contains("speechrecognition") || lower.contains("webkitspeechrecognition") ||
+            lower.contains("mediarecorder") || lower.contains("audio: true") || lower.contains("audio:true")
+        ) {
+            found.add("android.permission.RECORD_AUDIO")
+        }
+        if (lower.contains("navigator.geolocation")) {
+            found.add("android.permission.ACCESS_FINE_LOCATION")
+            found.add("android.permission.ACCESS_COARSE_LOCATION")
+        }
+        if (lower.contains("navigator.vibrate")) {
+            found.add("android.permission.VIBRATE")
+        }
+        if (lower.contains("http://") || lower.contains("https://") || lower.contains("fetch(") ||
+            lower.contains("xmlhttprequest") || lower.contains("websocket")
+        ) {
+            found.add("android.permission.INTERNET")
+        }
+        return found.toList()
+    }
+
     fun sanitizePackageName(raw: String, fallbackSeed: String = "webapp"): String {
         val cleaned = raw.trim().lowercase(Locale.US)
             .replace(Regex("[^a-z0-9._]"), "")

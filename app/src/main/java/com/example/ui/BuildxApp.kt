@@ -34,6 +34,7 @@ fun BuildxApp(vm: BuildxViewModel) {
     val announcementText by vm.announcementText.collectAsStateWithLifecycle()
     val maintenanceMode by vm.maintenanceMode.collectAsStateWithLifecycle()
     val previewHtml by vm.previewHtml.collectAsStateWithLifecycle()
+    val previewWorkspace by vm.previewWorkspace.collectAsStateWithLifecycle()
 
     if (previewHtml != null) {
         HtmlPreviewDialog(
@@ -77,13 +78,18 @@ fun BuildxApp(vm: BuildxViewModel) {
                 onToggleDarkTheme = { vm.toggleDarkTheme() },
                 onRefresh = { vm.refreshAllStudioData() },
                 onOpenAiBuilder = { seedPrompt ->
+                    vm.selectBuilderTab(0)
                     navController.navigate(BuildxRoutes.AI_BUILDER)
                     if (!seedPrompt.isNullOrBlank()) {
                         vm.sendChatMessage(seedPrompt)
                     }
                 },
+                onPreviewTemplate = { template ->
+                    vm.openTemplateInPreview(template, switchToPreviewTab = true)
+                    navController.navigate(BuildxRoutes.AI_BUILDER)
+                },
                 onRebuildSavedApp = { vm.rebuildSavedApp() },
-                onPreviewSavedApp = { html -> vm.openHtmlPreview(html) },
+                onPreviewSavedApp = { builtApp -> vm.previewBuiltApp(builtApp) },
                 onInstallApk = { file -> vm.installApk(file) },
                 onSaveApkToDownloads = {
                     apkBuildState.lastResult?.let { vm.saveApkToDownloads(it) }
@@ -97,18 +103,23 @@ fun BuildxApp(vm: BuildxViewModel) {
         composable(BuildxRoutes.AI_BUILDER) {
             AiChatScreen(
                 chatState = chatState,
+                previewWorkspace = previewWorkspace,
                 apkBuildState = apkBuildState,
                 onBack = { navController.popBackStack() },
+                onSelectTab = { vm.selectBuilderTab(it) },
+                onBrowseTemplates = { navController.popBackStack() },
                 onDraftChange = { vm.setDraftPrompt(it) },
                 onModeChange = { vm.setChatMode(it) },
                 onDepthChange = { vm.setChatDepth(it) },
                 onSendPrompt = { vm.sendChatMessage(it) },
+                onCustomizePreviewWithAi = { vm.sendChatMessage(it, forceEditActiveHtml = true) },
                 onStopGeneration = { vm.stopGeneration() },
                 onContinueMessage = { vm.continueChatMessage(it) },
                 onRegenerateLast = { vm.regenerateLast() },
                 onClearChat = { vm.clearChat() },
                 onReportMessage = { snippet, reason, note -> vm.submitAiReport(snippet, reason, note) },
                 onPreviewHtml = { vm.openHtmlPreview(it) },
+                onOpenSpecInPreview = { spec -> vm.openSpecInPreviewTab(spec, switchToPreviewTab = true) },
                 onBuildApk = { spec, appName, pkg, msgId ->
                     vm.buildApkFromSpec(
                         spec = spec,

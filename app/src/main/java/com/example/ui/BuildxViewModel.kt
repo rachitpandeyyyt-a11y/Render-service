@@ -22,6 +22,7 @@ import com.example.data.KeylessMultiProviderChatRepository
 import com.example.data.LiveChatProgress
 import com.example.data.ParsedBuildxAppSpec
 import com.example.data.PreferencesRepository
+import com.example.data.PreviewWorkspaceState
 import com.example.data.RemoteNotification
 import com.example.data.TemplateBundle
 import com.example.data.TemplateMatchInfo
@@ -84,7 +85,7 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
     private val appContext = application.applicationContext
     private val prefsRepo = PreferencesRepository(appContext)
     private val cloudRepo = UserCloudRepository(appContext)
-    private val aiRepo: AiChatRepository = KeylessMultiProviderChatRepository()
+    private val aiRepo: AiChatRepository = KeylessMultiProviderChatRepository(appContext)
 
     val preferences: StateFlow<UserPreferences> = prefsRepo.preferences
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferences())
@@ -133,13 +134,21 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
     private val _previewHtml = MutableStateFlow<String?>(null)
     val previewHtml: StateFlow<String?> = _previewHtml.asStateFlow()
 
+    private val _previewWorkspace = MutableStateFlow(PreviewWorkspaceState())
+    val previewWorkspace: StateFlow<PreviewWorkspaceState> = _previewWorkspace.asStateFlow()
+
     private var activeChatJob: Job? = null
     private var activeBuildJob: Job? = null
+    private var previewLoadJob: Job? = null
     private var cachedDeviceId: String = ""
     private var serverDailyLimit: Int = 40
     private var serverMaxApps: Int = 1
 
     init {
+        val bundled = aiRepo.loadBundledTemplates()
+        if (bundled.isNotEmpty()) {
+            _templates.value = bundled
+        }
         viewModelScope.launch {
             prefsRepo.preferences.collect { prefs ->
                 _isDarkTheme.value = prefs.darkTheme
@@ -277,7 +286,9 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         val list = aiRepo.fetchTemplates()
-        _templates.value = list
+        if (list.isNotEmpty()) {
+            _templates.value = list
+        }
         _templatesLoading.value = false
         recomputeDisplayedTokens(preferences.value)
     }
@@ -401,18 +412,182 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun sendChatMessage(rawInput: String) {
+    fun selectBuilderTab(tabIndex: Int) {
+        _previewWorkspace.update { it.copy(selectedTab = tabIndex.coerceIn(0, 1)) }
+    }
+
+    fun openTemplateInPreview(template: TemplateSummary, switchToPreviewTab: Boolean = true) {
+        val cleanPkg = ApkBinaryPatcher.sanitizePackageName("", template.name)
+        val initialSpec = ParsedBuildxAppSpec(
+            appName = template.name,
+            packageName = cleanPkg,
+            matchedTemplateId = template.id,
+            matchedTemplateName = template.name,
+            permissions = template.permissions
+        )
+        previewLoadJob?.cancel()
+        _previewWorkspace.update {
+            PreviewWorkspaceState(
+                selectedTab = if (switchToPreviewTab) 1 else it.selectedTab,
+                activeSpec = initialSpec,
+                htmlCode = null,
+                isLoading = true,
+                errorMessage = null
+            )
+        }
+        previewLoadJob = viewModelScope.launch {
+            val res = aiRepo.fetchTemplateBundle(template.id, template.name, cleanPkg)
+            res.fold(
+                onSuccess = { bundle ->
+                    val html = bundle.indexHtmlText().orEmpty()
+                    val perms = ApkBinaryPatcher.normalizePermissions(
+                        template.permissions + bundle.permissions + ApkBinaryPatcher.detectPermissionsFromHtml(html)
+                    )
+                    _previewWorkspace.update { cur ->
+                        cur.copy(
+                            activeSpec = initialSpec.copy(permissions = perms, inlineHtml = html.ifBlank { null }),
+                            htmlCode = html.ifBlank { null },
+                            extraAssets = bundle.toExtraAssetsMap(),
+                            isLoading = false,
+                            errorMessage = if (html.isBlank()) "Template has no index.html." else null
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _previewWorkspace.update { cur ->
+                        cur.copy(
+                            isLoading = false,
+                            errorMessage = err.localizedMessage ?: "Failed to load template preview."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun openSpecInPreviewTab(spec: ParsedBuildxAppSpec, switchToPreviewTab: Boolean = true) {
+        previewLoadJob?.cancel()
+        val inline = spec.inlineHtml?.trim()?.takeIf { it.isNotEmpty() }
+        if (inline != null) {
+            val perms = ApkBinaryPatcher.normalizePermissions(
+                spec.permissions + ApkBinaryPatcher.detectPermissionsFromHtml(inline)
+            )
+            _previewWorkspace.update { cur ->
+                PreviewWorkspaceState(
+                    selectedTab = if (switchToPreviewTab) 1 else cur.selectedTab,
+                    activeSpec = spec.copy(permissions = perms, inlineHtml = inline),
+                    htmlCode = inline,
+                    extraAssets = cur.extraAssets.takeIf { cur.activeSpec?.matchedTemplateId == spec.matchedTemplateId } ?: emptyMap(),
+                    isLoading = false,
+                    errorMessage = null
+                )
+            }
+            return
+        }
+
+        val tplId = spec.matchedTemplateId
+        if (!tplId.isNullOrBlank()) {
+            _previewWorkspace.update { cur ->
+                PreviewWorkspaceState(
+                    selectedTab = if (switchToPreviewTab) 1 else cur.selectedTab,
+                    activeSpec = spec,
+                    htmlCode = null,
+                    isLoading = true,
+                    errorMessage = null
+                )
+            }
+            previewLoadJob = viewModelScope.launch {
+                val res = aiRepo.fetchTemplateBundle(tplId, spec.appName, spec.normalizedPackage())
+                res.fold(
+                    onSuccess = { bundle ->
+                        val html = bundle.indexHtmlText().orEmpty()
+                        val perms = ApkBinaryPatcher.normalizePermissions(
+                            spec.permissions + bundle.permissions + ApkBinaryPatcher.detectPermissionsFromHtml(html)
+                        )
+                        _previewWorkspace.update { cur ->
+                            cur.copy(
+                                activeSpec = spec.copy(permissions = perms, inlineHtml = html.ifBlank { null }),
+                                htmlCode = html.ifBlank { null },
+                                extraAssets = bundle.toExtraAssetsMap(),
+                                isLoading = false,
+                                errorMessage = if (html.isBlank()) "Template has no index.html." else null
+                            )
+                        }
+                    },
+                    onFailure = { err ->
+                        _previewWorkspace.update { cur ->
+                            cur.copy(
+                                isLoading = false,
+                                errorMessage = err.localizedMessage ?: "Failed to load template."
+                            )
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    fun previewBuiltApp(builtApp: BuiltAppRecord) {
+        if (builtApp.html.isNotBlank()) {
+            openHtmlPreview(builtApp.html)
+            return
+        }
+        if (builtApp.templateId.isNotBlank()) {
+            viewModelScope.launch {
+                val res = aiRepo.fetchTemplateBundle(
+                    templateId = builtApp.templateId,
+                    appName = builtApp.appName,
+                    packageName = builtApp.packageName
+                )
+                res.onSuccess { bundle ->
+                    val html = bundle.indexHtmlText().orEmpty()
+                    if (html.isNotBlank()) {
+                        openHtmlPreview(html)
+                    } else {
+                        Toast.makeText(appContext, "No HTML found in saved app.", Toast.LENGTH_SHORT).show()
+                    }
+                }.onFailure {
+                    Toast.makeText(appContext, "Could not load app preview.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun shouldAttachActiveHtml(
+        prompt: String,
+        workspace: PreviewWorkspaceState,
+        forceEdit: Boolean
+    ): Boolean {
+        if (workspace.htmlCode.isNullOrBlank()) return false
+        if (forceEdit) return true
+        if (AiChatHelpers.isFollowUpFixRequest(prompt)) return true
+        val lower = prompt.lowercase()
+        val explicitEditCue = Regex(
+            """\b(this\s+app|current\s+app|current\s+template|this\s+template|above\s+app|edit|customize|customise|redesign|isme|isko|ise|is\s+app|color\s+change|theme\s+change|button\s+add)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        return explicitEditCue.containsMatchIn(lower)
+    }
+
+    fun sendChatMessage(rawInput: String, forceEditActiveHtml: Boolean = false) {
         val clean = rawInput.trim().take(_chatUiState.value.maxPromptChars)
         if (clean.isEmpty() || _chatUiState.value.isSending) return
         val user = _currentUser.value ?: return
 
         val stateSnapshot = _chatUiState.value
-        val estimatedCost = AiChatHelpers.estimateChatTokenCost(clean, stateSnapshot.selectedMode, stateSnapshot.selectedDepth)
+        val workspaceSnapshot = _previewWorkspace.value
+        val attachHtml = shouldAttachActiveHtml(clean, workspaceSnapshot, forceEditActiveHtml)
+        val effectiveMode = if (forceEditActiveHtml) AiChatMode.CODER else stateSnapshot.selectedMode
+        val estimatedCost = AiChatHelpers.estimateChatTokenCost(clean, effectiveMode, stateSnapshot.selectedDepth)
         if (stateSnapshot.remainingToday <= 0) {
             _chatUiState.update {
                 it.copy(errorMessage = "Daily AI token limit reached (${stateSnapshot.dailyLimit} tokens/day). Try again tomorrow.")
             }
             return
+        }
+
+        if (forceEditActiveHtml) {
+            _previewWorkspace.update { it.copy(selectedTab = 0) }
         }
 
         val userMsgId = System.currentTimeMillis()
@@ -428,11 +603,14 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
 
         _chatUiState.update {
             it.copy(
+                selectedMode = effectiveMode,
                 messages = it.messages + userMsg + placeholderAssistant,
                 isSending = true,
                 errorMessage = null,
-                draftPrompt = "",
-                liveProgress = LiveChatProgress(statusText = "Checking templates & preparing Buildx AI...")
+                draftPrompt = if (forceEditActiveHtml) it.draftPrompt else "",
+                liveProgress = LiveChatProgress(
+                    statusText = if (attachHtml) "Customizing app HTML with Buildx AI..." else "Checking templates & preparing Buildx AI..."
+                )
             )
         }
 
@@ -444,8 +622,10 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
                 history = historyBefore,
                 userId = user.uid,
                 deviceId = deviceId,
-                mode = stateSnapshot.selectedMode,
+                mode = effectiveMode,
                 depth = stateSnapshot.selectedDepth,
+                currentHtml = if (attachHtml) workspaceSnapshot.htmlCode else null,
+                selectedTemplateId = if (attachHtml) workspaceSnapshot.activeSpec?.matchedTemplateId else null,
                 onStatusUpdate = { status ->
                     _chatUiState.update { st ->
                         st.copy(liveProgress = st.liveProgress.copy(statusText = status))
@@ -536,6 +716,9 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
                 val dateKey = PreferencesRepository.utcDateKeyFor(result.serverEpochMs ?: System.currentTimeMillis())
                 if (result.usedToday != null) {
                     prefsRepo.syncProxyChatUsage(dateKey, result.usedToday)
+                }
+                if (parsedSpec != null && parsedSpec.isReadyToBuild) {
+                    openSpecInPreviewTab(parsedSpec, switchToPreviewTab = false)
                 }
                 _chatUiState.update { st ->
                     val newLimit = result.dailyLimit ?: st.dailyLimit
@@ -679,10 +862,10 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
 
-            // Step 2: Fetch template zip files from Render if template-backed
+            // Step 2: Fetch template zip files from Render or bundled 138-template archive if template-backed
             if (effectiveSpec.isTemplateBacked && !effectiveSpec.matchedTemplateId.isNullOrBlank()) {
                 _apkBuildState.update {
-                    it.copy(progressPercent = 18, progressLabel = "Downloading ${effectiveSpec.matchedTemplateName ?: "template"} files...")
+                    it.copy(progressPercent = 18, progressLabel = "Loading ${effectiveSpec.matchedTemplateName ?: "template"} files...")
                 }
                 val bundleRes = aiRepo.fetchTemplateBundle(
                     templateId = effectiveSpec.matchedTemplateId,
@@ -705,6 +888,12 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
                     )
                     return@launch
                 }
+            }
+
+            if (htmlForClaim.isNotBlank()) {
+                mergedPermissions = ApkBinaryPatcher.normalizePermissions(
+                    mergedPermissions + ApkBinaryPatcher.detectPermissionsFromHtml(htmlForClaim)
+                )
             }
 
             if (extraAssets.isEmpty() && htmlForClaim.isBlank()) {

@@ -37,7 +37,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -275,7 +276,6 @@ private fun MarkdownCodeCard(
     language: String,
     code: String
 ) {
-    val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     var copied by remember(code) { mutableStateOf(false) }
     var showHtmlPreview by remember(code) { mutableStateOf(false) }
@@ -380,7 +380,8 @@ private fun MarkdownCodeCard(
                         shape = RoundedCornerShape(50),
                         color = if (copied) Color(0xFF193C2B) else Color(0xFF1E293B),
                         onClick = {
-                            clipboard.setText(AnnotatedString(code))
+                            context.getSystemService(ClipboardManager::class.java)
+                                ?.setPrimaryClip(ClipData.newPlainText("Code", code))
                             copied = true
                         },
                         modifier = Modifier.minimumInteractiveComponentSize()
