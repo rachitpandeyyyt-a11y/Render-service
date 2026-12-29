@@ -240,7 +240,7 @@ fun RewardsDialog(
                                                 modifier = Modifier.size(14.dp)
                                             )
                                             Text(
-                                                text = summary.offerLabel.ifBlank { "Free Unlimited until Jan 1" },
+                                                text = summary.offerLabel.ifBlank { "Free Unlimited until Feb 27" },
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                 color = Color.White
                                             )

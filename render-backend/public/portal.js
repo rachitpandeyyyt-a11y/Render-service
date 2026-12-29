@@ -98,7 +98,7 @@
     const modelCount = Array.isArray(webConfig.models) ? webConfig.models.length : 3;
     if ($("statModels")) $("statModels").textContent = String(modelCount);
     if ($("statVoices")) $("statVoices").textContent = String(webConfig.onlineVoicesCount ?? 8);
-    if ($("statVersion")) $("statVersion").textContent = `v${webConfig.appVersion || "2.2.0"}`;
+    if ($("statVersion")) $("statVersion").textContent = `v${webConfig.appVersion || "1"}`;
 
     const supportUrl = webConfig.supportBotUrl || "https://t.me/STHelpDeskBot";
     ["navSupportLink", "heroSupportLink", "cardSupportLink", "footerSupport"].forEach((id) => {

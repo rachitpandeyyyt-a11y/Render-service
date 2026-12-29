@@ -56,7 +56,7 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
     private val ttsBaseUrl = BuildConfig.CHAT_PROXY_URL.trimEnd('/')
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val ttsClient by lazy(LazyThreadSafetyMode.NONE) {
-        SharedHttpClient.withTimeouts(connectSec = 10, readSec = 25, writeSec = 10)
+        SharedHttpClient.withTimeouts(connectSec = 15, readSec = 35, writeSec = 10)
     }
 
     private var mediaPlayer: MediaPlayer? = null
@@ -296,8 +296,8 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
     }
 
     /**
-     * Plays speech using the online neural MP3 voice endpoint (/api/tts on Render backend).
-     * Automatically falls back to StreamElements/device TTS only if unreachable.
+     * Plays speech using the online HD neural voice endpoint (/api/tts).
+     * Automatically falls back to on-device TTS only if the server is unreachable.
      */
     fun speak(
         rawText: String,
@@ -336,52 +336,30 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
     }
 
     private fun fetchOnlineVoiceMp3(text: String, option: NovaVoiceOption): File? {
-        // 1. Primary: Ai Api Hub Render backend (/api/tts) — zero client key, Polly + gTTS fallback
-        val fromBackend = runCatching {
-            val payload = JSONObject()
-                .put("text", text)
-                .put("voice", option.id)
-            val req = Request.Builder()
-                .url("$ttsBaseUrl/api/tts")
-                .header("Accept", "audio/mpeg")
-                .post(payload.toString().toRequestBody(jsonMedia))
-                .build()
-            ttsClient.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@use null
-                val bytes = res.body?.bytes() ?: return@use null
-                if (bytes.size < 250) return@use null
-                writeTempMp3(bytes)
+        // Primary: Ai Api Hub HD Neural voice endpoint (/api/tts) with 1 retry for cold starts
+        for (attempt in 1..2) {
+            val fromBackend = runCatching {
+                val payload = JSONObject()
+                    .put("text", text)
+                    .put("voice", option.id)
+                val req = Request.Builder()
+                    .url("$ttsBaseUrl/api/tts")
+                    .header("Accept", "audio/mpeg")
+                    .post(payload.toString().toRequestBody(jsonMedia))
+                    .build()
+                ttsClient.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) return@use null
+                    val bytes = res.body?.bytes() ?: return@use null
+                    if (bytes.size < 250) return@use null
+                    writeTempMp3(bytes)
+                }
+            }.getOrNull()
+            if (fromBackend != null) return fromBackend
+            if (attempt == 1) {
+                runCatching { Thread.sleep(400L) }
             }
-        }.getOrNull()
-        if (fromBackend != null) return fromBackend
-
-        // 2. Direct online StreamElements Polly fallback (works even before Render redeploy!)
-        val pollyVoice = when (option.id) {
-            "aditi" -> "Aditi"
-            "raveena" -> "Raveena"
-            "joanna" -> "Joanna"
-            "matthew" -> "Matthew"
-            "amy" -> "Amy"
-            "brian" -> "Brian"
-            else -> if (option.localeTag.startsWith("hi", true)) "Aditi" else "Raveena"
         }
-        val shortText = text.take(260)
-        return runCatching {
-            val encodedText = java.net.URLEncoder.encode(shortText, "UTF-8")
-            val url = "https://api.streamelements.com/kappa/v2/speech?voice=$pollyVoice&text=$encodedText"
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) Chrome/126.0 Mobile Safari/537.36")
-                .header("Accept", "audio/mpeg")
-                .get()
-                .build()
-            ttsClient.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@use null
-                val bytes = res.body?.bytes() ?: return@use null
-                if (bytes.size < 250) return@use null
-                writeTempMp3(bytes)
-            }
-        }.getOrNull()
+        return null
     }
 
     private fun writeTempMp3(bytes: ByteArray): File {
@@ -398,7 +376,7 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
             val mp = MediaPlayer().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
@@ -529,27 +507,27 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
             ),
             NovaVoiceOption(
                 id = "raveena",
-                label = "Raveena • Indian English",
-                subtitle = "Warm, crisp Indian English online voice",
+                label = "Raveena • Indian HD",
+                subtitle = "Warm, crisp Indian English neural voice",
                 localeTag = "en-IN",
                 isOnline = true,
                 genderTag = "Female"
             ),
             NovaVoiceOption(
                 id = "hindi-hd",
-                label = "Aarohi HD • Hindi",
-                subtitle = "Smooth online Hindi neural pronunciation",
+                label = "Madhur HD • Hindi Male",
+                subtitle = "Rich, natural Hindi male neural voice",
                 localeTag = "hi-IN",
                 isOnline = true,
-                genderTag = "Female"
+                genderTag = "Male"
             ),
             NovaVoiceOption(
                 id = "en-in-hd",
-                label = "Ananya HD • India",
-                subtitle = "Clear online Indian English narrator",
+                label = "Prabhat HD • Indian Male",
+                subtitle = "Clear Indian English male narrator",
                 localeTag = "en-IN",
                 isOnline = true,
-                genderTag = "Female"
+                genderTag = "Male"
             ),
             NovaVoiceOption(
                 id = "joanna",

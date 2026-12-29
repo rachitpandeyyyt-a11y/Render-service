@@ -393,7 +393,7 @@ fun ApiHubTabScreen(
                 HubActionPill(
                     icon = AppIcons.SaveAlt,
                     label = "Get APK",
-                    subLabel = "v2.2.0",
+                    subLabel = "v1",
                     accent = HubViolet,
                     onClick = { openExternal(downloadUrl) },
                     modifier = Modifier

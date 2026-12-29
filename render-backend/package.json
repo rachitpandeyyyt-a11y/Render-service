@@ -1,8 +1,8 @@
 {
   "name": "ai-api-hub-backend",
-  "version": "2.2.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "Ai Api Hub backend: ai-api-hub chat, ai-api-hub-image generator with auto watermark cropper, ai-api-hub-voice neural TTS, OpenAI-compatible API keys, rewards & hosted web portal",
+  "description": "Ai Api Hub backend: ai-api-hub chat, ai-api-hub-image generator with auto watermark cropper, ai-api-hub-voice neural HD TTS, OpenAI-compatible API keys, rewards & hosted web portal",
   "main": "server.js",
   "engines": {
     "node": ">=20.0.0"
@@ -16,6 +16,7 @@
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "helmet": "^8.0.0",
-    "jimp": "^0.22.12"
+    "jimp": "^0.22.12",
+    "msedge-tts": "^2.1.1"
   }
 }

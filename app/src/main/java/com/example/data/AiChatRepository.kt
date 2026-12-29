@@ -151,8 +151,8 @@ class KeylessMultiProviderChatRepository(
                     latestNotificationId = latestNotifId,
                     serverEpochMs = serverEpoch,
                     offerActive = json.optBoolean("offerActive", false),
-                    offerLabel = json.optString("offerLabel", "Free Unlimited until Jan 1"),
-                    offerEndsAt = json.optString("offerEndsAt", "2027-01-01T23:59:59.000Z"),
+                    offerLabel = json.optString("offerLabel", "Free Unlimited until Feb 27"),
+                    offerEndsAt = json.optString("offerEndsAt", "2027-02-27T23:59:59.000Z"),
                     telegramGroupUrl = json.optString("telegramGroupUrl", "https://t.me/+nD1tEjd_cio1NTI1"),
                     telegramChannelUrl = json.optString("telegramChannelUrl", "https://t.me/AIAPIHUB_Official"),
                     telegramGroupBonus = json.optInt("telegramGroupBonus", 150),
@@ -246,7 +246,7 @@ class KeylessMultiProviderChatRepository(
                     unlimited = unlimited,
                     tokenBalance = tokenBalance,
                     offerActive = json.optBoolean("offerActive", false),
-                    offerLabel = json.optString("offerLabel", "Free Unlimited until Jan 1"),
+                    offerLabel = json.optString("offerLabel", "Free Unlimited until Feb 27"),
                     offerEndsAt = json.optString("offerEndsAt", "")
                 )
             }

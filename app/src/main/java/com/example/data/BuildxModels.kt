@@ -74,8 +74,8 @@ data class RemoteChatConfig(
     val latestNotificationId: String = "",
     val serverEpochMs: Long? = null,
     val offerActive: Boolean = false,
-    val offerLabel: String = "Free Unlimited until Jan 1",
-    val offerEndsAt: String = "2027-01-01T23:59:59.000Z",
+    val offerLabel: String = "Free Unlimited until Feb 27",
+    val offerEndsAt: String = "2027-02-27T23:59:59.000Z",
     val telegramGroupUrl: String = "https://t.me/+nD1tEjd_cio1NTI1",
     val telegramChannelUrl: String = "https://t.me/AIAPIHUB_Official",
     val telegramGroupBonus: Int = 150,
@@ -85,8 +85,8 @@ data class RemoteChatConfig(
 
 data class RewardsSummary(
     val offerActive: Boolean = false,
-    val offerLabel: String = "Free Unlimited until Jan 1",
-    val offerEndsAt: String = "2027-01-01T23:59:59.000Z",
+    val offerLabel: String = "Free Unlimited until Feb 27",
+    val offerEndsAt: String = "2027-02-27T23:59:59.000Z",
     val dailyLimit: Int = 500,
     val usedToday: Int = 0,
     val tokenBalance: Int = 0,

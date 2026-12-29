@@ -170,8 +170,8 @@
       $("offerStatusBadge").textContent = offer.offerActive ? "LIVE: Free Unlimited" : "Offer Inactive";
     }
     if ($("offerEnabledInput")) $("offerEnabledInput").checked = cfg.offerEnabled !== false;
-    if ($("offerLabelInput")) $("offerLabelInput").value = cfg.offerLabel || "Free Unlimited until Jan 1";
-    if ($("offerEndsAtInput")) $("offerEndsAtInput").value = cfg.offerEndsAt || "2027-01-01T23:59:59.000Z";
+    if ($("offerLabelInput")) $("offerLabelInput").value = cfg.offerLabel || "Free Unlimited until Feb 27";
+    if ($("offerEndsAtInput")) $("offerEndsAtInput").value = cfg.offerEndsAt || "2027-02-27T23:59:59.000Z";
 
     $("dailyLimitInput").value = cfg.dailyLimit ?? 500;
     $("maxCharsInput").value = cfg.maxPromptChars ?? 4000;
@@ -185,7 +185,7 @@
     if ($("tgChannelBonusInput")) $("tgChannelBonusInput").value = cfg.telegramChannelBonus ?? 150;
     if ($("supportBotUrlInput")) $("supportBotUrlInput").value = cfg.supportBotUrl || "https://t.me/STHelpDeskBot";
     if ($("apkDownloadUrlInput")) $("apkDownloadUrlInput").value = cfg.apkDownloadUrl || "";
-    if ($("appVersionInput")) $("appVersionInput").value = cfg.appVersion || "2.1.0";
+    if ($("appVersionInput")) $("appVersionInput").value = cfg.appVersion || "1";
     if ($("maxAppsInput")) $("maxAppsInput").value = cfg.maxAppsPerUser ?? s.maxAppsPerUser ?? 5;
     $("maintenanceInput").checked = Boolean(cfg.maintenanceMode);
     if ($("oneAccountPerDeviceInput")) $("oneAccountPerDeviceInput").checked = cfg.enforceOneAccountPerDevice !== false;

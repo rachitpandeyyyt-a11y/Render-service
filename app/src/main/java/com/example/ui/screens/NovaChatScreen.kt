@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -52,6 +53,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -102,6 +104,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -189,6 +192,7 @@ fun NovaChatScreen(
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val listState = rememberLazyListState()
+    val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     var showNotificationsDialog by remember { mutableStateOf(false) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
@@ -383,10 +387,10 @@ fun NovaChatScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
                     .imePadding()
-                    .then(if (applyBottomNavPadding) Modifier.navigationBarsPadding() else Modifier)
+                    .then(if (applyBottomNavPadding && !imeOpen) Modifier.navigationBarsPadding() else Modifier)
             ) {
-                // Glowing Free Unlimited Offer Banner
-                AnimatedVisibility(visible = chatState.offerActive) {
+                // Glowing Free Unlimited Offer Banner (auto-hidden when keyboard is open)
+                AnimatedVisibility(visible = chatState.offerActive && !imeOpen) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -398,7 +402,7 @@ fun NovaChatScreen(
                                 )
                             )
                             .clickable { onOpenRewards() }
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -412,7 +416,7 @@ fun NovaChatScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "${chatState.offerLabel.ifBlank { "Free Unlimited until Jan 1" }} • Chat, Image & API",
+                                text = "${chatState.offerLabel.ifBlank { "Free Unlimited until Feb 27" }} • Chat, Image & API",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = Color.White,
                                 maxLines = 1,
@@ -432,10 +436,10 @@ fun NovaChatScreen(
                 HubModelSwitcher(
                     selectedModel = chatState.selectedModel,
                     onSelectModel = onSelectModel,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = if (imeOpen) 2.dp else 4.dp)
                 )
 
-                AnimatedVisibility(visible = announcementText.isNotBlank()) {
+                AnimatedVisibility(visible = announcementText.isNotBlank() && !imeOpen) {
                     Surface(
                         color = softTint(HubEmerald, BuildxBlueSoft),
                         modifier = Modifier
@@ -447,6 +451,8 @@ fun NovaChatScreen(
                             text = announcementText,
                             style = MaterialTheme.typography.bodySmall,
                             color = HubEmerald,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                         )
                     }
@@ -482,11 +488,12 @@ fun NovaChatScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    contentAlignment = Alignment.TopCenter
+                    contentAlignment = if (chatState.messages.isEmpty()) Alignment.Center else Alignment.TopCenter
                 ) {
                     if (chatState.messages.isEmpty()) {
                         HubEmptyState(
                             selectedModel = chatState.selectedModel,
+                            isKeyboardOpen = imeOpen,
                             onPickStarter = { starter -> onSendPrompt(starter) },
                             onStartVoice = { requestMicAndRun(PendingMicAction.VOICE_OVERLAY) },
                             onOpenRewards = onOpenRewards,
@@ -668,7 +675,7 @@ private fun HubTopBar(
                 }
                 Text(
                     text = if (offerActive) {
-                        if (tokenBalance > 0) "Free Offer ON • $tokenBalance wallet tok" else "Free Offer ON • All models open"
+                        if (tokenBalance > 0) "$tokenBalance wallet tokens" else "All models unlocked"
                     } else {
                         "$remainingToday left • $dailyLimit/day + $tokenBalance wallet"
                     },
@@ -678,6 +685,8 @@ private fun HubTopBar(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+
+            Spacer(Modifier.width(6.dp))
 
             Surface(
                 shape = RoundedCornerShape(50),
@@ -792,12 +801,36 @@ private fun HubModelSwitcher(
 @Composable
 private fun HubEmptyState(
     selectedModel: HubModel,
+    isKeyboardOpen: Boolean,
     onPickStarter: (String) -> Unit,
     onStartVoice: () -> Unit,
     onOpenRewards: () -> Unit,
     onOpenApiHub: () -> Unit
 ) {
     val isImage = selectedModel == HubModel.IMAGE
+    if (isKeyboardOpen) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = if (isImage) AppIcons.Image else AppIcons.AutoAwesome,
+                contentDescription = null,
+                tint = (if (isImage) HubViolet else HubEmerald).copy(alpha = 0.85f),
+                modifier = Modifier.size(26.dp)
+            )
+            Text(
+                text = if (isImage) "Describe your watermark-free image below" else "Ask ai-api-hub anything below",
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+        return
+    }
     val starters = remember(selectedModel) {
         if (isImage) {
             listOf(
@@ -819,7 +852,8 @@ private fun HubEmptyState(
         modifier = Modifier
             .fillMaxSize()
             .widthIn(max = 540.dp)
-            .padding(horizontal = 22.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 22.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -1243,14 +1277,14 @@ private fun HubComposerBar(
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 760.dp)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // Utility row: Voice Picker + Depth (chat) OR Aspect Ratio (image)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 2.dp, vertical = 4.dp),
+                .padding(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -1379,13 +1413,16 @@ private fun HubComposerBar(
                 ) {
                     Text(
                         text = when {
-                            chatState.offerActive -> "Unlimited Offer ON • ${chatState.selectedModel.label}"
-                            isImage -> "ai-api-hub-image • ${chatState.selectedImageAspect}"
-                            estCost > 0 -> "~$estCost tok • ${chatState.remainingToday} left"
-                            else -> "${chatState.remainingToday} left • ${chatState.tokenBalance} wallet"
+                            isImage -> "ai-api-hub-image · ${chatState.selectedImageAspect}"
+                            chatState.offerActive -> "${chatState.selectedModel.label} · ${chatState.selectedDepth.label}"
+                            estCost > 0 -> "~$estCost tok · ${chatState.remainingToday} left"
+                            else -> "${chatState.remainingToday} left · ${chatState.tokenBalance} wallet"
                         },
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                        color = if (chatState.offerActive) HubEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = if (chatState.offerActive && !isImage) HubEmerald.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)
                     )
 
                     Row(verticalAlignment = Alignment.CenterVertically) {

@@ -145,7 +145,7 @@ class DeveloperApiRepository {
                     todayTotalRequests = todaySum,
                     monthTotalRequests = monthSum,
                     offerActive = root.optBoolean("offerActive", false),
-                    offerLabel = root.optString("offerLabel", "Free Unlimited until Jan 1"),
+                    offerLabel = root.optString("offerLabel", "Free Unlimited until Feb 27"),
                     offerEndsAt = root.optString("offerEndsAt", ""),
                     keys = keys
                 )

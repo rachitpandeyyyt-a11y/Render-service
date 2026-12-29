@@ -61,8 +61,8 @@ data class NovaChatUiState(
     val tokenBalance: Int = 0,
     val remainingToday: Int = 500,
     val offerActive: Boolean = false,
-    val offerLabel: String = "Free Unlimited until Jan 1",
-    val offerEndsAt: String = "2027-01-01T23:59:59.000Z",
+    val offerLabel: String = "Free Unlimited until Feb 27",
+    val offerEndsAt: String = "2027-02-27T23:59:59.000Z",
     val maxPromptChars: Int = 4000,
     val draftPrompt: String = ""
 )
@@ -294,6 +294,9 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
             prefsRepo.bindDeviceAccount(user.uid, maskEmailForDisplay(user.email))
             user.displayName?.takeIf { it.isNotBlank() }?.let { prefsRepo.setDisplayName(it) }
             cloudRepo.ensureUserDocument(user, PreferencesRepository.utcDateKeyFor(System.currentTimeMillis()))
+            rewardsRepo.loadCachedSummary(user.uid)?.let { cached ->
+                applyRewardsSummary(cached, null)
+            }
             _isVerifyingDevice.value = false
             syncChatQuotaStatus(deviceId)
             loadRewards()

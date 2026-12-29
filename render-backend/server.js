@@ -19,6 +19,13 @@ try {
   JimpLib = null;
 }
 
+let EdgeTtsLib = null;
+try {
+  EdgeTtsLib = require("msedge-tts");
+} catch {
+  EdgeTtsLib = null;
+}
+
 const PORT = Number(process.env.PORT) || 10000;
 const FIREBASE_PROJECT_ID = (process.env.FIREBASE_PROJECT_ID || "").trim();
 const ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || "").trim();
@@ -66,13 +73,13 @@ const DEFAULT_API_KEY_MONTHLY_LIMIT = 10000;
 const DEFAULT_MAX_API_KEYS_PER_USER = 10;
 const MAX_API_KEY_EXPIRY_DAYS = 730; // Max 2 years
 const DEFAULT_DAILY_TOKENS = 500;
-const DEFAULT_OFFER_LABEL = "Free Unlimited until Jan 1";
-const DEFAULT_OFFER_ENDS_AT = "2027-01-01T23:59:59.000Z";
+const DEFAULT_OFFER_LABEL = "Free Unlimited until Feb 27";
+const DEFAULT_OFFER_ENDS_AT = "2027-02-27T23:59:59.000Z";
 const DEFAULT_INVITE_BONUS_TOKENS = 500;
 const DEFAULT_TELEGRAM_GROUP_URL = "https://t.me/+nD1tEjd_cio1NTI1";
 const DEFAULT_TELEGRAM_CHANNEL_URL = "https://t.me/AIAPIHUB_Official";
 const DEFAULT_SUPPORT_BOT_URL = "https://t.me/STHelpDeskBot";
-const DEFAULT_APP_VERSION = "2.2.0";
+const DEFAULT_APP_VERSION = "1";
 const DEFAULT_APK_DOWNLOAD_URL = (process.env.APK_DOWNLOAD_URL || "").trim();
 const DEFAULT_PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || process.env.RENDER_EXTERNAL_URL || "https://render-service-dzbh.onrender.com").trim().replace(/\/+$/, "");
 const DEFAULT_TELEGRAM_GROUP_BONUS = 150;
@@ -639,6 +646,23 @@ function normalizeLoadedStore(parsed) {
       mergedSettings.busyMessage = DEFAULT_BUSY_MESSAGE;
     }
   }
+  if (Number(safeParsed.version || 0) < 18) {
+    const oldEnds = String(mergedSettings.offerEndsAt || "");
+    const oldLabel = String(mergedSettings.offerLabel || "");
+    if (!oldEnds || oldEnds.startsWith("2027-01-01") || oldEnds.startsWith("2026-01-01")) {
+      mergedSettings.offerEndsAt = DEFAULT_OFFER_ENDS_AT;
+      mergedSettings.offerEnabled = true;
+    }
+    if (!oldLabel || /jan\s*1/i.test(oldLabel)) {
+      mergedSettings.offerLabel = DEFAULT_OFFER_LABEL;
+    }
+  }
+  if (Number(safeParsed.version || 0) < 19) {
+    const oldVer = String(mergedSettings.appVersion || "").trim();
+    if (!oldVer || /^2\./.test(oldVer)) {
+      mergedSettings.appVersion = DEFAULT_APP_VERSION;
+    }
+  }
   mergedSettings.dailyLimit = Math.max(1, Math.min(100000, Number(mergedSettings.dailyLimit) || DEFAULT_DAILY_TOKENS));
   mergedSettings.apiKeyDailyLimit = Math.max(10, Math.min(100000, Number(mergedSettings.apiKeyDailyLimit) || DEFAULT_API_KEY_DAILY_LIMIT));
   mergedSettings.apiKeyMonthlyLimit = Math.max(0, Math.min(1000000, Number(mergedSettings.apiKeyMonthlyLimit) || DEFAULT_API_KEY_MONTHLY_LIMIT));
@@ -655,7 +679,7 @@ function normalizeLoadedStore(parsed) {
   mergedSettings.apkDownloadUrl = String(mergedSettings.apkDownloadUrl || DEFAULT_APK_DOWNLOAD_URL).trim();
   mergedSettings.appVersion = String(mergedSettings.appVersion || DEFAULT_APP_VERSION).trim().slice(0, 24);
   return {
-    version: 17,
+    version: 19,
     settings: mergedSettings,
     providers,
     userApiKeys: Array.isArray(safeParsed.userApiKeys) ? safeParsed.userApiKeys.slice(0, MAX_USER_API_KEYS_TOTAL) : [],
@@ -867,7 +891,22 @@ function mergeEnvProviders() {
 let saveTimer = null;
 function saveStoreImmediate(data) {
   saveLocalFile(data);
-  scheduleRemoteSave(150);
+  scheduleRemoteSave(100);
+}
+
+async function saveStoreImmediateAsync(data) {
+  try {
+    saveLocalFile(data);
+  } catch (err) {
+    console.error("Local save failed:", err.message);
+  }
+  if (HAS_UPSTASH_REDIS && remoteSyncReady) {
+    try {
+      await flushRemoteSave();
+    } catch {
+      // flushRemoteSave already logs and records lastRemoteError
+    }
+  }
 }
 
 function scheduleSave() {
@@ -2577,6 +2616,11 @@ function getOrCreateUser(authUser) {
     existing.lastSeenAt = new Date().toISOString();
     return existing;
   }
+  // Preserve rewards/claims/balance if the same verified Google email re-authenticated with a new UID
+  const normEmail = String(authUser.email || "").trim().toLowerCase();
+  const prevByEmail = normEmail
+    ? Object.values(store.users).find((u) => u && String(u.email || "").trim().toLowerCase() === normEmail)
+    : null;
   const userIds = Object.keys(store.users);
   if (userIds.length >= MAX_USERS) {
     // Prune oldest inactive record to stay bounded on free tier
@@ -2588,28 +2632,31 @@ function getOrCreateUser(authUser) {
   const created = {
     uid: authUser.uid,
     email: authUser.email || "",
-    name: authUser.name || "",
-    chatDateKey: utcDateKey(),
-    chatCountToday: 0,
-    totalMessages: 0,
-    tokenBalance: 0,
-    inviteCode: generateUniqueInviteCode(authUser.uid),
-    referredByCode: "",
-    referralCount: 0,
-    claimedTelegramGroup: false,
-    claimedTelegramChannel: false,
-    redeemedCodes: [],
-    imgDateKey: utcDateKey(),
-    imgCountToday: 0,
-    imgTotalCount: 0,
-    appsBuiltCount: 0,
-    builtApp: null,
-    builtApps: [],
-    banned: false,
-    createdAt: new Date().toISOString(),
+    name: authUser.name || prevByEmail?.name || "",
+    chatDateKey: prevByEmail?.chatDateKey || utcDateKey(),
+    chatCountToday: Number(prevByEmail?.chatCountToday) || 0,
+    totalMessages: Number(prevByEmail?.totalMessages) || 0,
+    tokenBalance: Math.max(0, Number(prevByEmail?.tokenBalance) || 0),
+    inviteCode: prevByEmail?.inviteCode || generateUniqueInviteCode(authUser.uid),
+    referredByCode: prevByEmail?.referredByCode || "",
+    referralCount: Math.max(0, Number(prevByEmail?.referralCount) || 0),
+    claimedTelegramGroup: Boolean(prevByEmail?.claimedTelegramGroup),
+    claimedTelegramChannel: Boolean(prevByEmail?.claimedTelegramChannel),
+    redeemedCodes: Array.isArray(prevByEmail?.redeemedCodes) ? [...prevByEmail.redeemedCodes] : [],
+    imgDateKey: prevByEmail?.imgDateKey || utcDateKey(),
+    imgCountToday: Number(prevByEmail?.imgCountToday) || 0,
+    imgTotalCount: Number(prevByEmail?.imgTotalCount) || 0,
+    appsBuiltCount: Number(prevByEmail?.appsBuiltCount) || 0,
+    builtApp: prevByEmail?.builtApp || null,
+    builtApps: Array.isArray(prevByEmail?.builtApps) ? [...prevByEmail.builtApps] : [],
+    banned: Boolean(prevByEmail?.banned),
+    createdAt: prevByEmail?.createdAt || new Date().toISOString(),
     lastSeenAt: new Date().toISOString(),
   };
   store.users[authUser.uid] = created;
+  if (prevByEmail) {
+    saveStoreImmediate(store);
+  }
   return created;
 }
 
@@ -4023,7 +4070,7 @@ app.get("/download/apk", (_req, res) => {
   const fileStatus = getApkFileStatus();
   if (fileStatus.bundled) {
     const ver = String(store.settings.appVersion || DEFAULT_APP_VERSION).replace(/[^a-zA-Z0-9._-]/g, "");
-    res.setHeader("Content-Disposition", `attachment; filename="AiApiHub-v${ver || "2.1.0"}.apk"`);
+    res.setHeader("Content-Disposition", `attachment; filename="AiApiHub-v${ver || "1"}.apk"`);
     res.setHeader("Content-Type", "application/vnd.android.package-archive");
     return res.sendFile(fileStatus.path);
   }
@@ -5306,17 +5353,66 @@ app.post("/api/report", requireFirebaseUser, (req, res) => {
   return res.json({ ok: true, id: report.id });
 });
 
-// --- Online Neural TTS Voices (Pure Node.js MP3 Proxy: StreamElements Polly + Google Translate TTS Fallback) ---
+// --- Studio Neural HD TTS Voices (Primary: 24kHz Neural Voices, Fallbacks: Polly + gTTS) ---
 const ONLINE_TTS_VOICES = [
-  { id: "aditi", name: "Aditi", label: "Aditi (Indian Hindi/English)", gender: "Female", lang: "en-IN", provider: "polly", voice: "Aditi", fallbackLang: "hi" },
-  { id: "raveena", name: "Raveena", label: "Raveena (Indian English)", gender: "Female", lang: "en-IN", provider: "polly", voice: "Raveena", fallbackLang: "en-IN" },
-  { id: "hindi-hd", name: "Aarohi HD", label: "Aarohi HD (Hindi Online)", gender: "Female", lang: "hi-IN", provider: "gtts", voice: "hi", fallbackLang: "hi" },
-  { id: "en-in-hd", name: "Ananya HD", label: "Ananya HD (Indian English)", gender: "Female", lang: "en-IN", provider: "gtts", voice: "en-IN", fallbackLang: "en-IN" },
-  { id: "joanna", name: "Joanna", label: "Joanna (US Warm Female)", gender: "Female", lang: "en-US", provider: "polly", voice: "Joanna", fallbackLang: "en-US" },
-  { id: "matthew", name: "Matthew", label: "Matthew (US Clear Male)", gender: "Male", lang: "en-US", provider: "polly", voice: "Matthew", fallbackLang: "en-US" },
-  { id: "amy", name: "Amy", label: "Amy (UK Studio Female)", gender: "Female", lang: "en-GB", provider: "polly", voice: "Amy", fallbackLang: "en-GB" },
-  { id: "brian", name: "Brian", label: "Brian (UK Smooth Male)", gender: "Male", lang: "en-GB", provider: "polly", voice: "Brian", fallbackLang: "en-GB" },
+  { id: "aditi", name: "Aditi", label: "Aditi (Indian Hindi/English HD)", gender: "Female", lang: "hi-IN", edgeVoice: "hi-IN-SwaraNeural", provider: "polly", voice: "Aditi", fallbackLang: "hi" },
+  { id: "raveena", name: "Raveena", label: "Raveena (Indian English HD)", gender: "Female", lang: "en-IN", edgeVoice: "en-IN-NeerjaNeural", provider: "polly", voice: "Raveena", fallbackLang: "en-IN" },
+  { id: "hindi-hd", name: "Madhur HD", label: "Madhur HD (Hindi Male HD)", gender: "Male", lang: "hi-IN", edgeVoice: "hi-IN-MadhurNeural", provider: "gtts", voice: "hi", fallbackLang: "hi" },
+  { id: "en-in-hd", name: "Prabhat HD", label: "Prabhat HD (Indian English Male HD)", gender: "Male", lang: "en-IN", edgeVoice: "en-IN-PrabhatNeural", provider: "gtts", voice: "en-IN", fallbackLang: "en-IN" },
+  { id: "joanna", name: "Joanna", label: "Joanna (US Warm Female HD)", gender: "Female", lang: "en-US", edgeVoice: "en-US-AriaNeural", provider: "polly", voice: "Joanna", fallbackLang: "en-US" },
+  { id: "matthew", name: "Matthew", label: "Matthew (US Clear Male HD)", gender: "Male", lang: "en-US", edgeVoice: "en-US-GuyNeural", provider: "polly", voice: "Matthew", fallbackLang: "en-US" },
+  { id: "amy", name: "Amy", label: "Amy (UK Studio Female HD)", gender: "Female", lang: "en-GB", edgeVoice: "en-GB-SoniaNeural", provider: "polly", voice: "Amy", fallbackLang: "en-GB" },
+  { id: "brian", name: "Brian", label: "Brian (UK Smooth Male HD)", gender: "Male", lang: "en-GB", edgeVoice: "en-GB-RyanNeural", provider: "polly", voice: "Brian", fallbackLang: "en-GB" },
 ];
+
+function escapeXmlForSsml(text) {
+  return String(text || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+async function fetchEdgeNeuralMp3(edgeVoice, text) {
+  if (!EdgeTtsLib || !EdgeTtsLib.MsEdgeTTS || !EdgeTtsLib.OUTPUT_FORMAT) return null;
+  const safeText = escapeXmlForSsml(String(text || "").slice(0, 1500).trim());
+  if (!safeText) return null;
+  return await new Promise((resolve) => {
+    let settled = false;
+    let tts = null;
+    const finish = (buf) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { if (tts && typeof tts.close === "function") tts.close(); } catch {}
+      resolve(buf);
+    };
+    const timer = setTimeout(() => finish(null), 16000);
+    (async () => {
+      try {
+        tts = new EdgeTtsLib.MsEdgeTTS();
+        await tts.setMetadata(edgeVoice, EdgeTtsLib.OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+        const { audioStream } = tts.toStream(safeText, { rate: 1.0, pitch: "+0Hz" });
+        const chunks = [];
+        audioStream.on("data", (chunk) => {
+          if (chunk && chunk.length) chunks.push(Buffer.from(chunk));
+        });
+        audioStream.on("end", () => {
+          const merged = Buffer.concat(chunks);
+          finish(merged.length > 400 ? merged : null);
+        });
+        audioStream.on("close", () => {
+          const merged = Buffer.concat(chunks);
+          finish(merged.length > 400 ? merged : null);
+        });
+        audioStream.on("error", () => finish(null));
+      } catch {
+        finish(null);
+      }
+    })();
+  });
+}
 
 function splitTtsChunks(text, maxLen = 190) {
   const clean = String(text || "").replace(/\s+/g, " ").trim();
@@ -5359,7 +5455,7 @@ async function fetchSingleTtsMp3(voiceObj, chunkText) {
   const tryStreamElements = async () => {
     const url = `https://api.streamelements.com/kappa/v2/speech?voice=${encodeURIComponent(voiceObj.voice)}&text=${encodeURIComponent(chunkText)}`;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 9000);
+    const timer = setTimeout(() => ctrl.abort(), 7000);
     try {
       const resp = await fetch(url, { headers, signal: ctrl.signal });
       if (!resp.ok) return null;
@@ -5413,6 +5509,16 @@ async function synthesizeTtsBuffer(rawText, voiceIdInput) {
   if (hasHindiScript && voiceObj.lang !== "hi-IN" && voiceObj.id !== "aditi") {
     voiceObj = ONLINE_TTS_VOICES.find((v) => v.id === "aditi") || voiceObj;
   }
+
+  // Tier 1 (Primary): Studio 24kHz Neural HD voice (single seamless MP3 stream!)
+  if (voiceObj.edgeVoice) {
+    const neuralBuf = await fetchEdgeNeuralMp3(voiceObj.edgeVoice, cleanText.slice(0, 1500));
+    if (neuralBuf && neuralBuf.length > 400) {
+      return { ok: true, buffer: neuralBuf, voiceId: voiceObj.id, engine: "neural" };
+    }
+  }
+
+  // Tier 2/3 Fallback
   const chunks = splitTtsChunks(cleanText.slice(0, 1500), 185);
   if (chunks.length === 0) return { ok: false, status: 400, error: "No speakable text provided." };
   const buffers = [];
@@ -5421,7 +5527,7 @@ async function synthesizeTtsBuffer(rawText, voiceIdInput) {
     if (mp3) buffers.push(mp3);
   }
   if (buffers.length === 0) return { ok: false, status: 502, error: "Voice engine is temporarily busy. Please retry." };
-  return { ok: true, buffer: Buffer.concat(buffers), voiceId: voiceObj.id };
+  return { ok: true, buffer: Buffer.concat(buffers), voiceId: voiceObj.id, engine: "standard" };
 }
 
 app.get("/api/tts/voices", (_req, res) => {
@@ -5439,6 +5545,7 @@ async function handleTtsRequest(req, res) {
   res.setHeader("Content-Length", String(result.buffer.length));
   res.setHeader("Cache-Control", "public, max-age=3600");
   res.setHeader("X-Voice-Id", result.voiceId);
+  res.setHeader("X-Voice-Engine", result.engine || "neural");
   res.setHeader("X-Model", "ai-api-hub-voice");
   return res.send(result.buffer);
 }
@@ -5487,7 +5594,7 @@ app.get("/api/user/rewards", requireFirebaseUser, (req, res) => {
   return res.set("Cache-Control", "no-store").json(buildRewardsSummary(userRecord));
 });
 
-app.post("/api/user/redeem", requireFirebaseUser, (req, res) => {
+app.post("/api/user/redeem", requireFirebaseUser, async (req, res) => {
   const userRecord = getOrCreateUser(req.firebaseUser);
   if (userRecord.banned) return res.status(403).json({ error: "Your account has been restricted." });
   const rawCode = String(req.body?.code || "").trim().toUpperCase();
@@ -5514,7 +5621,7 @@ app.post("/api/user/redeem", requireFirebaseUser, (req, res) => {
   userRecord.redeemedCodes.push(rawCode);
   entry.usedCount = usedCount + 1;
   entry.lastRedeemedAt = new Date().toISOString();
-  saveStoreImmediate(store);
+  await saveStoreImmediateAsync(store);
   return res.json({
     ...buildRewardsSummary(userRecord),
     creditedTokens: tokens,
@@ -5522,7 +5629,7 @@ app.post("/api/user/redeem", requireFirebaseUser, (req, res) => {
   });
 });
 
-app.post("/api/user/invite/claim", requireFirebaseUser, (req, res) => {
+app.post("/api/user/invite/claim", requireFirebaseUser, async (req, res) => {
   const userRecord = getOrCreateUser(req.firebaseUser);
   if (userRecord.banned) return res.status(403).json({ error: "Your account has been restricted." });
   const rawCode = String(req.body?.code || "").trim().toUpperCase();
@@ -5544,7 +5651,7 @@ app.post("/api/user/invite/claim", requireFirebaseUser, (req, res) => {
   userRecord.tokenBalance = Math.max(0, Number(userRecord.tokenBalance) || 0) + bonus;
   inviter.tokenBalance = Math.max(0, Number(inviter.tokenBalance) || 0) + bonus;
   inviter.referralCount = (Number(inviter.referralCount) || 0) + 1;
-  saveStoreImmediate(store);
+  await saveStoreImmediateAsync(store);
   return res.json({
     ...buildRewardsSummary(userRecord),
     creditedTokens: bonus,
@@ -5552,7 +5659,7 @@ app.post("/api/user/invite/claim", requireFirebaseUser, (req, res) => {
   });
 });
 
-app.post("/api/user/rewards/telegram", requireFirebaseUser, (req, res) => {
+app.post("/api/user/rewards/telegram", requireFirebaseUser, async (req, res) => {
   const userRecord = getOrCreateUser(req.firebaseUser);
   if (userRecord.banned) return res.status(403).json({ error: "Your account has been restricted." });
   const target = String(req.body?.target || "").trim().toLowerCase();
@@ -5566,7 +5673,7 @@ app.post("/api/user/rewards/telegram", requireFirebaseUser, (req, res) => {
     const bonus = Math.max(0, Math.min(50000, Number(store.settings.telegramGroupBonus ?? DEFAULT_TELEGRAM_GROUP_BONUS)));
     userRecord.claimedTelegramGroup = true;
     userRecord.tokenBalance = Math.max(0, Number(userRecord.tokenBalance) || 0) + bonus;
-    saveStoreImmediate(store);
+    await saveStoreImmediateAsync(store);
     return res.json({
       ...buildRewardsSummary(userRecord),
       creditedTokens: bonus,
@@ -5579,7 +5686,7 @@ app.post("/api/user/rewards/telegram", requireFirebaseUser, (req, res) => {
     const bonus = Math.max(0, Math.min(50000, Number(store.settings.telegramChannelBonus ?? DEFAULT_TELEGRAM_CHANNEL_BONUS)));
     userRecord.claimedTelegramChannel = true;
     userRecord.tokenBalance = Math.max(0, Number(userRecord.tokenBalance) || 0) + bonus;
-    saveStoreImmediate(store);
+    await saveStoreImmediateAsync(store);
     return res.json({
       ...buildRewardsSummary(userRecord),
       creditedTokens: bonus,
@@ -5773,7 +5880,7 @@ app.get("/api/user/api-keys", requireFirebaseUser, (req, res) => {
   });
 });
 
-app.post("/api/user/api-keys", requireFirebaseUser, (req, res) => {
+app.post("/api/user/api-keys", requireFirebaseUser, async (req, res) => {
   const uid = req.firebaseUser.uid;
   const owner = getOrCreateUser(req.firebaseUser);
   if (owner.banned) {
@@ -5827,7 +5934,7 @@ app.post("/api/user/api-keys", requireFirebaseUser, (req, res) => {
     lastUsedAt: null,
   };
   all.unshift(rec);
-  saveStoreImmediate(store);
+  await saveStoreImmediateAsync(store);
   const origin = getPublicBaseOrigin(req);
   const baseUrl = origin ? `${origin}/v1` : "/v1";
   return res.status(201).json({
@@ -5847,7 +5954,7 @@ app.post("/api/user/api-keys", requireFirebaseUser, (req, res) => {
   });
 });
 
-app.delete("/api/user/api-keys/:id", requireFirebaseUser, (req, res) => {
+app.delete("/api/user/api-keys/:id", requireFirebaseUser, async (req, res) => {
   const uid = req.firebaseUser.uid;
   const id = String(req.params.id || "").trim();
   const all = ensureUserApiKeysArray();
@@ -5856,7 +5963,7 @@ app.delete("/api/user/api-keys/:id", requireFirebaseUser, (req, res) => {
     return res.status(404).json({ error: "API key not found." });
   }
   all.splice(idx, 1);
-  saveStoreImmediate(store);
+  await saveStoreImmediateAsync(store);
   return res.json({ ok: true });
 });
 
@@ -5956,6 +6063,7 @@ app.post("/v1/audio/speech", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Model", "ai-api-hub-voice");
   res.setHeader("X-Voice-Id", result.voiceId);
+  res.setHeader("X-Voice-Engine", result.engine || "neural");
   return res.send(result.buffer);
 });
 

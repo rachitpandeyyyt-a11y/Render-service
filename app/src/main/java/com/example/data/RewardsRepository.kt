@@ -24,8 +24,68 @@ import java.io.File
 class RewardsRepository(private val appContext: Context) {
     private val baseOrigin = BuildConfig.CHAT_PROXY_URL.trimEnd('/')
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+    private val cachePrefs = appContext.getSharedPreferences("hub_rewards_cache", Context.MODE_PRIVATE)
     private val imageClient by lazy(LazyThreadSafetyMode.NONE) {
         SharedHttpClient.withTimeouts(connectSec = 20, readSec = 90, writeSec = 20)
+    }
+
+    private fun cacheKey(uid: String) = "rewards_$uid"
+
+    fun loadCachedSummary(uid: String): RewardsSummary? {
+        if (uid.isBlank()) return null
+        val raw = cachePrefs.getString(cacheKey(uid), null) ?: return null
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        return parseSummary(obj)
+    }
+
+    private fun saveCachedSummary(uid: String, summary: RewardsSummary) {
+        if (uid.isBlank()) return
+        val obj = JSONObject()
+            .put("offerActive", summary.offerActive)
+            .put("offerLabel", summary.offerLabel)
+            .put("offerEndsAt", summary.offerEndsAt)
+            .put("dailyLimit", summary.dailyLimit)
+            .put("usedToday", summary.usedToday)
+            .put("tokenBalance", summary.tokenBalance)
+            .put("remainingToday", summary.remainingToday)
+            .put("inviteCode", summary.inviteCode)
+            .put("referredByCode", summary.referredByCode)
+            .put("referralCount", summary.referralCount)
+            .put("inviteBonusTokens", summary.inviteBonusTokens)
+            .put("telegramGroupUrl", summary.telegramGroupUrl)
+            .put("telegramChannelUrl", summary.telegramChannelUrl)
+            .put("telegramGroupBonus", summary.telegramGroupBonus)
+            .put("telegramChannelBonus", summary.telegramChannelBonus)
+            .put("claimedTelegramGroup", summary.claimedTelegramGroup)
+            .put("claimedTelegramChannel", summary.claimedTelegramChannel)
+            .put("redeemedCount", summary.redeemedCount)
+        cachePrefs.edit().putString(cacheKey(uid), obj.toString()).apply()
+    }
+
+    private fun mergeAndSave(uid: String, server: RewardsSummary): RewardsSummary {
+        val cached = loadCachedSummary(uid)
+        val merged = if (cached == null) {
+            server
+        } else {
+            val groupClaimed = server.claimedTelegramGroup || cached.claimedTelegramGroup
+            val channelClaimed = server.claimedTelegramChannel || cached.claimedTelegramChannel
+            val keepBalance = if (server.tokenBalance == 0 && cached.tokenBalance > 0 && (cached.claimedTelegramGroup || cached.claimedTelegramChannel || cached.redeemedCount > 0)) {
+                cached.tokenBalance
+            } else {
+                maxOf(server.tokenBalance, if (server.claimedTelegramGroup || server.claimedTelegramChannel) server.tokenBalance else cached.tokenBalance)
+            }
+            server.copy(
+                claimedTelegramGroup = groupClaimed,
+                claimedTelegramChannel = channelClaimed,
+                tokenBalance = keepBalance,
+                inviteCode = server.inviteCode.ifBlank { cached.inviteCode },
+                referredByCode = server.referredByCode.ifBlank { cached.referredByCode },
+                referralCount = maxOf(server.referralCount, cached.referralCount),
+                redeemedCount = maxOf(server.redeemedCount, cached.redeemedCount)
+            )
+        }
+        saveCachedSummary(uid, merged)
+        return merged
     }
 
     private suspend fun requireIdToken(): String {
@@ -37,6 +97,7 @@ class RewardsRepository(private val appContext: Context) {
 
     suspend fun fetchRewards(): Result<RewardsSummary> = withContext(Dispatchers.IO) {
         runCatching {
+            val uid = Firebase.auth.currentUser?.uid.orEmpty()
             val token = requireIdToken()
             val req = Request.Builder()
                 .url("$baseOrigin/api/user/rewards")
@@ -49,18 +110,19 @@ class RewardsRepository(private val appContext: Context) {
                 val json = runCatching { JSONObject(body) }.getOrNull()
                 if (!res.isSuccessful) {
                     val err = json?.optString("error").orEmpty().ifBlank {
-                        if (res.code == 404) "Redeploy your updated Render backend to enable Rewards & Redeem."
+                        if (res.code == 404) "Rewards service is updating. Please try again shortly."
                         else "Failed to load rewards (HTTP ${res.code})."
                     }
                     throw IllegalStateException(err)
                 }
-                parseSummary(json ?: JSONObject())
+                mergeAndSave(uid, parseSummary(json ?: JSONObject()))
             }
         }
     }
 
     suspend fun redeemCode(code: String): Result<Pair<RewardsSummary, String>> = withContext(Dispatchers.IO) {
         runCatching {
+            val uid = Firebase.auth.currentUser?.uid.orEmpty()
             val token = requireIdToken()
             val payload = JSONObject().put("code", code.trim().uppercase())
             val req = Request.Builder()
@@ -74,19 +136,20 @@ class RewardsRepository(private val appContext: Context) {
                 val json = runCatching { JSONObject(body) }.getOrNull()
                 if (!res.isSuccessful) {
                     val err = json?.optString("error").orEmpty().ifBlank {
-                        if (res.code == 404) "Redeploy backend to enable Redeem codes."
+                        if (res.code == 404) "Redeem service is updating. Please try again shortly."
                         else "Redeem failed (HTTP ${res.code})."
                     }
                     throw IllegalStateException(err)
                 }
                 val root = json ?: JSONObject()
-                parseSummary(root) to root.optString("message", "Tokens added to your wallet!")
+                mergeAndSave(uid, parseSummary(root)) to root.optString("message", "Tokens added to your wallet!")
             }
         }
     }
 
     suspend fun claimInviteCode(code: String): Result<Pair<RewardsSummary, String>> = withContext(Dispatchers.IO) {
         runCatching {
+            val uid = Firebase.auth.currentUser?.uid.orEmpty()
             val token = requireIdToken()
             val payload = JSONObject().put("code", code.trim().uppercase())
             val req = Request.Builder()
@@ -100,19 +163,20 @@ class RewardsRepository(private val appContext: Context) {
                 val json = runCatching { JSONObject(body) }.getOrNull()
                 if (!res.isSuccessful) {
                     val err = json?.optString("error").orEmpty().ifBlank {
-                        if (res.code == 404) "Redeploy backend to enable Invite codes."
+                        if (res.code == 404) "Invite service is updating. Please try again shortly."
                         else "Invite claim failed (HTTP ${res.code})."
                     }
                     throw IllegalStateException(err)
                 }
                 val root = json ?: JSONObject()
-                parseSummary(root) to root.optString("message", "Invite bonus unlocked!")
+                mergeAndSave(uid, parseSummary(root)) to root.optString("message", "Invite bonus unlocked!")
             }
         }
     }
 
     suspend fun claimTelegramReward(target: String): Result<Pair<RewardsSummary, String>> = withContext(Dispatchers.IO) {
         runCatching {
+            val uid = Firebase.auth.currentUser?.uid.orEmpty()
             val token = requireIdToken()
             val payload = JSONObject().put("target", target)
             val req = Request.Builder()
@@ -126,13 +190,20 @@ class RewardsRepository(private val appContext: Context) {
                 val json = runCatching { JSONObject(body) }.getOrNull()
                 if (!res.isSuccessful) {
                     val err = json?.optString("error").orEmpty().ifBlank {
-                        if (res.code == 404) "Redeploy backend to claim Telegram rewards."
+                        if (res.code == 404) "Telegram rewards service is updating. Please try again shortly."
                         else "Reward claim failed (HTTP ${res.code})."
                     }
                     throw IllegalStateException(err)
                 }
                 val root = json ?: JSONObject()
-                parseSummary(root) to root.optString("message", "Telegram bonus unlocked!")
+                val parsed = parseSummary(root).let {
+                    when (target.lowercase()) {
+                        "group" -> it.copy(claimedTelegramGroup = true)
+                        "channel" -> it.copy(claimedTelegramChannel = true)
+                        else -> it
+                    }
+                }
+                mergeAndSave(uid, parsed) to root.optString("message", "Telegram bonus unlocked!")
             }
         }
     }
@@ -222,8 +293,8 @@ class RewardsRepository(private val appContext: Context) {
     private fun parseSummary(obj: JSONObject): RewardsSummary {
         return RewardsSummary(
             offerActive = obj.optBoolean("offerActive", false),
-            offerLabel = obj.optString("offerLabel", "Free Unlimited until Jan 1"),
-            offerEndsAt = obj.optString("offerEndsAt", "2027-01-01T23:59:59.000Z"),
+            offerLabel = obj.optString("offerLabel", "Free Unlimited until Feb 27"),
+            offerEndsAt = obj.optString("offerEndsAt", "2027-02-27T23:59:59.000Z"),
             dailyLimit = obj.optInt("dailyLimit", 500),
             usedToday = obj.optInt("usedToday", 0),
             tokenBalance = obj.optInt("tokenBalance", 0),
