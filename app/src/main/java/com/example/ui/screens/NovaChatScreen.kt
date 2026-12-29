@@ -159,6 +159,7 @@ fun NovaChatScreen(
     notifications: List<RemoteNotification>,
     unreadNotificationCount: Int,
     announcementText: String,
+    applyBottomNavPadding: Boolean = true,
     onToggleDarkTheme: () -> Unit,
     onToggleAutoVoice: () -> Unit,
     onOpenVoiceSettings: () -> Unit,
@@ -382,7 +383,7 @@ fun NovaChatScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
                     .imePadding()
-                    .navigationBarsPadding()
+                    .then(if (applyBottomNavPadding) Modifier.navigationBarsPadding() else Modifier)
             ) {
                 // Glowing Free Unlimited Offer Banner
                 AnimatedVisibility(visible = chatState.offerActive) {
@@ -1647,6 +1648,62 @@ private fun HubHistoryDrawer(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            // Quick Website, APK Download & Telegram Support (@STHelpDeskBot)
+            val drawerContext = LocalContext.current
+            fun openDrawerUrl(url: String) {
+                runCatching {
+                    drawerContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                }.onFailure {
+                    Toast.makeText(drawerContext, "Could not open link", Toast.LENGTH_SHORT).show()
+                }
+            }
+            val siteBase = remember {
+                com.example.BuildConfig.CHAT_PROXY_URL.ifBlank { "https://render-service-dzbh.onrender.com" }.trimEnd('/')
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = HubCyan.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, HubCyan.copy(alpha = 0.35f)),
+                    onClick = { openDrawerUrl(siteBase) },
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("drawer_check_website_btn")
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        Icon(AppIcons.Public, contentDescription = "Website", tint = HubCyan, modifier = Modifier.size(16.dp))
+                        Text("Website", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold), color = HubCyan, maxLines = 1)
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = HubViolet.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, HubViolet.copy(alpha = 0.35f)),
+                    onClick = { openDrawerUrl("$siteBase/download") },
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("drawer_download_apk_btn")
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        Icon(AppIcons.SaveAlt, contentDescription = "Download APK", tint = HubViolet, modifier = Modifier.size(16.dp))
+                        Text("APK", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold), color = HubViolet, maxLines = 1)
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = HubEmerald.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, HubEmerald.copy(alpha = 0.35f)),
+                    onClick = { openDrawerUrl("https://t.me/STHelpDeskBot") },
+                    modifier = Modifier.weight(1.2f).height(48.dp).testTag("drawer_support_bot_btn")
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        Icon(AppIcons.ChatBubble, contentDescription = "Support Bot", tint = HubEmerald, modifier = Modifier.size(16.dp))
+                        Text("Support", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold), color = HubEmerald, maxLines = 1)
                     }
                 }
             }

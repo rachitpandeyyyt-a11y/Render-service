@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ai Api Hub — AI Chat, Watermark-Free Images &amp; Developer APIs</title>
+  <meta name="description" content="Sign in with Google to generate Ai Api Hub API keys for ai-api-hub and ai-api-hub-image, track today's requests, claim Telegram rewards, and download the Android app." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #07090f;
+      --bg-2: #0c101b;
+      --card: rgba(16, 22, 36, 0.78);
+      --card-solid: #101624;
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(16, 185, 129, 0.35);
+      --text: #f3f6ff;
+      --muted: #9aa7c2;
+      --emerald: #10b981;
+      --cyan: #06b6d4;
+      --violet: #8b5cf6;
+      --amber: #f59e0b;
+      --danger: #f43f5e;
+      --radius: 18px;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      --sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(60% 45% at 15% 0%, rgba(16, 185, 129, 0.16), transparent 60%),
+        radial-gradient(50% 40% at 88% 8%, rgba(6, 182, 212, 0.15), transparent 62%),
+        radial-gradient(55% 45% at 50% 100%, rgba(139, 92, 246, 0.14), transparent 62%);
+      z-index: 0;
+    }
+    a { color: inherit; text-decoration: none; }
+    .container {
+      position: relative;
+      z-index: 1;
+      max-width: 1140px;
+      margin: 0 auto;
+      padding: 0 20px 64px;
+    }
+    .navbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      background: rgba(7, 9, 15, 0.78);
+      border-bottom: 1px solid var(--border);
+    }
+    .navbar-inner {
+      max-width: 1140px;
+      margin: 0 auto;
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 18px;
+      letter-spacing: -0.02em;
+    }
+    .brand-icon {
+      width: 36px; height: 36px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, var(--emerald), var(--cyan), var(--violet));
+      display: grid; place-items: center;
+      font-weight: 800; font-size: 15px; color: #050811;
+      box-shadow: 0 8px 24px rgba(6, 182, 212, 0.28);
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      color: #6ee7b7;
+      cursor: pointer;
+    }
+    .status-pill.offline {
+      background: rgba(244, 63, 94, 0.12);
+      border-color: rgba(244, 63, 94, 0.4);
+      color: #fda4af;
+    }
+    .dot {
+      width: 8px; height: 8px;
+      border-radius: 999px;
+      background: var(--emerald);
+      box-shadow: 0 0 10px var(--emerald);
+    }
+    .status-pill.offline .dot { background: var(--danger); box-shadow: 0 0 10px var(--danger); }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      border: 1px solid transparent;
+      border-radius: 12px;
+      padding: 10px 16px;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.14s ease, opacity 0.14s ease, background 0.14s ease;
+      min-height: 44px;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--emerald), var(--cyan));
+      color: #041016;
+      box-shadow: 0 10px 28px rgba(16, 185, 129, 0.25);
+    }
+    .btn-primary:hover { filter: brightness(1.06); }
+    .btn-violet {
+      background: linear-gradient(135deg, var(--violet), var(--cyan));
+      color: #ffffff;
+    }
+    .btn-ghost {
+      background: rgba(255, 255, 255, 0.05);
+      border-color: var(--border);
+      color: var(--text);
+    }
+    .btn-ghost:hover { background: rgba(255, 255, 255, 0.1); }
+    .btn-danger {
+      background: rgba(244, 63, 94, 0.14);
+      border-color: rgba(244, 63, 94, 0.35);
+      color: #fda4af;
+    }
+    .btn-sm { padding: 7px 12px; font-size: 12px; min-height: 36px; border-radius: 10px; }
+    .user-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid var(--border);
+      padding: 5px 12px 5px 6px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .user-chip img { width: 26px; height: 26px; border-radius: 999px; object-fit: cover; }
+
+    .hero {
+      padding: 46px 0 28px;
+      text-align: center;
+    }
+    .offer-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 16px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, rgba(16, 185, 129, 0.18), rgba(6, 182, 212, 0.18), rgba(139, 92, 246, 0.18));
+      border: 1px solid rgba(16, 185, 129, 0.42);
+      color: #a7f3d0;
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 18px;
+    }
+    h1 {
+      margin: 0 auto 14px;
+      max-width: 780px;
+      font-size: clamp(32px, 5.2vw, 54px);
+      line-height: 1.08;
+      letter-spacing: -0.035em;
+      font-weight: 800;
+    }
+    .grad {
+      background: linear-gradient(135deg, #34d399, #22d3ee 48%, #a78bfa);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .subtitle {
+      margin: 0 auto 26px;
+      max-width: 640px;
+      color: var(--muted);
+      font-size: clamp(15px, 2vw, 17px);
+      line-height: 1.6;
+    }
+    .hero-cta {
+      display: flex;
+      justify-content: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .grid { display: grid; gap: 16px; }
+    .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    @media (max-width: 900px) { .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grid-3 { grid-template-columns: 1fr; } }
+    @media (max-width: 640px) { .grid-4, .grid-2 { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+    .kpi { padding: 18px 20px; }
+    .kpi-label { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+    .kpi-value { font-size: 26px; font-weight: 800; margin-top: 6px; letter-spacing: -0.02em; }
+    .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+    .section { margin-top: 28px; }
+    .section-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .section-title h2 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+    .muted { color: var(--muted); font-size: 13px; }
+    code, .mono { font-family: var(--mono); }
+
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field label { font-size: 12px; font-weight: 700; color: var(--muted); }
+    input, select {
+      background: rgba(5, 8, 16, 0.85);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 11px;
+      padding: 11px 13px;
+      font-family: inherit;
+      font-size: 14px;
+      outline: none;
+      width: 100%;
+    }
+    input:focus, select:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(6, 182, 212, 0.16); }
+
+    .endpoint-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: rgba(5, 8, 16, 0.72);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 14px;
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+    }
+    .endpoint-row code { font-size: 12.5px; color: #67e8f9; word-break: break-all; }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 11px 10px; text-align: left; border-bottom: 1px solid var(--border); }
+    th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+    .badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700;
+      background: rgba(16, 185, 129, 0.14); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.3);
+    }
+    .badge.warn { background: rgba(245, 158, 11, 0.14); color: #fcd34d; border-color: rgba(245, 158, 11, 0.3); }
+    .badge.err { background: rgba(244, 63, 94, 0.14); color: #fda4af; border-color: rgba(244, 63, 94, 0.3); }
+
+    .reveal-box {
+      border: 1px solid rgba(16, 185, 129, 0.55);
+      background: rgba(16, 185, 129, 0.1);
+      border-radius: 14px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .reveal-key {
+      font-family: var(--mono);
+      font-size: 13px;
+      background: #050811;
+      border: 1px solid rgba(16, 185, 129, 0.4);
+      padding: 12px;
+      border-radius: 10px;
+      word-break: break-all;
+      color: #6ee7b7;
+      margin: 10px 0;
+    }
+
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    .tab-btn {
+      background: rgba(255,255,255,0.05);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: rgba(6, 182, 212, 0.16);
+      border-color: rgba(6, 182, 212, 0.5);
+      color: #67e8f9;
+    }
+    pre.code-block {
+      margin: 0;
+      background: #04070e;
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 16px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: #e2e8f0;
+    }
+
+    .hidden { display: none !important; }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(4, 7, 14, 0.78);
+      backdrop-filter: blur(8px);
+      display: grid;
+      place-items: center;
+      padding: 20px;
+    }
+    .modal {
+      width: 100%;
+      max-width: 460px;
+      background: var(--card-solid);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 24px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+    }
+    .toast {
+      position: fixed;
+      bottom: 22px;
+      right: 22px;
+      z-index: 120;
+      background: #10192c;
+      border: 1px solid rgba(16, 185, 129, 0.45);
+      color: var(--text);
+      padding: 12px 18px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+    }
+    .toast.err { border-color: rgba(244, 63, 94, 0.6); color: #fecdd3; }
+    footer {
+      margin-top: 48px;
+      padding-top: 24px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .footer-links { display: flex; gap: 16px; flex-wrap: wrap; }
+    .footer-links a:hover { color: var(--text); }
+  </style>
+</head>
+<body>
+  <header class="navbar">
+    <div class="navbar-inner">
+      <a class="brand" href="/">
+        <span class="brand-icon">A</span>
+        <span>Ai Api Hub</span>
+      </a>
+      <div class="nav-links">
+        <button id="liveStatusBtn" class="status-pill" type="button" title="Click to re-ping server">
+          <span class="dot"></span>
+          <span id="liveStatusText">Checking server...</span>
+        </button>
+        <a class="btn btn-ghost btn-sm" href="/download">Download APK</a>
+        <a id="navSupportLink" class="btn btn-ghost btn-sm" href="https://t.me/STHelpDeskBot" target="_blank" rel="noopener">Support @STHelpDeskBot</a>
+        <button id="navSignInBtn" class="btn btn-primary btn-sm" type="button">Sign in with Google</button>
+        <div id="navUserWrap" class="hidden" style="display:flex;align-items:center;gap:8px;">
+          <span class="user-chip">
+            <img id="navUserAvatar" src="" alt="User" class="hidden" />
+            <span id="navUserName">User</span>
+          </span>
+          <button id="navSignOutBtn" class="btn btn-ghost btn-sm" type="button">Sign Out</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div id="offerBanner" class="offer-pill">
+        <span>✨</span>
+        <span id="offerBannerText">Free Unlimited until Jan 1 — Chat &amp; Watermark-Free Images</span>
+      </div>
+      <h1>One Unified <span class="grad">Ai Api Hub</span> for Chat &amp; Images</h1>
+      <p class="subtitle">
+        Sign in with Google directly on the web to create <code>aah-...</code> API keys for
+        <code>ai-api-hub</code> (chat) and <code>ai-api-hub-image</code> (watermark-free image generation),
+        monitor today's requests, redeem bonus tokens, and download the Android app.
+      </p>
+      <div class="hero-cta">
+        <button id="heroSignInBtn" class="btn btn-primary" type="button">Sign in with Google &amp; Create Key</button>
+        <a class="btn btn-violet" href="/download">Download Android App</a>
+        <a id="heroSupportLink" class="btn btn-ghost" href="https://t.me/STHelpDeskBot" target="_blank" rel="noopener">Contact Support (@STHelpDeskBot)</a>
+      </div>
+      <div id="authNotice" class="muted hidden" style="margin-top:12px;color:#fcd34d;"></div>
+    </section>
+
+    <section class="grid grid-4">
+      <div class="card kpi">
+        <div class="kpi-label">Chat Model</div>
+        <div class="kpi-value mono" style="font-size:18px;color:#34d399;">ai-api-hub</div>
+        <div class="kpi-sub"><span id="statChatProviders">--</span> providers online</div>
+      </div>
+      <div class="card kpi">
+        <div class="kpi-label">Image Model</div>
+        <div class="kpi-value mono" style="font-size:17px;color:#22d3ee;">ai-api-hub-image</div>
+        <div class="kpi-sub"><span id="statImgProviders">--</span> watermark-free ready</div>
+      </div>
+      <div class="card kpi">
+        <div class="kpi-label">Server Ping</div>
+        <div class="kpi-value" id="statPing">-- ms</div>
+        <div class="kpi-sub" id="statPingSub">Live health check</div>
+      </div>
+      <div class="card kpi">
+        <div class="kpi-label">Android App</div>
+        <div class="kpi-value" id="statVersion">v2.1</div>
+        <div class="kpi-sub"><a href="/download" style="color:#a78bfa;font-weight:700;">Get APK at /download →</a></div>
+      </div>
+    </section>
+
+    <!-- Signed-In Developer Dashboard -->
+    <section id="dashboardSection" class="section hidden">
+      <div class="section-title">
+        <div>
+          <h2>Developer API Keys Dashboard</h2>
+          <div class="muted">Create OpenAI-compatible <code>aah-...</code> keys with custom expiry (max 2 years) and monthly limit.</div>
+        </div>
+        <button id="refreshDashBtn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+      </div>
+
+      <div class="grid grid-4" style="margin-bottom:16px;">
+        <div class="card kpi">
+          <div class="kpi-label">Today's Requests</div>
+          <div class="kpi-value" id="kpiTodayReqs" style="color:#34d399;">0</div>
+          <div class="kpi-sub">Across all your keys</div>
+        </div>
+        <div class="card kpi">
+          <div class="kpi-label">This Month</div>
+          <div class="kpi-value" id="kpiMonthReqs" style="color:#22d3ee;">0</div>
+          <div class="kpi-sub">UTC calendar month</div>
+        </div>
+        <div class="card kpi">
+          <div class="kpi-label">Active Keys</div>
+          <div class="kpi-value" id="kpiActiveKeys">0</div>
+          <div class="kpi-sub">Max <span id="kpiMaxKeys">10</span> keys</div>
+        </div>
+        <div class="card kpi">
+          <div class="kpi-label">Token Wallet</div>
+          <div class="kpi-value" id="kpiTokens" style="color:#c4b5fd;">0</div>
+          <div class="kpi-sub" id="kpiOfferNote">Bonus balance</div>
+        </div>
+      </div>
+
+      <div id="revealedKeyBox" class="reveal-box hidden">
+        <div style="font-weight:800;color:#6ee7b7;">Your New API Key (shown only once!)</div>
+        <div id="revealedKeyText" class="reveal-key"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <button id="copyNewKeyBtn" class="btn btn-primary btn-sm" type="button">Copy API Key</button>
+          <button id="dismissNewKeyBtn" class="btn btn-ghost btn-sm" type="button">I Saved It</button>
+          <span class="muted">Store this safely. For security it cannot be viewed again.</span>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px;">
+        <h3 style="margin:0 0 14px;font-size:16px;">Create New API Key</h3>
+        <form id="createKeyForm" class="grid grid-4" style="align-items:end;">
+          <div class="field">
+            <label for="keyLabelInput">Key Label</label>
+            <input id="keyLabelInput" type="text" maxlength="48" placeholder="My Web / Bot App" />
+          </div>
+          <div class="field">
+            <label for="keyExpirySelect">Expiry (Max 2 Years)</label>
+            <select id="keyExpirySelect">
+              <option value="7">7 Days</option>
+              <option value="30">30 Days</option>
+              <option value="90">90 Days</option>
+              <option value="365" selected>1 Year (365 days)</option>
+              <option value="730">2 Years (730 days max)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="keyMonthlyInput">Monthly Request Limit (0 = Unlimited)</label>
+            <input id="keyMonthlyInput" type="number" min="0" max="1000000" value="10000" />
+          </div>
+          <button class="btn btn-primary" type="submit">Create API Key</button>
+        </form>
+      </div>
+
+      <div class="card" style="margin-bottom:16px;">
+        <h3 style="margin:0 0 12px;font-size:16px;">Your API Keys</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Label</th>
+                <th>Key</th>
+                <th>Today</th>
+                <th>Month / Limit</th>
+                <th>Expires</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="keysTbody">
+              <tr><td colspan="7" class="muted">Loading keys...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Rewards Panel -->
+      <div class="grid grid-2">
+        <div class="card">
+          <h3 style="margin:0 0 6px;font-size:16px;">Redeem &amp; Invite Bonus</h3>
+          <p class="muted" style="margin:0 0 12px;">Claim gift codes or share your invite code to earn bonus tokens.</p>
+          <div class="endpoint-row" style="margin-bottom:12px;">
+            <span class="muted">Your Invite Code:</span>
+            <code id="myInviteCode">------</code>
+            <button id="copyInviteBtn" class="btn btn-ghost btn-sm" type="button">Copy</button>
+          </div>
+          <form id="redeemForm" style="display:flex;gap:8px;margin-bottom:10px;">
+            <input id="redeemCodeInput" type="text" placeholder="Enter redeem code" maxlength="32" />
+            <button class="btn btn-primary btn-sm" type="submit" style="white-space:nowrap;">Redeem</button>
+          </form>
+          <form id="inviteForm" style="display:flex;gap:8px;">
+            <input id="inviteCodeInput" type="text" placeholder="Enter friend invite code" maxlength="24" />
+            <button class="btn btn-violet btn-sm" type="submit" style="white-space:nowrap;">Apply Invite</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <h3 style="margin:0 0 6px;font-size:16px;">Telegram Community Rewards (+300 Tokens)</h3>
+          <p class="muted" style="margin:0 0 14px;">Join our official group and channel for bonus tokens &amp; live updates.</p>
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <div class="endpoint-row" style="margin:0;">
+              <div>
+                <div style="font-weight:700;font-size:14px;">Telegram Group</div>
+                <div class="muted">+<span id="tgGroupBonus">150</span> tokens</div>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <a id="tgGroupLink" class="btn btn-ghost btn-sm" href="https://t.me/+nD1tEjd_cio1NTI1" target="_blank" rel="noopener">Join</a>
+                <button id="claimTgGroupBtn" class="btn btn-primary btn-sm" type="button">Claim</button>
+              </div>
+            </div>
+            <div class="endpoint-row" style="margin:0;">
+              <div>
+                <div style="font-weight:700;font-size:14px;">Telegram Channel</div>
+                <div class="muted">+<span id="tgChannelBonus">150</span> tokens</div>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <a id="tgChannelLink" class="btn btn-ghost btn-sm" href="https://t.me/AIAPIHUB_Official" target="_blank" rel="noopener">Join</a>
+                <button id="claimTgChannelBtn" class="btn btn-primary btn-sm" type="button">Claim</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Endpoints & Code Examples -->
+    <section class="section">
+      <div class="section-title">
+        <div>
+          <h2>API Endpoints &amp; Quickstart</h2>
+          <div class="muted">Drop-in OpenAI-compatible REST endpoints for any language or app.</div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="endpoint-row">
+          <span class="muted">Base URL</span>
+          <code id="epBaseUrl">https://render-service-dzbh.onrender.com/v1</code>
+          <button class="btn btn-ghost btn-sm copy-btn" data-target="epBaseUrl" type="button">Copy</button>
+        </div>
+        <div class="endpoint-row">
+          <span class="muted">Chat Endpoint</span>
+          <code id="epChatUrl">https://render-service-dzbh.onrender.com/v1/chat/completions</code>
+          <button class="btn btn-ghost btn-sm copy-btn" data-target="epChatUrl" type="button">Copy</button>
+        </div>
+        <div class="endpoint-row" style="margin-bottom:16px;">
+          <span class="muted">Image Endpoint</span>
+          <code id="epImageUrl">https://render-service-dzbh.onrender.com/v1/images/generations</code>
+          <button class="btn btn-ghost btn-sm copy-btn" data-target="epImageUrl" type="button">Copy</button>
+        </div>
+
+        <div class="tabs">
+          <button class="tab-btn active" data-snippet="curl-chat" type="button">cURL Chat</button>
+          <button class="tab-btn" data-snippet="curl-img" type="button">cURL Image</button>
+          <button class="tab-btn" data-snippet="python" type="button">Python</button>
+          <button class="tab-btn" data-snippet="node" type="button">JavaScript</button>
+          <button id="copySnippetBtn" class="btn btn-ghost btn-sm" type="button" style="margin-left:auto;">Copy Snippet</button>
+        </div>
+        <pre id="snippetPre" class="code-block"></pre>
+      </div>
+    </section>
+
+    <!-- Features Grid -->
+    <section class="section grid grid-3">
+      <div class="card">
+        <h3 style="margin:0 0 8px;">Watermark-Free Images</h3>
+        <p class="muted" style="margin:0;">Multi-provider fallback pipeline prioritizes Cloudflare Flux, TraxDinosaur, and AI Horde SDXL with zero watermarks.</p>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 8px;">Android App + Online HD Voices</h3>
+        <p class="muted" style="margin:0;">2 clean tabs (Chat &amp; API Keys), real-time online neural voices, live server ping, and instant APK download at <code>/download</code>.</p>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 8px;">Direct Telegram Support</h3>
+        <p class="muted" style="margin:0 0 12px;">Need help with an API key, redeem code, or higher monthly quota? Message our support desk bot directly.</p>
+        <a id="cardSupportLink" class="btn btn-ghost btn-sm" href="https://t.me/STHelpDeskBot" target="_blank" rel="noopener">Open @STHelpDeskBot →</a>
+      </div>
+    </section>
+
+    <footer>
+      <div>© Ai Api Hub • Unified Chat &amp; Image API Platform</div>
+      <div class="footer-links">
+        <a href="/download">Download APK</a>
+        <a id="footerSupport" href="https://t.me/STHelpDeskBot" target="_blank" rel="noopener">@STHelpDeskBot Support</a>
+        <a id="footerGroup" href="https://t.me/+nD1tEjd_cio1NTI1" target="_blank" rel="noopener">Telegram Group</a>
+        <a id="footerChannel" href="https://t.me/AIAPIHUB_Official" target="_blank" rel="noopener">Telegram Channel</a>
+        <a href="/admin">Admin</a>
+      </div>
+    </footer>
+  </main>
+
+  <!-- Confirm API Key Creation Modal -->
+  <div id="confirmKeyModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <h3 style="margin:0 0 8px;font-size:19px;">Confirm API Key Settings</h3>
+      <p class="muted" style="margin:0 0 16px;">Please review your monthly limit and expiry before generating the key:</p>
+      <div class="endpoint-row"><span class="muted">Label</span><strong id="cfLabel">--</strong></div>
+      <div class="endpoint-row"><span class="muted">Validity</span><strong id="cfExpiry">--</strong></div>
+      <div class="endpoint-row"><span class="muted">Monthly Limit</span><strong id="cfMonthly">--</strong></div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;">
+        <button id="cancelConfirmKeyBtn" class="btn btn-ghost" type="button">Cancel</button>
+        <button id="confirmCreateKeyBtn" class="btn btn-primary" type="button">Confirm &amp; Generate</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="/admin-assets/portal.js?v=1"></script>
+</body>
+</html>

@@ -1,0 +1,441 @@
+(() => {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  let webConfig = null;
+  let currentUser = null;
+  let idToken = "";
+  let activeSnippet = "curl-chat";
+  let pendingKeyPayload = null;
+  let toastTimer = null;
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function showToast(msg, isErr = false) {
+    const el = $("toast");
+    if (!el) return;
+    el.textContent = msg;
+    el.className = isErr ? "toast err" : "toast";
+    el.classList.remove("hidden");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add("hidden"), 3600);
+  }
+
+  async function copyText(text, label = "Copied!") {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(label);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      showToast(label);
+    }
+  }
+
+  function getBaseUrl() {
+    return (webConfig && webConfig.baseUrl) || `${window.location.origin}/v1`;
+  }
+
+  function renderSnippet() {
+    const base = getBaseUrl();
+    const snippets = {
+      "curl-chat": `curl ${base}/chat/completions \\\n  -H "Authorization: Bearer YOUR_AAH_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "model": "ai-api-hub",\n    "messages": [{"role": "user", "content": "Hello Ai Api Hub!"}]\n  }'`,
+      "curl-img": `curl ${base}/images/generations \\\n  -H "Authorization: Bearer YOUR_AAH_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "model": "ai-api-hub-image",\n    "prompt": "futuristic neon city at sunset, ultra detailed",\n    "size": "1024x1024"\n  }'`,
+      python: `from openai import OpenAI\n\nclient = OpenAI(\n    api_key="YOUR_AAH_KEY",\n    base_url="${base}"\n)\n\nreply = client.chat.completions.create(\n    model="ai-api-hub",\n    messages=[{"role": "user", "content": "Write a haiku about coding"}]\n)\nprint(reply.choices[0].message.content)`,
+      node: `const res = await fetch("${base}/chat/completions", {\n  method: "POST",\n  headers: {\n    "Authorization": "Bearer YOUR_AAH_KEY",\n    "Content-Type": "application/json"\n  },\n  body: JSON.stringify({\n    model: "ai-api-hub",\n    messages: [{ role: "user", content: "Explain APIs in 2 lines" }]\n  })\n});\nconst data = await res.json();\nconsole.log(data.choices[0].message.content);`,
+    };
+    const pre = $("snippetPre");
+    if (pre) pre.textContent = snippets[activeSnippet] || snippets["curl-chat"];
+  }
+
+  async function pingServer() {
+    const pill = $("liveStatusBtn");
+    const text = $("liveStatusText");
+    const stat = $("statPing");
+    const sub = $("statPingSub");
+    const t0 = performance.now();
+    try {
+      const resp = await fetch("/health", { cache: "no-store" });
+      const ms = Math.max(1, Math.round(performance.now() - t0));
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      pill.classList.remove("offline");
+      text.textContent = `Online • ${ms}ms`;
+      if (stat) stat.textContent = `${ms} ms`;
+      if (sub) sub.textContent = data.enabledProviders ? `${data.enabledProviders} chat routes live` : "Server healthy";
+    } catch {
+      pill.classList.add("offline");
+      text.textContent = "Server Offline";
+      if (stat) stat.textContent = "Offline";
+      if (sub) sub.textContent = "Tap pill to retry";
+    }
+  }
+
+  async function loadWebConfig() {
+    const resp = await fetch("/api/web-config", { cache: "no-store" });
+    if (!resp.ok) throw new Error("Failed to load config");
+    webConfig = await resp.json();
+
+    const base = webConfig.baseUrl;
+    $("epBaseUrl").textContent = base;
+    $("epChatUrl").textContent = webConfig.chatEndpoint || `${base}/chat/completions`;
+    $("epImageUrl").textContent = webConfig.imageEndpoint || `${base}/images/generations`;
+    $("statChatProviders").textContent = webConfig.enabledChatProviders ?? 0;
+    $("statImgProviders").textContent = webConfig.enabledImgProviders ?? 0;
+    $("statVersion").textContent = `v${webConfig.appVersion || "2.1.0"}`;
+
+    const supportUrl = webConfig.supportBotUrl || "https://t.me/STHelpDeskBot";
+    ["navSupportLink", "heroSupportLink", "cardSupportLink", "footerSupport"].forEach((id) => {
+      const el = $(id);
+      if (el) el.href = supportUrl;
+    });
+    if (webConfig.telegramGroupUrl) {
+      $("tgGroupLink").href = webConfig.telegramGroupUrl;
+      $("footerGroup").href = webConfig.telegramGroupUrl;
+    }
+    if (webConfig.telegramChannelUrl) {
+      $("tgChannelLink").href = webConfig.telegramChannelUrl;
+      $("footerChannel").href = webConfig.telegramChannelUrl;
+    }
+    if (webConfig.telegramGroupBonus !== undefined) $("tgGroupBonus").textContent = webConfig.telegramGroupBonus;
+    if (webConfig.telegramChannelBonus !== undefined) $("tgChannelBonus").textContent = webConfig.telegramChannelBonus;
+
+    const offerEl = $("offerBannerText");
+    if (webConfig.offerActive) {
+      offerEl.textContent = `${webConfig.offerLabel || "Free Unlimited Offer"} — ACTIVE NOW`;
+    } else {
+      offerEl.textContent = "Developer API Platform • Chat & Watermark-Free Image Models";
+    }
+
+    renderSnippet();
+  }
+
+  async function apiFetch(url, options = {}) {
+    if (!currentUser) throw new Error("Please sign in first.");
+    idToken = await currentUser.getIdToken();
+    const resp = await fetch(url, {
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`,
+        ...(options.headers || {}),
+      },
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data.error || `Request failed (${resp.status})`);
+    }
+    return data;
+  }
+
+  function formatExpiry(iso) {
+    if (!iso) return "Never";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toISOString().slice(0, 10);
+  }
+
+  async function refreshDashboard() {
+    if (!currentUser) return;
+    try {
+      const [keysData, rewardsData] = await Promise.all([
+        apiFetch("/api/user/api-keys"),
+        apiFetch("/api/user/rewards"),
+      ]);
+
+      $("kpiTodayReqs").textContent = keysData.todayTotalRequests ?? 0;
+      $("kpiMonthReqs").textContent = keysData.monthTotalRequests ?? 0;
+      const list = Array.isArray(keysData.keys) ? keysData.keys : [];
+      $("kpiActiveKeys").textContent = list.filter((k) => k.enabled && !k.isExpired).length;
+      $("kpiMaxKeys").textContent = keysData.maxKeysPerUser ?? 10;
+
+      if (rewardsData.offerActive) {
+        $("kpiTokens").textContent = "∞";
+        $("kpiOfferNote").textContent = `${rewardsData.offerLabel || "Free Unlimited"} (+${rewardsData.tokenBalance || 0} wallet)`;
+      } else {
+        $("kpiTokens").textContent = String(rewardsData.tokenBalance ?? 0);
+        $("kpiOfferNote").textContent = `Today left: ${rewardsData.remainingToday ?? 0}`;
+      }
+
+      $("myInviteCode").textContent = rewardsData.inviteCode || "------";
+      const gBtn = $("claimTgGroupBtn");
+      const cBtn = $("claimTgChannelBtn");
+      gBtn.disabled = Boolean(rewardsData.claimedTelegramGroup);
+      gBtn.textContent = rewardsData.claimedTelegramGroup ? "Claimed ✓" : "Claim";
+      cBtn.disabled = Boolean(rewardsData.claimedTelegramChannel);
+      cBtn.textContent = rewardsData.claimedTelegramChannel ? "Claimed ✓" : "Claim";
+
+      const tbody = $("keysTbody");
+      if (list.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" class="muted">No API keys yet. Create your first key above!</td></tr>`;
+      } else {
+        tbody.innerHTML = list
+          .map((k) => {
+            const limitStr = Number(k.monthlyLimit) === 0 ? "Unlimited" : String(k.monthlyLimit);
+            const expired = Boolean(k.isExpired);
+            const statusHtml = !k.enabled
+              ? `<span class="badge err">Disabled</span>`
+              : expired
+                ? `<span class="badge warn">Expired</span>`
+                : `<span class="badge">Active</span>`;
+            return `<tr>
+              <td><strong>${escapeHtml(k.label)}</strong></td>
+              <td><code>${escapeHtml(k.keyMasked || "aah-****")}</code></td>
+              <td>${escapeHtml(k.usedToday ?? 0)}</td>
+              <td>${escapeHtml(k.usedThisMonth ?? 0)} / ${escapeHtml(limitStr)}</td>
+              <td>${escapeHtml(formatExpiry(k.expiresAt))}</td>
+              <td>${statusHtml}</td>
+              <td><button class="btn btn-danger btn-sm revoke-key-btn" data-id="${escapeHtml(k.id)}" type="button">Revoke</button></td>
+            </tr>`;
+          })
+          .join("");
+        tbody.querySelectorAll(".revoke-key-btn").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const id = btn.getAttribute("data-id");
+            if (!id) return;
+            if (!window.confirm("Revoke and permanently delete this API key?")) return;
+            try {
+              await apiFetch(`/api/user/api-keys/${encodeURIComponent(id)}`, { method: "DELETE" });
+              showToast("API key revoked.");
+              await refreshDashboard();
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          });
+        });
+      }
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  function updateAuthUi(user) {
+    currentUser = user;
+    const signedIn = Boolean(user);
+    $("navSignInBtn").classList.toggle("hidden", signedIn);
+    $("heroSignInBtn").classList.toggle("hidden", signedIn);
+    $("navUserWrap").classList.toggle("hidden", !signedIn);
+    $("dashboardSection").classList.toggle("hidden", !signedIn);
+
+    if (user) {
+      $("navUserName").textContent = user.displayName || user.email || "Developer";
+      const avatar = $("navUserAvatar");
+      if (user.photoURL) {
+        avatar.src = user.photoURL;
+        avatar.classList.remove("hidden");
+      } else {
+        avatar.classList.add("hidden");
+      }
+      refreshDashboard();
+    }
+  }
+
+  function initFirebase() {
+    const cfg = webConfig && webConfig.firebase;
+    if (!cfg || !cfg.apiKey || !window.firebase) {
+      $("authNotice").textContent = "Google Sign-In configuration missing. Please check server settings.";
+      $("authNotice").classList.remove("hidden");
+      return;
+    }
+    if (!firebase.apps.length) {
+      firebase.initializeApp({
+        apiKey: cfg.apiKey,
+        authDomain: cfg.authDomain,
+        projectId: cfg.projectId,
+        storageBucket: cfg.storageBucket,
+        messagingSenderId: cfg.messagingSenderId,
+      });
+    }
+    const auth = firebase.auth();
+    auth.onAuthStateChanged((user) => {
+      updateAuthUi(user);
+    });
+
+    const handleSignIn = async () => {
+      $("authNotice").classList.add("hidden");
+      const provider = new firebase.auth.GoogleAuthProvider();
+      try {
+        await auth.signInWithPopup(provider);
+        showToast("Signed in with Google!");
+      } catch (err) {
+        const code = err && err.code ? String(err.code) : "";
+        if (code === "auth/unauthorized-domain") {
+          $("authNotice").textContent =
+            `Add "${window.location.hostname}" in Firebase Console → Authentication → Settings → Authorized domains to enable web Google Sign-In.`;
+          $("authNotice").classList.remove("hidden");
+        } else if (code !== "auth/popup-closed-by-user") {
+          showToast(err.message || "Google Sign-In failed.", true);
+        }
+      }
+    };
+
+    $("navSignInBtn").addEventListener("click", handleSignIn);
+    $("heroSignInBtn").addEventListener("click", handleSignIn);
+    $("navSignOutBtn").addEventListener("click", async () => {
+      await auth.signOut();
+      showToast("Signed out.");
+    });
+  }
+
+  function wireEvents() {
+    $("liveStatusBtn").addEventListener("click", pingServer);
+    $("refreshDashBtn").addEventListener("click", refreshDashboard);
+
+    document.querySelectorAll(".copy-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = $(btn.getAttribute("data-target"));
+        if (target) copyText(target.textContent.trim(), "Endpoint copied!");
+      });
+    });
+
+    document.querySelectorAll("[data-snippet]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeSnippet = btn.getAttribute("data-snippet");
+        document.querySelectorAll("[data-snippet]").forEach((b) => b.classList.toggle("active", b === btn));
+        renderSnippet();
+      });
+    });
+
+    $("copySnippetBtn").addEventListener("click", () => {
+      copyText($("snippetPre").textContent, "Snippet copied!");
+    });
+
+    $("createKeyForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (!currentUser) {
+        showToast("Sign in with Google first.", true);
+        return;
+      }
+      const label = $("keyLabelInput").value.trim() || "Web API Key";
+      const expiryDays = Number($("keyExpirySelect").value) || 365;
+      const monthlyRaw = Number($("keyMonthlyInput").value);
+      const monthlyLimit = Number.isFinite(monthlyRaw) && monthlyRaw >= 0 ? Math.round(monthlyRaw) : 10000;
+      pendingKeyPayload = { label, expiryDays, monthlyLimit };
+      $("cfLabel").textContent = label;
+      $("cfExpiry").textContent = `${expiryDays} days`;
+      $("cfMonthly").textContent = monthlyLimit === 0 ? "Unlimited" : `${monthlyLimit} requests / month`;
+      $("confirmKeyModal").classList.remove("hidden");
+    });
+
+    $("cancelConfirmKeyBtn").addEventListener("click", () => {
+      pendingKeyPayload = null;
+      $("confirmKeyModal").classList.add("hidden");
+    });
+
+    $("confirmCreateKeyBtn").addEventListener("click", async () => {
+      if (!pendingKeyPayload) return;
+      const payload = pendingKeyPayload;
+      pendingKeyPayload = null;
+      $("confirmKeyModal").classList.add("hidden");
+      try {
+        const res = await apiFetch("/api/user/api-keys", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        $("revealedKeyText").textContent = res.apiKey || "";
+        $("revealedKeyBox").classList.remove("hidden");
+        $("keyLabelInput").value = "";
+        showToast("API key generated! Copy it now.");
+        await refreshDashboard();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    $("copyNewKeyBtn").addEventListener("click", () => {
+      copyText($("revealedKeyText").textContent.trim(), "API key copied!");
+    });
+    $("dismissNewKeyBtn").addEventListener("click", () => {
+      $("revealedKeyBox").classList.add("hidden");
+    });
+
+    $("copyInviteBtn").addEventListener("click", () => {
+      const code = $("myInviteCode").textContent.trim();
+      if (code && code !== "------") copyText(code, "Invite code copied!");
+    });
+
+    $("redeemForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const code = $("redeemCodeInput").value.trim();
+      if (!code) return;
+      try {
+        const res = await apiFetch("/api/user/redeem", {
+          method: "POST",
+          body: JSON.stringify({ code }),
+        });
+        $("redeemCodeInput").value = "";
+        showToast(res.message || "Redeem code applied!");
+        await refreshDashboard();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    $("inviteForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const code = $("inviteCodeInput").value.trim();
+      if (!code) return;
+      try {
+        const res = await apiFetch("/api/user/invite/claim", {
+          method: "POST",
+          body: JSON.stringify({ code }),
+        });
+        $("inviteCodeInput").value = "";
+        showToast(res.message || "Invite bonus applied!");
+        await refreshDashboard();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    $("claimTgGroupBtn").addEventListener("click", async () => {
+      try {
+        const res = await apiFetch("/api/user/rewards/telegram", {
+          method: "POST",
+          body: JSON.stringify({ target: "group" }),
+        });
+        showToast(res.message || "Telegram Group bonus claimed!");
+        await refreshDashboard();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    $("claimTgChannelBtn").addEventListener("click", async () => {
+      try {
+        const res = await apiFetch("/api/user/rewards/telegram", {
+          method: "POST",
+          body: JSON.stringify({ target: "channel" }),
+        });
+        showToast(res.message || "Telegram Channel bonus claimed!");
+        await refreshDashboard();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
+
+  async function boot() {
+    wireEvents();
+    pingServer();
+    try {
+      await loadWebConfig();
+      initFirebase();
+    } catch (err) {
+      showToast(err.message || "Could not load portal config.", true);
+    }
+  }
+
+  boot();
+})();

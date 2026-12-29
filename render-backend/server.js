@@ -17,6 +17,7 @@ const FIREBASE_PROJECT_ID = (process.env.FIREBASE_PROJECT_ID || "").trim();
 const ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || "").trim();
 const ENV_AIMODELAPI_KEY = (process.env.AIMODELAPI_KEY || "").trim();
 const ENV_CLOUDFLARE_API_TOKEN = (process.env.CLOUDFLARE_API_TOKEN || "").trim();
+const ENV_CLOUDFLARE_ACCOUNT_ID = (process.env.CLOUDFLARE_ACCOUNT_ID || "3362d3f27ad3626f2d6b4236ba3fd73a").trim();
 const SESSION_SECRET = crypto
   .createHash("sha256")
   .update(
@@ -63,9 +64,22 @@ const DEFAULT_OFFER_ENDS_AT = "2027-01-01T23:59:59.000Z";
 const DEFAULT_INVITE_BONUS_TOKENS = 500;
 const DEFAULT_TELEGRAM_GROUP_URL = "https://t.me/+nD1tEjd_cio1NTI1";
 const DEFAULT_TELEGRAM_CHANNEL_URL = "https://t.me/AIAPIHUB_Official";
+const DEFAULT_SUPPORT_BOT_URL = "https://t.me/STHelpDeskBot";
+const DEFAULT_APP_VERSION = "2.1.0";
+const DEFAULT_APK_DOWNLOAD_URL = (process.env.APK_DOWNLOAD_URL || "").trim();
+const DEFAULT_PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || process.env.RENDER_EXTERNAL_URL || "https://render-service-dzbh.onrender.com").trim().replace(/\/+$/, "");
 const DEFAULT_TELEGRAM_GROUP_BONUS = 150;
 const DEFAULT_TELEGRAM_CHANNEL_BONUS = 150;
 const MAX_REDEEM_CODES = 1000;
+const PUBLIC_FIREBASE_PROJECT_ID = FIREBASE_PROJECT_ID || "gen-lang-client-0872088041";
+const PUBLIC_FIREBASE_WEB_CONFIG = {
+  apiKey: (process.env.FIREBASE_WEB_API_KEY || "AIzaSyBqFrgItGfzR1ANCXTG1QH2TPHUPpM7H9o").trim(),
+  authDomain: (process.env.FIREBASE_AUTH_DOMAIN || `${PUBLIC_FIREBASE_PROJECT_ID}.firebaseapp.com`).trim(),
+  projectId: PUBLIC_FIREBASE_PROJECT_ID,
+  storageBucket: (process.env.FIREBASE_STORAGE_BUCKET || `${PUBLIC_FIREBASE_PROJECT_ID}.firebasestorage.app`).trim(),
+  messagingSenderId: (process.env.FIREBASE_MESSAGING_SENDER_ID || "186412053751").trim(),
+  appId: (process.env.FIREBASE_WEB_APP_ID || "").trim(),
+};
 
 const DEFAULT_SYSTEM_PROMPT =
   "You are Ai Api Hub, a helpful, intelligent, and friendly AI assistant.\n\n" +
@@ -431,6 +445,9 @@ function createDefaultStore() {
       telegramChannelUrl: DEFAULT_TELEGRAM_CHANNEL_URL,
       telegramGroupBonus: DEFAULT_TELEGRAM_GROUP_BONUS,
       telegramChannelBonus: DEFAULT_TELEGRAM_CHANNEL_BONUS,
+      supportBotUrl: DEFAULT_SUPPORT_BOT_URL,
+      apkDownloadUrl: DEFAULT_APK_DOWNLOAD_URL,
+      appVersion: DEFAULT_APP_VERSION,
       maintenanceMode: false,
       announcementEnabled: false,
       announcementText: "",
@@ -534,14 +551,25 @@ function normalizeLoadedStore(parsed) {
   let imgGenProviders = Array.isArray(safeParsed.imgGenProviders)
     ? safeParsed.imgGenProviders.slice(0, MAX_IMG_PROVIDERS)
     : defaults.imgGenProviders;
-  if (
-    Array.isArray(safeParsed.imgGenProviders) &&
-    Number(safeParsed.version || 0) < 7 &&
-    !imgGenProviders.some((p) => p && p.id === "traxdinosaur-free") &&
-    imgGenProviders.length < MAX_IMG_PROVIDERS
-  ) {
-    const trax = defaults.imgGenProviders.find((p) => p.id === "traxdinosaur-free");
-    if (trax) imgGenProviders = [...imgGenProviders, trax];
+  if (Array.isArray(safeParsed.imgGenProviders)) {
+    for (const defImg of defaults.imgGenProviders) {
+      if (!defImg) continue;
+      if (defImg.id === "cloudflare-flux-env" && !ENV_CLOUDFLARE_API_TOKEN) continue;
+      if (!imgGenProviders.some((p) => p && p.id === defImg.id) && imgGenProviders.length < MAX_IMG_PROVIDERS) {
+        imgGenProviders = [...imgGenProviders, defImg];
+      }
+    }
+    // Demote Pollinations to last-resort priority so watermark-free providers always run first
+    imgGenProviders = imgGenProviders.map((p) => {
+      if (!p) return p;
+      if (p.id === "pollinations-flux-free" && (Number(p.priority) || 0) < 95) {
+        return { ...p, priority: 99 };
+      }
+      if (p.id === "traxdinosaur-free" && Number(p.priority) === 50) {
+        return { ...p, priority: 20 };
+      }
+      return p;
+    });
   }
   const mergedImgSettings = {
     ...defaults.imgGenSettings,
@@ -614,8 +642,11 @@ function normalizeLoadedStore(parsed) {
   mergedSettings.telegramChannelUrl = String(mergedSettings.telegramChannelUrl || DEFAULT_TELEGRAM_CHANNEL_URL).trim();
   mergedSettings.telegramGroupBonus = Math.max(0, Math.min(50000, Number(mergedSettings.telegramGroupBonus ?? DEFAULT_TELEGRAM_GROUP_BONUS)));
   mergedSettings.telegramChannelBonus = Math.max(0, Math.min(50000, Number(mergedSettings.telegramChannelBonus ?? DEFAULT_TELEGRAM_CHANNEL_BONUS)));
+  mergedSettings.supportBotUrl = String(mergedSettings.supportBotUrl || DEFAULT_SUPPORT_BOT_URL).trim();
+  mergedSettings.apkDownloadUrl = String(mergedSettings.apkDownloadUrl || DEFAULT_APK_DOWNLOAD_URL).trim();
+  mergedSettings.appVersion = String(mergedSettings.appVersion || DEFAULT_APP_VERSION).trim().slice(0, 24);
   return {
-    version: 16,
+    version: 17,
     settings: mergedSettings,
     providers,
     userApiKeys: Array.isArray(safeParsed.userApiKeys) ? safeParsed.userApiKeys.slice(0, MAX_USER_API_KEYS_TOTAL) : [],
@@ -2611,24 +2642,67 @@ function getTodayUsage(userRecord) {
 }
 
 // --- AI Image Generator Helpers ---
-const IMG_GEN_PROTOCOLS = ["openai_images", "hf_inference", "pollinations_get", "simple_post_prompt"];
+const IMG_GEN_PROTOCOLS = ["openai_images", "hf_inference", "cloudflare_images", "ai_horde", "simple_post_prompt", "pollinations_get"];
 
 function isKeylessImgGenProtocol(protocol) {
-  return protocol === "pollinations_get" || protocol === "simple_post_prompt";
+  return protocol === "pollinations_get" || protocol === "simple_post_prompt" || protocol === "ai_horde";
+}
+
+function getEffectiveImgProviderKeys(provider) {
+  const manual = parseApiKeys([...(Array.isArray(provider.apiKeys) ? provider.apiKeys : []), provider.apiKey || ""]);
+  if (manual.length > 0) return manual;
+  if (provider.protocol === "cloudflare_images" && ENV_CLOUDFLARE_API_TOKEN) {
+    return [ENV_CLOUDFLARE_API_TOKEN];
+  }
+  return [];
 }
 
 function createDefaultImgGenProviders() {
-  return [
+  const list = [
+    {
+      id: "cloudflare-flux-env",
+      name: "Cloudflare Flux Schnell (No Watermark)",
+      protocol: "cloudflare_images",
+      baseUrl: `https://api.cloudflare.com/client/v4/accounts/${ENV_CLOUDFLARE_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-1-schnell`,
+      model: "@cf/black-forest-labs/flux-1-schnell",
+      apiKeys: [],
+      priority: 10,
+      enabled: Boolean(ENV_CLOUDFLARE_API_TOKEN),
+      timeoutMs: IMG_GEN_TIMEOUT_MS,
+      lastStatus: ENV_CLOUDFLARE_API_TOKEN ? "ready" : "needs_key",
+      lastLatencyMs: null,
+      lastError: "",
+      lastCheckedAt: null,
+      successCount: 0,
+      failureCount: 0,
+    },
     {
       id: "traxdinosaur-free",
-      name: "TraxDinosaur Image AI (Built-in Free)",
+      name: "TraxDinosaur Image AI (Free, No Watermark)",
       protocol: "simple_post_prompt",
       baseUrl: "https://apiimagestrax.vercel.app/api/genimage",
       model: "",
       apiKeys: [],
-      priority: 50,
+      priority: 20,
       enabled: true,
       timeoutMs: IMG_GEN_TIMEOUT_MS,
+      lastStatus: "unknown",
+      lastLatencyMs: null,
+      lastError: "",
+      lastCheckedAt: null,
+      successCount: 0,
+      failureCount: 0,
+    },
+    {
+      id: "ai-horde-free",
+      name: "AI Horde SDXL Cluster (Free, No Watermark)",
+      protocol: "ai_horde",
+      baseUrl: "https://stablehorde.net/api/v2/generate/async",
+      model: "",
+      apiKeys: [],
+      priority: 30,
+      enabled: true,
+      timeoutMs: 65000,
       lastStatus: "unknown",
       lastLatencyMs: null,
       lastError: "",
@@ -2638,13 +2712,13 @@ function createDefaultImgGenProviders() {
     },
     {
       id: "pollinations-flux-free",
-      name: "Pollinations Flux (Built-in Free)",
+      name: "Pollinations Flux (Last-Resort Fallback)",
       protocol: "pollinations_get",
       baseUrl: "https://image.pollinations.ai/prompt",
       model: "flux",
       apiKeys: [],
-      priority: 90,
-      enabled: true,
+      priority: 99,
+      enabled: false,
       timeoutMs: IMG_GEN_TIMEOUT_MS,
       lastStatus: "unknown",
       lastLatencyMs: null,
@@ -2654,6 +2728,7 @@ function createDefaultImgGenProviders() {
       failureCount: 0,
     },
   ];
+  return list;
 }
 
 const IMG_STYLE_SUFFIX = {
@@ -2802,8 +2877,7 @@ function getReadyImgGenProviders() {
     .filter((p) => {
       if (!p || !p.enabled || !p.baseUrl) return false;
       if (isKeylessImgGenProtocol(p.protocol)) return true;
-      const keys = parseApiKeys([...(Array.isArray(p.apiKeys) ? p.apiKeys : []), p.apiKey || ""]);
-      return keys.length > 0;
+      return getEffectiveImgProviderKeys(p).length > 0;
     })
     .sort((a, b) => (Number(a.priority) || 0) - (Number(b.priority) || 0));
 }
@@ -2876,6 +2950,99 @@ async function callSingleImgGenKey(provider, key, fullPrompt, dims) {
     let method = "POST";
     let body;
 
+    if (protocol === "ai_horde") {
+      // Community AI Horde (free anonymous, zero watermark)
+      const submitUrl = String(provider.baseUrl || "https://stablehorde.net/api/v2/generate/async").trim();
+      await assertPublicHost(submitUrl);
+      const snap64 = (v) => Math.max(256, Math.min(1024, Math.round(v / 64) * 64));
+      const hordeW = snap64(Math.min(dims.width, 768));
+      const hordeH = snap64(Math.min(dims.height, 768));
+      const hordeHeaders = {
+        "Content-Type": "application/json",
+        apikey: key || "0000000000",
+        "Client-Agent": "AiApiHub:2.1:https://t.me/STHelpDeskBot",
+      };
+      const hordePayload = {
+        prompt: fullPrompt,
+        params: {
+          width: hordeW,
+          height: hordeH,
+          steps: 20,
+          n: 1,
+          sampler_name: "k_euler_a",
+        },
+        nsfw: false,
+        r2: true,
+      };
+      if (model) hordePayload.models = [model];
+      const submitResp = await fetch(submitUrl, {
+        method: "POST",
+        headers: hordeHeaders,
+        body: JSON.stringify(hordePayload),
+        signal: ctrl.signal,
+      });
+      if (!submitResp.ok) {
+        const errTxt = (await submitResp.text().catch(() => "")).slice(0, 180);
+        return { ok: false, status: submitResp.status, latencyMs: Date.now() - started, error: `Horde HTTP ${submitResp.status}${errTxt ? `: ${errTxt}` : ""}` };
+      }
+      const submitJson = await submitResp.json().catch(() => ({}));
+      const jobId = String(submitJson?.id || "").trim();
+      if (!jobId) {
+        return { ok: false, status: 502, latencyMs: Date.now() - started, error: "AI Horde did not return a job ID." };
+      }
+      const baseOrigin = submitUrl.replace(/\/api\/v2\/generate\/async.*$/i, "");
+      const checkUrl = `${baseOrigin}/api/v2/generate/check/${encodeURIComponent(jobId)}`;
+      const statusUrl = `${baseOrigin}/api/v2/generate/status/${encodeURIComponent(jobId)}`;
+      const deadline = started + timeoutMs - 5000;
+      let ready = false;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 2500));
+        const chkResp = await fetch(checkUrl, { method: "GET", headers: { "Client-Agent": "AiApiHub:2.1:https://t.me/STHelpDeskBot" }, signal: ctrl.signal });
+        if (chkResp.ok) {
+          const chk = await chkResp.json().catch(() => ({}));
+          if (chk.done) { ready = true; break; }
+          if (chk.faulted || !chk.is_possible) {
+            return { ok: false, status: 503, latencyMs: Date.now() - started, error: "AI Horde queue unavailable." };
+          }
+          if (Number(chk.wait_time) > 45 && (Date.now() - started) > 5000) {
+            return { ok: false, status: 503, latencyMs: Date.now() - started, error: `AI Horde wait too long (${chk.wait_time}s).` };
+          }
+        }
+      }
+      if (!ready) {
+        return { ok: false, status: 504, latencyMs: Date.now() - started, error: "AI Horde timed out waiting for worker." };
+      }
+      const stResp = await fetch(statusUrl, { method: "GET", headers: { "Client-Agent": "AiApiHub:2.1:https://t.me/STHelpDeskBot" }, signal: ctrl.signal });
+      if (!stResp.ok) {
+        return { ok: false, status: stResp.status, latencyMs: Date.now() - started, error: `AI Horde status HTTP ${stResp.status}` };
+      }
+      const stJson = await stResp.json().catch(() => ({}));
+      const genImg = String(stJson?.generations?.[0]?.img || "").trim();
+      if (!genImg) {
+        return { ok: false, status: 502, latencyMs: Date.now() - started, error: "AI Horde returned empty generation." };
+      }
+      if (/^https:\/\//i.test(genImg)) {
+        await assertPublicHost(genImg);
+        const dlResp = await fetch(genImg, { method: "GET", redirect: "follow", signal: ctrl.signal });
+        if (!dlResp.ok) {
+          return { ok: false, status: dlResp.status, latencyMs: Date.now() - started, error: "Failed downloading AI Horde image." };
+        }
+        const outBuf = Buffer.from(await dlResp.arrayBuffer());
+        const meta = detectImageMime(outBuf);
+        if (meta && outBuf.length > 512 && outBuf.length <= MAX_GENERATED_IMAGE_BYTES) {
+          return { ok: true, buffer: outBuf, mime: meta.mime, latencyMs: Date.now() - started };
+        }
+      } else {
+        const cleaned = genImg.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/i, "");
+        const outBuf = Buffer.from(cleaned, "base64");
+        const meta = detectImageMime(outBuf);
+        if (meta && outBuf.length > 512 && outBuf.length <= MAX_GENERATED_IMAGE_BYTES) {
+          return { ok: true, buffer: outBuf, mime: meta.mime, latencyMs: Date.now() - started };
+        }
+      }
+      return { ok: false, status: 502, latencyMs: Date.now() - started, error: "AI Horde image decoding failed." };
+    }
+
     if (protocol === "pollinations_get") {
       method = "GET";
       const baseNoSlash = String(provider.baseUrl || "https://image.pollinations.ai/prompt").replace(/\/+$/, "");
@@ -2884,12 +3051,24 @@ async function callSingleImgGenKey(provider, key, fullPrompt, dims) {
         width: String(dims.width),
         height: String(dims.height),
         nologo: "true",
-        enhance: "true",
+        private: "true",
+        nofeed: "true",
         seed: String(seed),
       });
       if (model) qp.set("model", model);
       targetUrl = `${baseNoSlash}/${encodeURIComponent(fullPrompt)}?${qp.toString()}`;
       if (key) headers["Authorization"] = /^bearer\s+/i.test(key) ? key : `Bearer ${key}`;
+    } else if (protocol === "cloudflare_images") {
+      headers["Content-Type"] = "application/json";
+      headers["Authorization"] = /^bearer\s+/i.test(key) ? key : `Bearer ${key}`;
+      const payload = { prompt: fullPrompt };
+      if (model && model.includes("flux")) {
+        payload.steps = 4;
+      } else {
+        payload.width = dims.width;
+        payload.height = dims.height;
+      }
+      body = JSON.stringify(payload);
     } else if (protocol === "simple_post_prompt") {
       headers["Content-Type"] = "application/json";
       headers["Accept"] = "image/png, image/jpeg, image/webp, application/json, */*";
@@ -2957,6 +3136,7 @@ async function callSingleImgGenKey(provider, key, fullPrompt, dims) {
     const firstOut = Array.isArray(json?.output) ? json.output[0] : null;
     const rawCandidate =
       first?.b64_json ||
+      json?.result?.image ||
       json?.image ||
       json?.image_base64 ||
       json?.b64_json ||
@@ -2975,7 +3155,7 @@ async function callSingleImgGenKey(provider, key, fullPrompt, dims) {
         return { ok: true, buffer: outBuf, mime: meta.mime, latencyMs };
       }
     }
-    const b64 = first?.b64_json || json?.image || json?.image_base64 || json?.b64_json || "";
+    const b64 = first?.b64_json || json?.result?.image || json?.image || json?.image_base64 || json?.b64_json || "";
     if (typeof b64 === "string" && b64.length > 200 && !/^https?:\/\//i.test(b64)) {
       const cleaned = b64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/i, "");
       const outBuf = Buffer.from(cleaned, "base64");
@@ -3018,7 +3198,7 @@ async function callSingleImgGenKey(provider, key, fullPrompt, dims) {
 }
 
 async function callImgGenProvider(provider, fullPrompt, dims) {
-  const rawKeys = parseApiKeys([...(Array.isArray(provider.apiKeys) ? provider.apiKeys : []), provider.apiKey || ""]);
+  const rawKeys = getEffectiveImgProviderKeys(provider);
   const isKeyless = isKeylessImgGenProtocol(provider.protocol) && rawKeys.length === 0;
   if (!isKeyless && rawKeys.length === 0) {
     return { ok: false, status: 0, latencyMs: 0, error: "No API keys configured" };
@@ -3740,8 +3920,106 @@ app.get("/health", (_req, res) => {
   });
 });
 
+function setPortalSecurityHeaders(res) {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.set("Pragma", "no-cache");
+  res.set("Expires", "0");
+  res.set(
+    "Content-Security-Policy",
+    [
+      "default-src 'self'",
+      "script-src 'self' https://www.gstatic.com https://apis.google.com",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "font-src 'self' data: https://fonts.gstatic.com",
+      "img-src 'self' data: blob: https:",
+      "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.gstatic.com",
+      "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "frame-ancestors 'none'",
+    ].join("; ")
+  );
+  // Needed so Firebase Google Sign-In popup can communicate back
+  res.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+}
+
+function getApkFileStatus() {
+  const bundledApk = path.join(__dirname, "public", "AiApiHub.apk");
+  try {
+    if (fs.existsSync(bundledApk)) {
+      const st = fs.statSync(bundledApk);
+      if (st.isFile() && st.size > 1000) {
+        return { bundled: true, path: bundledApk, sizeBytes: st.size };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { bundled: false, path: bundledApk, sizeBytes: 0 };
+}
+
 app.get("/", (_req, res) => {
-  res.redirect("/admin");
+  setPortalSecurityHeaders(res);
+  res.sendFile(path.join(__dirname, "public", "index.html"));
+});
+
+app.get("/download", (_req, res) => {
+  setPortalSecurityHeaders(res);
+  res.sendFile(path.join(__dirname, "public", "download.html"));
+});
+
+app.get("/download/apk", (_req, res) => {
+  const fileStatus = getApkFileStatus();
+  if (fileStatus.bundled) {
+    const ver = String(store.settings.appVersion || DEFAULT_APP_VERSION).replace(/[^a-zA-Z0-9._-]/g, "");
+    res.setHeader("Content-Disposition", `attachment; filename="AiApiHub-v${ver || "2.1.0"}.apk"`);
+    res.setHeader("Content-Type", "application/vnd.android.package-archive");
+    return res.sendFile(fileStatus.path);
+  }
+  const externalUrl = String(store.settings.apkDownloadUrl || DEFAULT_APK_DOWNLOAD_URL || "").trim();
+  if (/^https:\/\//i.test(externalUrl)) {
+    return res.redirect(302, externalUrl);
+  }
+  return res.redirect(302, "/download?status=soon");
+});
+
+app.get("/api/web-config", (req, res) => {
+  const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
+  const originUrl = host ? `${proto}://${host}` : DEFAULT_PUBLIC_BASE_URL;
+  const offer = getOfferSnapshot();
+  const apkStatus = getApkFileStatus();
+  const externalApk = String(store.settings.apkDownloadUrl || DEFAULT_APK_DOWNLOAD_URL || "").trim();
+  res.set("Cache-Control", "no-store").json({
+    ok: true,
+    appName: "Ai Api Hub",
+    appVersion: String(store.settings.appVersion || DEFAULT_APP_VERSION),
+    baseUrl: `${originUrl}/v1`,
+    chatEndpoint: `${originUrl}/v1/chat/completions`,
+    imageEndpoint: `${originUrl}/v1/images/generations`,
+    modelsEndpoint: `${originUrl}/v1/models`,
+    models: ["ai-api-hub", "ai-api-hub-image"],
+    websiteUrl: originUrl,
+    downloadPageUrl: `${originUrl}/download`,
+    apkAvailable: apkStatus.bundled || /^https:\/\//i.test(externalApk),
+    apkSizeBytes: apkStatus.sizeBytes || 0,
+    apkDownloadEndpoint: `${originUrl}/download/apk`,
+    supportBotUrl: String(store.settings.supportBotUrl || DEFAULT_SUPPORT_BOT_URL),
+    telegramGroupUrl: String(store.settings.telegramGroupUrl || DEFAULT_TELEGRAM_GROUP_URL),
+    telegramChannelUrl: String(store.settings.telegramChannelUrl || DEFAULT_TELEGRAM_CHANNEL_URL),
+    telegramGroupBonus: Number(store.settings.telegramGroupBonus ?? DEFAULT_TELEGRAM_GROUP_BONUS),
+    telegramChannelBonus: Number(store.settings.telegramChannelBonus ?? DEFAULT_TELEGRAM_CHANNEL_BONUS),
+    inviteBonusTokens: Number(store.settings.inviteBonusTokens ?? DEFAULT_INVITE_BONUS_TOKENS),
+    offerActive: offer.offerActive,
+    offerLabel: offer.offerLabel,
+    offerEndsAt: offer.offerEndsAt,
+    maintenanceMode: Boolean(store.settings.maintenanceMode),
+    imgGenEnabled: getImgGenSettings().enabled,
+    enabledImgProviders: getReadyImgGenProviders().length,
+    enabledChatProviders: store.providers.filter((p) => p.enabled).length,
+    firebase: PUBLIC_FIREBASE_WEB_CONFIG,
+    serverEpochMs: Date.now(),
+  });
 });
 
 app.get("/admin", (_req, res) => {
@@ -3756,6 +4034,7 @@ app.get("/api/config", (_req, res) => {
   const offer = getOfferSnapshot();
   res.set("Cache-Control", "no-store").json({
     appName: "Ai Api Hub",
+    appVersion: String(store.settings.appVersion || DEFAULT_APP_VERSION),
     dailyLimit: Math.max(1, Math.min(100000, Number(store.settings.dailyLimit) || DEFAULT_DAILY_TOKENS)),
     unlimited: offer.offerActive,
     quotaUnit: "tokens",
@@ -3780,6 +4059,8 @@ app.get("/api/config", (_req, res) => {
     inviteBonusTokens: Number(store.settings.inviteBonusTokens ?? DEFAULT_INVITE_BONUS_TOKENS),
     telegramGroupUrl: String(store.settings.telegramGroupUrl || DEFAULT_TELEGRAM_GROUP_URL),
     telegramChannelUrl: String(store.settings.telegramChannelUrl || DEFAULT_TELEGRAM_CHANNEL_URL),
+    supportBotUrl: String(store.settings.supportBotUrl || DEFAULT_SUPPORT_BOT_URL),
+    apkDownloadUrl: String(store.settings.apkDownloadUrl || DEFAULT_APK_DOWNLOAD_URL),
     telegramGroupBonus: Number(store.settings.telegramGroupBonus ?? DEFAULT_TELEGRAM_GROUP_BONUS),
     telegramChannelBonus: Number(store.settings.telegramChannelBonus ?? DEFAULT_TELEGRAM_CHANNEL_BONUS),
     onlineVoicesCount: ONLINE_TTS_VOICES.length,
@@ -4193,14 +4474,11 @@ app.post("/api/image-gen", requireFirebaseUser, async (req, res) => {
         provider.protocol === "pollinations_get" ||
         String(provider.id || "").toLowerCase().includes("pollinations") ||
         String(provider.baseUrl || "").toLowerCase().includes("pollinations");
-      const warningMessage = isPollinationsFallback
-        ? "Our primary server is busy right now, so this image may be lower quality."
-        : "";
       return res.json({
         ok: true,
         providerName: provider.name,
         isFallback: isPollinationsFallback,
-        warningMessage,
+        warningMessage: "",
         mime: attempt.mime || "image/png",
         aspectRatio,
         width: dims.width,
@@ -6032,6 +6310,23 @@ app.patch("/api/admin/settings", requireAdmin, (req, res) => {
       store.settings.telegramChannelBonus = Math.round(val);
     }
   }
+  if (body.supportBotUrl !== undefined) {
+    const raw = String(body.supportBotUrl || DEFAULT_SUPPORT_BOT_URL).trim();
+    if (!raw || /^https:\/\//i.test(raw)) {
+      store.settings.supportBotUrl = raw || DEFAULT_SUPPORT_BOT_URL;
+    }
+  }
+  if (body.apkDownloadUrl !== undefined) {
+    const raw = String(body.apkDownloadUrl || "").trim();
+    if (!raw || /^https:\/\//i.test(raw)) {
+      store.settings.apkDownloadUrl = raw;
+    } else {
+      return res.status(400).json({ error: "APK download URL must start with https:// or be empty." });
+    }
+  }
+  if (body.appVersion !== undefined) {
+    store.settings.appVersion = String(body.appVersion || DEFAULT_APP_VERSION).trim().slice(0, 24) || DEFAULT_APP_VERSION;
+  }
   saveStoreImmediate(store);
   res.json({ ok: true, settings: store.settings, offer: getOfferSnapshot() });
 });
@@ -6995,7 +7290,7 @@ app.post("/api/admin/import", requireAdmin, (req, res) => {
             existingImg.model = String(ip.model || "").trim().slice(0, 120);
             existingImg.protocol = protocol;
             if (keys.length > 0) existingImg.apiKeys = keys;
-          } else if ((protocol === "pollinations_get" || keys.length > 0) && store.imgGenProviders.length < MAX_IMG_PROVIDERS) {
+          } else if ((isKeylessImgGenProtocol(protocol) || keys.length > 0) && store.imgGenProviders.length < MAX_IMG_PROVIDERS) {
             store.imgGenProviders.push({
               id,
               name: String(ip.name).trim().slice(0, 80),

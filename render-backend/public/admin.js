@@ -4,7 +4,7 @@
   // Auth uses a 30-day HttpOnly cookie set by the server (never localStorage/sessionStorage).
   let isAuthenticated = false;
   let cachedProviders = [];
-  let cachedTemplates = [];
+  let cachedImgProviders = [];
   let autoSmartRoutingEnabled = true;
   let probePollTimer = null;
   let toastTimer = null;
@@ -82,7 +82,7 @@
   function showLogin(msg) {
     isAuthenticated = false;
     cachedProviders = [];
-    cachedTemplates = [];
+    cachedImgProviders = [];
     $("adminPasswordInput").value = "";
     $("appView").classList.add("hidden");
     $("loginView").classList.remove("hidden");
@@ -108,7 +108,7 @@
         loadOverview(),
         loadApiKeys(),
         loadRedeemCodes(),
-        loadTemplates(),
+        loadImgProviders(),
         loadProviders(),
         loadNotifications(),
         loadUsers(),
@@ -183,6 +183,9 @@
     if ($("tgGroupBonusInput")) $("tgGroupBonusInput").value = cfg.telegramGroupBonus ?? 150;
     if ($("tgChannelUrlInput")) $("tgChannelUrlInput").value = cfg.telegramChannelUrl || "https://t.me/AIAPIHUB_Official";
     if ($("tgChannelBonusInput")) $("tgChannelBonusInput").value = cfg.telegramChannelBonus ?? 150;
+    if ($("supportBotUrlInput")) $("supportBotUrlInput").value = cfg.supportBotUrl || "https://t.me/STHelpDeskBot";
+    if ($("apkDownloadUrlInput")) $("apkDownloadUrlInput").value = cfg.apkDownloadUrl || "";
+    if ($("appVersionInput")) $("appVersionInput").value = cfg.appVersion || "2.1.0";
     if ($("maxAppsInput")) $("maxAppsInput").value = cfg.maxAppsPerUser ?? s.maxAppsPerUser ?? 5;
     $("maintenanceInput").checked = Boolean(cfg.maintenanceMode);
     if ($("oneAccountPerDeviceInput")) $("oneAccountPerDeviceInput").checked = cfg.enforceOneAccountPerDevice !== false;
@@ -458,111 +461,139 @@
     $("editModal")?.classList.add("hidden");
   }
 
-  function renderTemplates() {
-    const list = $("templateList");
+  function renderImgProviders() {
+    const list = $("imgProviderList");
     if (!list) return;
     list.replaceChildren();
-    if (cachedTemplates.length === 0) {
-      list.appendChild(makeEl("p", "muted", "No .zip HTML templates uploaded yet. Upload one above!"));
+    if (cachedImgProviders.length === 0) {
+      list.appendChild(makeEl("p", "muted", "No image providers configured yet. Add one above."));
       return;
     }
-
-    for (const t of cachedTemplates) {
+    for (const p of cachedImgProviders) {
       const item = makeEl("div", "provider-item");
       const meta = makeEl("div", "provider-meta");
-
       const titleRow = makeEl("div", "provider-title");
-      titleRow.appendChild(makeEl("span", "", t.name));
+      titleRow.appendChild(makeEl("span", "", p.name));
       titleRow.appendChild(
-        makeEl("span", t.enabled ? "badge badge-ok" : "badge badge-warn", t.enabled ? "Enabled" : "Disabled")
+        makeEl("span", p.enabled ? "badge badge-ok" : "badge badge-warn", p.enabled ? "Enabled" : "Disabled")
       );
-      titleRow.appendChild(
-        makeEl("span", "badge", `${t.fileCount || 1} file(s) • ${Math.max(1, Math.round((t.totalBytes || 0) / 1024))} KB`)
-      );
-      if (Array.isArray(t.permissions) && t.permissions.length > 0) {
-        for (const perm of t.permissions) {
-          titleRow.appendChild(makeEl("span", "badge badge-warn", perm.replace("android.permission.", "")));
-        }
+      titleRow.appendChild(makeEl("span", "badge", `P${p.priority ?? 0} • ${p.protocol}`));
+      if (p.protocol === "pollinations_get") {
+        titleRow.appendChild(makeEl("span", "badge badge-warn", "Fallback Only"));
       } else {
-        titleRow.appendChild(makeEl("span", "badge", "INTERNET only"));
+        titleRow.appendChild(makeEl("span", "badge badge-ok", "Watermark-Free"));
+      }
+      if (p.lastStatus === "ok") {
+        titleRow.appendChild(makeEl("span", "badge badge-ok", `OK ${p.lastLatencyMs ? `${p.lastLatencyMs}ms` : ""}`));
+      } else if (p.lastStatus && p.lastStatus !== "unknown") {
+        titleRow.appendChild(makeEl("span", "badge badge-err", p.lastStatus));
       }
 
-      const descLine = makeEl(
+      const urlLine = makeEl(
         "div",
         "provider-url",
-        `${t.description || "No description"} • Keywords: ${(t.keywords || []).join(", ") || "—"}`
+        `${p.baseUrl}${p.model ? ` • Model: ${p.model}` : ""}`
       );
-      const filesLine = makeEl(
+      const statsLine = makeEl(
         "div",
         "provider-url",
-        `ZIP: ${t.fileName || "template.zip"} • Files: ${(t.fileList || []).join(", ") || "index.html"}`
+        `Keys: ${p.keyCount ? p.apiKeyMasked : "Keyless / Env"} • OK: ${p.successCount || 0} / Fail: ${p.failureCount || 0}${p.lastError ? ` • Err: ${p.lastError}` : ""}`
       );
-      meta.append(titleRow, descLine, filesLine);
+      meta.append(titleRow, urlLine, statsLine);
 
       const actions = makeEl("div", "provider-actions");
+      const testBtn = makeEl("button", "btn btn-outline btn-sm", "Test");
+      testBtn.type = "button";
+      testBtn.addEventListener("click", async () => {
+        testBtn.disabled = true;
+        testBtn.textContent = "Testing...";
+        try {
+          const res = await apiFetch(`/api/admin/img-providers/${encodeURIComponent(p.id)}/test`, { method: "POST" });
+          if (res.ok) {
+            showToast(`${p.name} OK! ${res.latencyMs}ms • ${Math.round((res.bytes || 0) / 1024)} KB`, "ok");
+          } else {
+            showToast(`${p.name} failed: ${res.error || "Unknown error"}`, "err");
+          }
+          await loadImgProviders();
+        } catch (err) {
+          showToast(err.message, "err");
+        } finally {
+          testBtn.disabled = false;
+          testBtn.textContent = "Test";
+        }
+      });
+
       const toggleBtn = makeEl(
         "button",
-        t.enabled ? "btn btn-outline btn-sm" : "btn btn-success btn-sm",
-        t.enabled ? "Disable" : "Enable"
+        p.enabled ? "btn btn-outline btn-sm" : "btn btn-success btn-sm",
+        p.enabled ? "Disable" : "Enable"
       );
       toggleBtn.type = "button";
       toggleBtn.addEventListener("click", async () => {
         try {
-          await apiFetch(`/api/admin/templates/${encodeURIComponent(t.id)}`, {
+          await apiFetch(`/api/admin/img-providers/${encodeURIComponent(p.id)}`, {
             method: "PATCH",
-            body: JSON.stringify({ enabled: !t.enabled }),
+            body: JSON.stringify({ enabled: !p.enabled }),
           });
-          showToast(`${t.name} ${!t.enabled ? "enabled" : "disabled"}.`, "ok");
-          await Promise.all([loadTemplates(), loadOverview()]);
+          showToast(`${p.name} ${!p.enabled ? "enabled" : "disabled"}.`, "ok");
+          await loadImgProviders();
         } catch (err) {
           showToast(err.message, "err");
         }
       });
 
-      const editBtn = makeEl("button", "btn btn-outline btn-sm", "Edit");
-      editBtn.type = "button";
-      editBtn.addEventListener("click", () => openEditTemplateModal(t));
+      const prioBtn = makeEl("button", "btn btn-outline btn-sm", "Priority");
+      prioBtn.type = "button";
+      prioBtn.addEventListener("click", async () => {
+        const next = window.prompt(`New priority for "${p.name}" (smaller runs first):`, String(p.priority ?? 20));
+        if (next === null) return;
+        const val = Number(next);
+        if (!Number.isFinite(val)) return showToast("Enter a valid number.", "err");
+        try {
+          await apiFetch(`/api/admin/img-providers/${encodeURIComponent(p.id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ priority: val }),
+          });
+          showToast(`Updated priority to ${val}.`, "ok");
+          await loadImgProviders();
+        } catch (err) {
+          showToast(err.message, "err");
+        }
+      });
 
       const deleteBtn = makeEl("button", "btn btn-danger btn-sm", "Delete");
       deleteBtn.type = "button";
       deleteBtn.addEventListener("click", async () => {
-        if (!window.confirm(`Delete template "${t.name}"?`)) return;
+        if (!window.confirm(`Delete image provider "${p.name}"?`)) return;
         try {
-          await apiFetch(`/api/admin/templates/${encodeURIComponent(t.id)}`, { method: "DELETE" });
-          showToast(`Deleted template ${t.name}.`, "ok");
-          await Promise.all([loadTemplates(), loadOverview()]);
+          await apiFetch(`/api/admin/img-providers/${encodeURIComponent(p.id)}`, { method: "DELETE" });
+          showToast(`Deleted ${p.name}.`, "ok");
+          await loadImgProviders();
         } catch (err) {
           showToast(err.message, "err");
         }
       });
 
-      actions.append(toggleBtn, editBtn, deleteBtn);
+      actions.append(testBtn, toggleBtn, prioBtn, deleteBtn);
       item.append(meta, actions);
       list.appendChild(item);
     }
   }
 
-  async function loadTemplates() {
-    if (!$("templateList")) return;
-    const data = await apiFetch("/api/admin/templates");
-    cachedTemplates = Array.isArray(data.templates) ? data.templates : [];
-    renderTemplates();
-  }
-
-  function openEditTemplateModal(t) {
-    $("editTplId").value = t.id || "";
-    $("editTplName").value = t.name || "";
-    $("editTplKeywords").value = Array.isArray(t.keywords) ? t.keywords.join(", ") : "";
-    $("editTplDesc").value = t.description || "";
-    $("editTplPerms").value = Array.isArray(t.permissions) ? t.permissions.join("\n") : "";
-    $("editTplZipInput").value = "";
-    $("editTplEnabled").checked = Boolean(t.enabled);
-    showInlineError("editTplError", "");
-    $("editTemplateModal").classList.remove("hidden");
-  }
-
-  function closeEditTemplateModal() {
-    $("editTemplateModal")?.classList.add("hidden");
+  async function loadImgProviders() {
+    if (!$("imgProviderList")) return;
+    const data = await apiFetch("/api/admin/img-providers");
+    cachedImgProviders = Array.isArray(data.providers) ? data.providers : [];
+    const cfg = data.imgGenSettings || {};
+    const st = data.imgGenStats || {};
+    if ($("imgGenEnabledInput")) $("imgGenEnabledInput").checked = cfg.enabled !== false;
+    if ($("imgLimitInput")) $("imgLimitInput").value = cfg.limitPerAccount ?? 5;
+    if ($("imgQuotaModeSelect")) $("imgQuotaModeSelect").value = cfg.quotaMode === "lifetime" ? "lifetime" : "daily";
+    if ($("imgMaxPromptInput")) $("imgMaxPromptInput").value = cfg.maxPromptChars ?? 500;
+    if ($("imgStatsBadge")) {
+      $("imgStatsBadge").textContent = `${st.totalSucceeded || 0} OK / ${st.totalFailed || 0} Fail`;
+    }
+    renderImgProviders();
   }
 
   async function loadUsers() {
@@ -993,7 +1024,7 @@
       document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       const target = btn.getAttribute("data-tab");
-      ["overview", "apikeys", "templates", "providers", "notifications", "users", "reports"].forEach((name) => {
+      ["overview", "apikeys", "redeem", "imgproviders", "providers", "notifications", "users", "reports"].forEach((name) => {
         const sec = $(`tab-${name}`);
         if (sec) sec.classList.toggle("hidden", name !== target);
       });
@@ -1075,120 +1106,51 @@
 
   $("refreshApiKeysBtn")?.addEventListener("click", loadApiKeys);
 
-  $("tplZipInput")?.addEventListener("change", () => {
-    const f = $("tplZipInput").files && $("tplZipInput").files[0];
-    const hint = $("tplZipHint");
-    if (!hint) return;
-    hint.textContent = f ? `Selected: ${f.name} (${Math.max(1, Math.round(f.size / 1024))} KB)` : "";
+  $("refreshImgProvidersBtn")?.addEventListener("click", loadImgProviders);
+
+  $("imgSettingsForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/api/admin/img-settings", {
+        method: "PATCH",
+        body: JSON.stringify({
+          enabled: $("imgGenEnabledInput").checked,
+          limitPerAccount: Number($("imgLimitInput").value || 5),
+          quotaMode: $("imgQuotaModeSelect").value,
+          maxPromptChars: Number($("imgMaxPromptInput").value || 500),
+        }),
+      });
+      showToast("Image generation settings saved.", "ok");
+      await loadImgProviders();
+    } catch (err) {
+      showToast(err.message, "err");
+    }
   });
 
-  $("addTemplateForm")?.addEventListener("submit", async (e) => {
+  $("addImgProviderForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    showInlineError("addTemplateError", "");
-    const name = $("tplNameInput").value.trim();
-    const keywords = $("tplKeywordsInput").value.trim();
-    const description = $("tplDescInput").value.trim();
-    const file = $("tplZipInput").files && $("tplZipInput").files[0];
-    if (!name) {
-      showInlineError("addTemplateError", "Template name is required.");
-      return;
-    }
-    if (!file) {
-      showInlineError("addTemplateError", "Please choose a .zip file containing index.html.");
-      return;
-    }
-    if (file.size > 2_500_000) {
-      showInlineError("addTemplateError", "ZIP file exceeds 2.4 MB limit.");
-      return;
-    }
-    const checkedPerms = [...document.querySelectorAll("#tplPermCheckboxes input:checked")].map((el) => el.value);
-    const customPerms = $("tplCustomPermsInput").value.trim();
-    const permissions = [...checkedPerms, ...(customPerms ? [customPerms] : [])];
-
-    const btn = $("addTemplateBtn");
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = "Uploading ZIP...";
-    }
+    showInlineError("addImgProvError", "");
     try {
-      const zipBase64 = await fileToBase64(file);
-      await apiFetch("/api/admin/templates", {
+      await apiFetch("/api/admin/img-providers", {
         method: "POST",
         body: JSON.stringify({
-          name,
-          keywords,
-          description,
-          permissions,
-          zipBase64,
-          fileName: file.name,
+          name: $("imgProvNameInput").value.trim(),
+          protocol: $("imgProvProtocolSelect").value,
+          baseUrl: $("imgProvUrlInput").value.trim(),
+          model: $("imgProvModelInput").value.trim(),
+          priority: Number($("imgProvPriorityInput").value || 15),
+          apiKeys: $("imgProvKeysInput").value.trim(),
           enabled: true,
         }),
       });
-      $("addTemplateForm").reset();
-      if ($("tplZipHint")) $("tplZipHint").textContent = "";
-      showToast(`Template "${name}" uploaded!`, "ok");
-      await Promise.all([loadTemplates(), loadOverview()]);
+      $("addImgProviderForm").reset();
+      $("imgProvPriorityInput").value = "15";
+      showToast("Image provider added!", "ok");
+      await loadImgProviders();
     } catch (err) {
-      showInlineError("addTemplateError", err.message);
+      showInlineError("addImgProvError", err.message);
       showToast(err.message, "err");
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = "Upload Template (.zip)";
-      }
     }
-  });
-
-  $("editTemplateForm")?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    showInlineError("editTplError", "");
-    const id = $("editTplId").value;
-    const name = $("editTplName").value.trim();
-    if (!id || !name) {
-      showInlineError("editTplError", "Template name is required.");
-      return;
-    }
-    const btn = $("saveTplModalBtn");
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = "Saving...";
-    }
-    try {
-      const payload = {
-        name,
-        keywords: $("editTplKeywords").value.trim(),
-        description: $("editTplDesc").value.trim(),
-        permissions: $("editTplPerms").value.trim(),
-        enabled: $("editTplEnabled").checked,
-      };
-      const file = $("editTplZipInput").files && $("editTplZipInput").files[0];
-      if (file) {
-        if (file.size > 2_500_000) throw new Error("Replacement ZIP exceeds 2.4 MB limit.");
-        payload.zipBase64 = await fileToBase64(file);
-        payload.fileName = file.name;
-      }
-      await apiFetch(`/api/admin/templates/${encodeURIComponent(id)}`, {
-        method: "PATCH",
-        body: JSON.stringify(payload),
-      });
-      closeEditTemplateModal();
-      showToast("Template updated.", "ok");
-      await Promise.all([loadTemplates(), loadOverview()]);
-    } catch (err) {
-      showInlineError("editTplError", err.message);
-      showToast(err.message, "err");
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = "Save Template";
-      }
-    }
-  });
-
-  $("closeTplModalBtn")?.addEventListener("click", closeEditTemplateModal);
-  $("cancelTplModalBtn")?.addEventListener("click", closeEditTemplateModal);
-  $("editTemplateModal")?.addEventListener("click", (e) => {
-    if (e.target === $("editTemplateModal")) closeEditTemplateModal();
   });
 
   async function loadRedeemCodes() {
@@ -1324,6 +1286,9 @@
       if ($("tgGroupBonusInput")) payload.telegramGroupBonus = Number($("tgGroupBonusInput").value || 0);
       if ($("tgChannelUrlInput")) payload.telegramChannelUrl = $("tgChannelUrlInput").value.trim();
       if ($("tgChannelBonusInput")) payload.telegramChannelBonus = Number($("tgChannelBonusInput").value || 0);
+      if ($("supportBotUrlInput")) payload.supportBotUrl = $("supportBotUrlInput").value.trim();
+      if ($("apkDownloadUrlInput")) payload.apkDownloadUrl = $("apkDownloadUrlInput").value.trim();
+      if ($("appVersionInput")) payload.appVersion = $("appVersionInput").value.trim();
       await apiFetch("/api/admin/settings", {
         method: "PATCH",
         body: JSON.stringify(payload),
