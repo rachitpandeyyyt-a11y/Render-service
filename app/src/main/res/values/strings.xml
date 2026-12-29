@@ -1,13 +1,15 @@
 <resources>
-    <string name="app_name">Nova AI</string>
-    <string name="app_tagline">AI Chat &amp; Voice Assistant</string>
+    <string name="app_name">Ai Api Hub</string>
+    <string name="app_tagline">AI Chat, Image &amp; API Hub</string>
     <string name="new_chat">New chat</string>
     <string name="auto_voice">Auto Voice</string>
     <string name="voice_mode">Voice Mode</string>
     <string name="search_chats">Search chats</string>
-    <string name="message_hint">Message Nova AI...</string>
-    <string name="voice_settings">Voice &amp; Speech</string>
-    <string name="developer_api">Developer API</string>
+    <string name="message_hint">Message ai-api-hub...</string>
+    <string name="image_hint">Describe an image to generate...</string>
+    <string name="voice_settings">Online Voices</string>
+    <string name="developer_api">API Keys &amp; Hub</string>
+    <string name="rewards">Rewards</string>
     <string name="listening">Listening…</string>
     <string name="speaking">Speaking…</string>
     <string name="thinking">Thinking…</string>

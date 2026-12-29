@@ -3,17 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Buildx AI — Admin Panel</title>
+  <title>Ai Api Hub — Admin Console</title>
   <style>
     :root {
       --bg: #f1f5f9;
       --surface: #ffffff;
-      --surface-soft: #eef2ff;
+      --surface-soft: #ecfdf5;
       --border: #dbe3f0;
-      --text: #0f172a;
+      --text: #0b0f17;
       --muted: #475569;
-      --primary: #2563eb;
-      --primary-dark: #1d4ed8;
+      --primary: #059669;
+      --primary-dark: #047857;
+      --accent: #06b6d4;
       --success: #0e8a5f;
       --success-bg: #e7f8f1;
       --danger: #c62828;
@@ -21,7 +22,7 @@
       --warning: #b26a00;
       --warning-bg: #fff5e0;
       --radius: 14px;
-      --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+      --shadow: 0 8px 24px rgba(7, 13, 25, 0.12);
     }
     * { box-sizing: border-box; }
     body {
@@ -74,7 +75,7 @@
       justify-content: space-between;
       gap: 12px;
       flex-wrap: wrap;
-      background: linear-gradient(135deg, #0f172a, #1d4ed8);
+      background: linear-gradient(135deg, #070d19 0%, #0f172a 48%, #047857 100%);
       color: #fff;
       padding: 18px 20px;
       border-radius: 18px;
@@ -323,9 +324,9 @@
 <body>
   <div id="loginView" class="login-wrap">
     <form id="loginForm" class="login-card">
-      <div class="brand-mark">NA</div>
-      <h1>Nova AI Admin</h1>
-      <p class="muted">Enter your server ADMIN_PASSWORD to manage Nova AI settings, AI providers, user API keys, limits, and users.</p>
+      <div class="brand-mark" style="background: linear-gradient(135deg, #070d19, #10b981);">AH</div>
+      <h1>Ai Api Hub Admin</h1>
+      <p class="muted">Enter your server ADMIN_PASSWORD to manage Ai Api Hub offers, redeem codes, Telegram/invite rewards, API keys, models, and users.</p>
       <div class="field" style="margin-top: 16px;">
         <label for="adminPasswordInput">Admin Password</label>
         <input id="adminPasswordInput" type="password" autocomplete="current-password" placeholder="Enter ADMIN_PASSWORD" required />
@@ -333,7 +334,7 @@
       <button type="submit" id="loginBtn" class="btn btn-primary" style="width: 100%; margin-top: 6px;">Sign In</button>
       <div id="loginError" class="error-text hidden"></div>
       <p class="muted" style="margin-top: 14px; font-size: 12px;">
-        Stays signed in for 30 days using a secure HttpOnly cookie — no need to re-type your password on refresh.
+        Stays signed in for 30 days using a secure HttpOnly cookie.
       </p>
     </form>
   </div>
@@ -341,7 +342,7 @@
   <div id="appView" class="container hidden">
     <header class="header">
       <div>
-        <h1>Nova AI Admin Console</h1>
+        <h1>Ai Api Hub Admin Console</h1>
         <div id="headerSub" class="sub">Loading server status...</div>
       </div>
       <div class="header-actions">
@@ -352,43 +353,95 @@
     </header>
 
     <nav class="tabs" role="tablist">
-      <button class="tab-btn active" data-tab="overview" type="button">Overview &amp; Settings</button>
-      <button class="tab-btn" data-tab="apikeys" type="button">User API Keys</button>
-      <button class="tab-btn" data-tab="templates" type="button">Legacy Templates</button>
+      <button class="tab-btn active" data-tab="overview" type="button">Overview &amp; Offer</button>
+      <button class="tab-btn" data-tab="apikeys" type="button">API Keys</button>
+      <button class="tab-btn" data-tab="redeem" type="button">Redeem Codes</button>
       <button class="tab-btn" data-tab="providers" type="button">AI Providers</button>
+      <button class="tab-btn" data-tab="templates" type="button">Legacy Templates</button>
       <button class="tab-btn" data-tab="notifications" type="button">Notifications</button>
-      <button class="tab-btn" data-tab="users" type="button">Users &amp; Quota</button>
+      <button class="tab-btn" data-tab="users" type="button">Users &amp; Tokens</button>
       <button class="tab-btn" data-tab="reports" type="button">Reports &amp; Logs</button>
     </nav>
 
     <section id="tab-overview">
       <div class="stats-grid" id="statsGrid"></div>
 
+      <div class="card" style="border: 1px solid #a7f3d0; background: #f0fdf9;">
+        <div class="row-between">
+          <div>
+            <h2>Free Unlimited Offer (Toggle Anytime)</h2>
+            <div class="muted">When enabled and before the end date, all chat tokens, image generation, and API monthly limits become FREE &amp; UNLIMITED!</div>
+          </div>
+          <span id="offerStatusBadge" class="badge badge-ok">Checking...</span>
+        </div>
+        <div class="checkbox-row">
+          <input id="offerEnabledInput" type="checkbox" checked />
+          <label for="offerEnabledInput" style="color: var(--text); font-size: 14px;">Enable Free Unlimited Offer</label>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="offerLabelInput">Offer Banner Title</label>
+            <input id="offerLabelInput" type="text" maxlength="80" placeholder="Free Unlimited until Jan 1" />
+          </div>
+          <div class="field">
+            <label for="offerEndsAtInput">Offer Ends At (ISO UTC, blank = no expiry)</label>
+            <input id="offerEndsAtInput" type="text" placeholder="2027-01-01T23:59:59.000Z" />
+          </div>
+        </div>
+        <button id="saveOfferQuickBtn" type="button" class="btn btn-primary">Save Offer Status</button>
+      </div>
+
       <div class="card">
         <div class="row-between">
           <div>
-            <h2>Global AI Settings</h2>
-            <div class="muted">Changes apply immediately to all Nova AI users and API keys without redeploying.</div>
+            <h2>Global AI, API Key &amp; Rewards Settings</h2>
+            <div class="muted">Models: <code>ai-api-hub</code> (chat) &amp; <code>ai-api-hub-image</code> (image). Changes apply live without redeploying.</div>
           </div>
           <span id="serverBadge" class="badge">UTC</span>
         </div>
         <form id="settingsForm">
           <div class="form-grid">
             <div class="field">
-              <label for="dailyLimitInput">Daily Token Limit per User</label>
-              <input id="dailyLimitInput" type="number" min="1" max="5000" required />
+              <label for="dailyLimitInput">Daily Free Tokens / User (when offer off)</label>
+              <input id="dailyLimitInput" type="number" min="1" max="100000" required />
             </div>
             <div class="field">
               <label for="maxCharsInput">Max Prompt Characters</label>
               <input id="maxCharsInput" type="number" min="100" max="8000" required />
             </div>
             <div class="field">
-              <label for="apiKeyDailyLimitInput">Default API Key Daily Limit (req/day)</label>
-              <input id="apiKeyDailyLimitInput" type="number" min="10" max="50000" required />
+              <label for="apiKeyMonthlyLimitInput">Default API Key Monthly Limit (0 = Unlim)</label>
+              <input id="apiKeyMonthlyLimitInput" type="number" min="0" max="1000000" required />
+            </div>
+            <div class="field">
+              <label for="apiKeyDailyLimitInput">Default API Key Daily Limit</label>
+              <input id="apiKeyDailyLimitInput" type="number" min="10" max="100000" required />
             </div>
             <div class="field">
               <label for="maxApiKeysInput">Max API Keys per User</label>
-              <input id="maxApiKeysInput" type="number" min="1" max="20" required />
+              <input id="maxApiKeysInput" type="number" min="1" max="25" required />
+            </div>
+            <div class="field">
+              <label for="inviteBonusInput">Invite Bonus Tokens (each friend)</label>
+              <input id="inviteBonusInput" type="number" min="0" max="100000" required />
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label for="tgGroupUrlInput">Telegram Group URL</label>
+              <input id="tgGroupUrlInput" type="text" />
+            </div>
+            <div class="field">
+              <label for="tgGroupBonusInput">Telegram Group Tokens</label>
+              <input id="tgGroupBonusInput" type="number" min="0" max="50000" />
+            </div>
+            <div class="field">
+              <label for="tgChannelUrlInput">Telegram Channel URL</label>
+              <input id="tgChannelUrlInput" type="text" />
+            </div>
+            <div class="field">
+              <label for="tgChannelBonusInput">Telegram Channel Tokens</label>
+              <input id="tgChannelBonusInput" type="number" min="0" max="50000" />
             </div>
           </div>
           <div class="checkbox-row">
@@ -401,15 +454,15 @@
           </div>
           <div class="checkbox-row">
             <input id="autoSmartRoutingInput" type="checkbox" checked />
-            <label for="autoSmartRoutingInput" style="color: var(--text); font-size: 14px;">Auto Smart-Routing (ignore manual Priority; server auto-picks fastest &amp; most reliable provider)</label>
+            <label for="autoSmartRoutingInput" style="color: var(--text); font-size: 14px;">Auto Smart-Routing (server auto-picks fastest &amp; most reliable provider)</label>
           </div>
           <div class="field">
-            <label for="systemPromptInput">System Prompt (Nova AI Identity)</label>
+            <label for="systemPromptInput">System Prompt (Ai Api Hub Identity)</label>
             <textarea id="systemPromptInput" maxlength="2000" required></textarea>
           </div>
           <div class="form-grid">
             <div class="field">
-              <label for="busyMessageInput">Busy Error Message (shown before daily limit)</label>
+              <label for="busyMessageInput">Busy Error Message</label>
               <input id="busyMessageInput" type="text" maxlength="300" required />
             </div>
             <div class="field">
@@ -417,7 +470,7 @@
               <input id="limitMessageInput" type="text" maxlength="300" required />
             </div>
           </div>
-          <button type="submit" class="btn btn-primary">Save Settings</button>
+          <button type="submit" class="btn btn-primary">Save All Settings</button>
         </form>
       </div>
     </section>
@@ -426,8 +479,8 @@
       <div class="card">
         <div class="row-between">
           <div>
-            <h2>Nova AI Developer API Keys</h2>
-            <div class="muted">Users can create OpenAI-compatible API keys directly inside the Nova AI app and call your Render backend with any SDK or cURL.</div>
+            <h2>Ai Api Hub Developer API Keys</h2>
+            <div class="muted">Users generate <code>aah-...</code> keys with custom expiry (max 2 years) &amp; monthly limit for <code>ai-api-hub</code> and <code>ai-api-hub-image</code>.</div>
           </div>
           <button id="refreshApiKeysBtn" class="btn btn-outline btn-sm" type="button">Refresh</button>
         </div>
@@ -440,12 +493,62 @@
                 <th>Key</th>
                 <th>Owner</th>
                 <th>Today</th>
-                <th>Total</th>
+                <th>Month / Limit</th>
+                <th>Expires</th>
                 <th>Status</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody id="apiKeysTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-redeem" class="hidden">
+      <div class="card">
+        <h2>Create Redeem Code</h2>
+        <div class="muted" style="margin-bottom: 12px;">Generate gift codes with any token amount. Users claim them inside Rewards Hub in the app.</div>
+        <form id="createRedeemForm">
+          <div class="form-grid">
+            <div class="field">
+              <label for="redeemCodeInput">Code (leave blank to auto-generate)</label>
+              <input id="redeemCodeInput" type="text" placeholder="NEWYEAR2027" maxlength="32" />
+            </div>
+            <div class="field">
+              <label for="redeemTokensInput">Token Amount</label>
+              <input id="redeemTokensInput" type="number" min="1" max="1000000" value="500" required />
+            </div>
+            <div class="field">
+              <label for="redeemMaxUsesInput">Max Uses (0 = unlimited)</label>
+              <input id="redeemMaxUsesInput" type="number" min="0" max="1000000" value="100" />
+            </div>
+            <div class="field">
+              <label for="redeemExpiresInput">Expires At ISO (optional)</label>
+              <input id="redeemExpiresInput" type="text" placeholder="2027-01-31T23:59:59Z" />
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary">Create Redeem Code</button>
+        </form>
+      </div>
+      <div class="card">
+        <div class="row-between">
+          <h2>Active Redeem Codes</h2>
+          <button id="refreshRedeemBtn" class="btn btn-outline btn-sm" type="button">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Code</th>
+                <th>Tokens</th>
+                <th>Uses</th>
+                <th>Expires</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="redeemCodesTbody"></tbody>
           </table>
         </div>
       </div>

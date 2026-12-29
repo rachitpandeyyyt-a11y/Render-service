@@ -107,6 +107,7 @@
       await Promise.all([
         loadOverview(),
         loadApiKeys(),
+        loadRedeemCodes(),
         loadTemplates(),
         loadProviders(),
         loadNotifications(),
@@ -123,11 +124,12 @@
     const data = await apiFetch("/api/admin/overview");
     const s = data.stats || {};
     const cfg = data.settings || {};
+    const offer = data.offer || {};
     const info = data.serverInfo || {};
 
     const storageTag = info.persistentStorage ? "Cloud Synced" : "Temporary Disk";
     $("headerSub").textContent =
-      `Active: ${s.enabledProviders}/${s.totalProviders} providers • Storage: ${storageTag} • Firebase Auth: ${info.firebaseProjectConfigured ? "Connected" : "Missing"} • Limit: ${cfg.dailyLimit} tok/day`;
+      `Models: ai-api-hub & ai-api-hub-image • Offer: ${offer.offerActive ? "FREE UNLIMITED" : "OFF"} • Storage: ${storageTag} • Active: ${s.enabledProviders}/${s.totalProviders}`;
     $("serverBadge").textContent = `UTC ${info.utcDateKey || ""}`;
 
     const banner = $("storageBanner");
@@ -135,28 +137,27 @@
     if (banner && bannerText) {
       if (info.persistentStorage) {
         banner.className = "storage-banner ok";
-        bannerText.textContent = "Permanent storage connected (Upstash Redis). Providers & API keys stay safe across GitHub pushes and Render restarts.";
+        bannerText.textContent = "Permanent storage connected (Upstash Redis). Settings, redeem codes, offers, and API keys stay safe across redeploys.";
       } else {
         banner.className = "storage-banner warn";
         const errHint = info.lastRemoteError ? ` (Redis error: ${info.lastRemoteError})` : "";
         bannerText.textContent =
-          `Render Free disk resets on every GitHub push / redeploy${errHint}. Click "Backup w/ Keys" to save a JSON backup (or add free UPSTASH_REDIS_REST_URL & UPSTASH_REDIS_REST_TOKEN in Render env for permanent auto-save).`;
+          `Render Free disk resets on every GitHub push / redeploy${errHint}. Click "Export Config" for backup or add Upstash Redis env vars.`;
       }
     }
 
     const grid = $("statsGrid");
     grid.replaceChildren();
-    const maxApps = cfg.maxAppsPerUser ?? s.maxAppsPerUser ?? 5;
     const cards = [
+      ["Offer Status", offer.offerActive ? "UNLIMITED" : "OFF"],
+      ["Today's API Reqs", s.todayApiRequests ?? 0],
       ["User API Keys", s.userApiKeysCount ?? 0],
+      ["Redeem Codes", s.redeemCodesCount ?? 0],
+      ["Total Referrals", s.totalReferrals ?? 0],
       ["Tokens Used Today", s.messagesToday ?? 0],
       ["Active Users Today", s.activeToday ?? 0],
       ["Total Users", s.totalUsers ?? 0],
-      ["Bound Devices", s.boundDevices ?? 0],
-      ["Live Notifications", s.notificationsCount ?? 0],
       ["Enabled Providers", `${s.enabledProviders ?? 0} / ${s.totalProviders ?? 0}`],
-      ["Auto Smart-Routing", cfg.autoSmartRouting !== false ? "ON" : "OFF"],
-      ["Total Succeeded", s.totalSucceeded ?? 0],
     ];
     for (const [label, value] of cards) {
       const card = makeEl("div", "stat-card");
@@ -164,30 +165,30 @@
       grid.appendChild(card);
     }
 
-    $("dailyLimitInput").value = cfg.dailyLimit ?? 40;
+    if ($("offerStatusBadge")) {
+      $("offerStatusBadge").className = offer.offerActive ? "badge badge-ok" : "badge badge-warn";
+      $("offerStatusBadge").textContent = offer.offerActive ? "LIVE: Free Unlimited" : "Offer Inactive";
+    }
+    if ($("offerEnabledInput")) $("offerEnabledInput").checked = cfg.offerEnabled !== false;
+    if ($("offerLabelInput")) $("offerLabelInput").value = cfg.offerLabel || "Free Unlimited until Jan 1";
+    if ($("offerEndsAtInput")) $("offerEndsAtInput").value = cfg.offerEndsAt || "2027-01-01T23:59:59.000Z";
+
+    $("dailyLimitInput").value = cfg.dailyLimit ?? 500;
     $("maxCharsInput").value = cfg.maxPromptChars ?? 4000;
-    if ($("apiKeyDailyLimitInput")) {
-      $("apiKeyDailyLimitInput").value = cfg.apiKeyDailyLimit ?? 100;
-    }
-    if ($("maxApiKeysInput")) {
-      $("maxApiKeysInput").value = cfg.maxApiKeysPerUser ?? 5;
-    }
-    if ($("maxAppsInput")) {
-      $("maxAppsInput").value = maxApps;
-    }
+    if ($("apiKeyMonthlyLimitInput")) $("apiKeyMonthlyLimitInput").value = cfg.apiKeyMonthlyLimit ?? 10000;
+    if ($("apiKeyDailyLimitInput")) $("apiKeyDailyLimitInput").value = cfg.apiKeyDailyLimit ?? 1000;
+    if ($("maxApiKeysInput")) $("maxApiKeysInput").value = cfg.maxApiKeysPerUser ?? 10;
+    if ($("inviteBonusInput")) $("inviteBonusInput").value = cfg.inviteBonusTokens ?? 500;
+    if ($("tgGroupUrlInput")) $("tgGroupUrlInput").value = cfg.telegramGroupUrl || "https://t.me/+nD1tEjd_cio1NTI1";
+    if ($("tgGroupBonusInput")) $("tgGroupBonusInput").value = cfg.telegramGroupBonus ?? 150;
+    if ($("tgChannelUrlInput")) $("tgChannelUrlInput").value = cfg.telegramChannelUrl || "https://t.me/AIAPIHUB_Official";
+    if ($("tgChannelBonusInput")) $("tgChannelBonusInput").value = cfg.telegramChannelBonus ?? 150;
+    if ($("maxAppsInput")) $("maxAppsInput").value = cfg.maxAppsPerUser ?? s.maxAppsPerUser ?? 5;
     $("maintenanceInput").checked = Boolean(cfg.maintenanceMode);
-    if ($("oneAccountPerDeviceInput")) {
-      $("oneAccountPerDeviceInput").checked = cfg.enforceOneAccountPerDevice !== false;
-    }
-    if ($("autoSmartRoutingInput")) {
-      $("autoSmartRoutingInput").checked = cfg.autoSmartRouting !== false;
-    }
-    if ($("announcementEnabledInput")) {
-      $("announcementEnabledInput").checked = Boolean(cfg.announcementEnabled);
-    }
-    if ($("announcementTextInput")) {
-      $("announcementTextInput").value = cfg.announcementText || "";
-    }
+    if ($("oneAccountPerDeviceInput")) $("oneAccountPerDeviceInput").checked = cfg.enforceOneAccountPerDevice !== false;
+    if ($("autoSmartRoutingInput")) $("autoSmartRoutingInput").checked = cfg.autoSmartRouting !== false;
+    if ($("announcementEnabledInput")) $("announcementEnabledInput").checked = Boolean(cfg.announcementEnabled);
+    if ($("announcementTextInput")) $("announcementTextInput").value = cfg.announcementText || "";
     $("systemPromptInput").value = cfg.systemPrompt || "";
     $("busyMessageInput").value = cfg.busyMessage || "";
     $("limitMessageInput").value = cfg.dailyLimitMessage || "";
@@ -600,8 +601,8 @@
         appCell.appendChild(makeEl("div", "", `${appItem.appName || "App"} (${appItem.packageName || ""})`));
       }
 
-      const todayCell = makeEl("td", "", `${u.usedToday} / ${u.dailyLimit} tok`);
-      const totalCell = makeEl("td", "", String(u.totalMessages));
+      const todayCell = makeEl("td", "", `${u.usedToday} / ${u.dailyLimit} tok\nWallet: ${u.tokenBalance || 0}`);
+      const totalCell = makeEl("td", "", `${u.totalMessages} msg • ${u.referralCount || 0} ref`);
       const statusCell = makeEl("td");
       statusCell.appendChild(makeEl("span", u.banned ? "badge badge-err" : "badge badge-ok", u.banned ? "Banned" : "Active"));
       const lastCell = makeEl("td", "muted", formatDate(u.lastSeenAt));
@@ -609,7 +610,27 @@
       const actionsCell = makeEl("td");
       const wrap = makeEl("div", "provider-actions");
 
-      const resetBtn = makeEl("button", "btn btn-outline btn-sm", "Reset Tokens");
+      const addTokBtn = makeEl("button", "btn btn-success btn-sm", "+ Tokens");
+      addTokBtn.type = "button";
+      addTokBtn.addEventListener("click", async () => {
+        const raw = window.prompt(`Add bonus tokens to ${u.email || u.uid} (current wallet: ${u.tokenBalance || 0}):`, "500");
+        if (raw === null) return;
+        const amount = Number(raw.trim());
+        if (!Number.isFinite(amount)) return showToast("Enter a valid number.", "err");
+        try {
+          await apiFetch(`/api/admin/users/${encodeURIComponent(u.uid)}/tokens`, {
+            method: "POST",
+            body: JSON.stringify({ mode: "add", amount }),
+          });
+          showToast(`Updated wallet by ${amount} tokens.`, "ok");
+          await loadUsers();
+        } catch (err) {
+          showToast(err.message, "err");
+        }
+      });
+      wrap.appendChild(addTokBtn);
+
+      const resetBtn = makeEl("button", "btn btn-outline btn-sm", "Reset Daily");
       resetBtn.type = "button";
       resetBtn.addEventListener("click", async () => {
         try {
@@ -986,14 +1007,14 @@
     try {
       const data = await apiFetch("/api/admin/api-keys");
       if (hint) {
-        hint.textContent = `Base URL: ${data.baseUrl}  |  Chat: ${data.chatEndpoint}  |  Default limit: ${data.defaultDailyLimit}/day`;
+        hint.textContent = `Base: ${data.baseUrl}  |  Chat: ${data.chatEndpoint}  |  Image: ${data.imageEndpoint}  |  Today Total: ${data.todayTotalRequests || 0} reqs`;
       }
       tbody.replaceChildren();
       const keys = Array.isArray(data.keys) ? data.keys : [];
       if (keys.length === 0) {
         const tr = document.createElement("tr");
         const td = makeEl("td", "muted", "No user API keys created yet.");
-        td.colSpan = 7;
+        td.colSpan = 8;
         tr.appendChild(td);
         tbody.appendChild(tr);
         return;
@@ -1001,14 +1022,18 @@
       for (const k of keys) {
         const tr = document.createElement("tr");
         tr.appendChild(makeEl("td", "", k.label || "API Key"));
-        const keyTd = makeEl("td", "", k.keyMasked || "nv-...");
+        const keyTd = makeEl("td", "", k.keyMasked || "aah-...");
         keyTd.style.fontFamily = "monospace";
         tr.appendChild(keyTd);
         tr.appendChild(makeEl("td", "muted", k.ownerEmail || k.ownerUid || "—"));
-        tr.appendChild(makeEl("td", "", `${k.usedToday} / ${k.dailyLimit}`));
-        tr.appendChild(makeEl("td", "", String(k.totalRequests || 0)));
+        tr.appendChild(makeEl("td", "", String(k.usedToday || 0)));
+        const mLim = Number(k.monthlyLimit) === 0 ? "Unlimited" : String(k.monthlyLimit);
+        tr.appendChild(makeEl("td", "", `${k.usedThisMonth || 0} / ${mLim}`));
+        tr.appendChild(makeEl("td", "muted", k.expiresAt ? k.expiresAt.slice(0, 10) : "—"));
         const stTd = document.createElement("td");
-        stTd.appendChild(makeEl("span", `badge ${k.enabled ? "badge-ok" : "badge-warn"}`, k.enabled ? "Active" : "Disabled"));
+        const badgeText = k.isExpired ? "Expired" : (k.enabled ? "Active" : "Disabled");
+        const badgeCls = k.isExpired ? "badge badge-err" : (k.enabled ? "badge badge-ok" : "badge badge-warn");
+        stTd.appendChild(makeEl("span", badgeCls, badgeText));
         tr.appendChild(stTd);
         const actTd = document.createElement("td");
         const actions = makeEl("div", "actions");
@@ -1166,6 +1191,110 @@
     if (e.target === $("editTemplateModal")) closeEditTemplateModal();
   });
 
+  async function loadRedeemCodes() {
+    const tbody = $("redeemCodesTbody");
+    if (!tbody) return;
+    try {
+      const data = await apiFetch("/api/admin/redeem-codes");
+      tbody.replaceChildren();
+      const codes = Array.isArray(data.codes) ? data.codes : [];
+      if (codes.length === 0) {
+        const tr = document.createElement("tr");
+        const td = makeEl("td", "muted", "No redeem codes yet. Create one above.");
+        td.colSpan = 6;
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+      for (const c of codes) {
+        const tr = document.createElement("tr");
+        const codeTd = makeEl("td", "", c.code);
+        codeTd.style.fontFamily = "monospace";
+        codeTd.style.fontWeight = "700";
+        tr.appendChild(codeTd);
+        tr.appendChild(makeEl("td", "", `+${c.tokens}`));
+        tr.appendChild(makeEl("td", "", `${c.usedCount || 0} / ${c.maxUses > 0 ? c.maxUses : "∞"}`));
+        tr.appendChild(makeEl("td", "muted", c.expiresAt ? String(c.expiresAt).slice(0, 10) : "Never"));
+        const stTd = document.createElement("td");
+        stTd.appendChild(makeEl("span", `badge ${c.enabled !== false ? "badge-ok" : "badge-warn"}`, c.enabled !== false ? "Active" : "Paused"));
+        tr.appendChild(stTd);
+        const actTd = document.createElement("td");
+        const wrap = makeEl("div", "provider-actions");
+        const toggleBtn = makeEl("button", "btn btn-outline btn-sm", c.enabled !== false ? "Pause" : "Enable");
+        toggleBtn.type = "button";
+        toggleBtn.addEventListener("click", async () => {
+          try {
+            await apiFetch(`/api/admin/redeem-codes/${encodeURIComponent(c.id)}`, {
+              method: "PATCH",
+              body: JSON.stringify({ enabled: c.enabled === false }),
+            });
+            showToast("Redeem code updated.", "ok");
+            await loadRedeemCodes();
+          } catch (err) {
+            showToast(err.message, "err");
+          }
+        });
+        const delBtn = makeEl("button", "btn btn-danger btn-sm", "Delete");
+        delBtn.type = "button";
+        delBtn.addEventListener("click", async () => {
+          if (!window.confirm(`Delete redeem code ${c.code}?`)) return;
+          try {
+            await apiFetch(`/api/admin/redeem-codes/${encodeURIComponent(c.id)}`, { method: "DELETE" });
+            showToast("Redeem code deleted.", "ok");
+            await Promise.all([loadRedeemCodes(), loadOverview()]);
+          } catch (err) {
+            showToast(err.message, "err");
+          }
+        });
+        wrap.append(toggleBtn, delBtn);
+        actTd.appendChild(wrap);
+        tr.appendChild(actTd);
+        tbody.appendChild(tr);
+      }
+    } catch (err) {
+      showToast(err.message || "Failed to load redeem codes", "err");
+    }
+  }
+
+  $("refreshRedeemBtn")?.addEventListener("click", loadRedeemCodes);
+  $("createRedeemForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const payload = {
+        code: $("redeemCodeInput").value.trim(),
+        tokens: Number($("redeemTokensInput").value),
+        maxUses: Number($("redeemMaxUsesInput").value || 0),
+        expiresAt: $("redeemExpiresInput").value.trim(),
+      };
+      const res = await apiFetch("/api/admin/redeem-codes", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      $("redeemCodeInput").value = "";
+      showToast(`Created code ${res.code?.code} (+${res.code?.tokens} tokens)!`, "ok");
+      await Promise.all([loadRedeemCodes(), loadOverview()]);
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  });
+
+  $("saveOfferQuickBtn")?.addEventListener("click", async () => {
+    try {
+      await apiFetch("/api/admin/settings", {
+        method: "PATCH",
+        body: JSON.stringify({
+          offerEnabled: $("offerEnabledInput").checked,
+          offerLabel: $("offerLabelInput").value.trim(),
+          offerEndsAt: $("offerEndsAtInput").value.trim(),
+        }),
+      });
+      showToast("Free Unlimited Offer updated!", "ok");
+      await loadOverview();
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  });
+
   $("settingsForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
@@ -1181,17 +1310,25 @@
       const maxRaw = $("maxCharsInput").value.trim();
       const maxAppsRaw = $("maxAppsInput") ? $("maxAppsInput").value.trim() : "";
       const apiDailyRaw = $("apiKeyDailyLimitInput") ? $("apiKeyDailyLimitInput").value.trim() : "";
+      const apiMonthlyRaw = $("apiKeyMonthlyLimitInput") ? $("apiKeyMonthlyLimitInput").value.trim() : "";
       const maxApiKeysRaw = $("maxApiKeysInput") ? $("maxApiKeysInput").value.trim() : "";
+      const inviteBonusRaw = $("inviteBonusInput") ? $("inviteBonusInput").value.trim() : "";
       if (dailyRaw !== "") payload.dailyLimit = Number(dailyRaw);
       if (maxRaw !== "") payload.maxPromptChars = Number(maxRaw);
       if (maxAppsRaw !== "") payload.maxAppsPerUser = Number(maxAppsRaw);
       if (apiDailyRaw !== "") payload.apiKeyDailyLimit = Number(apiDailyRaw);
+      if (apiMonthlyRaw !== "") payload.apiKeyMonthlyLimit = Number(apiMonthlyRaw);
       if (maxApiKeysRaw !== "") payload.maxApiKeysPerUser = Number(maxApiKeysRaw);
+      if (inviteBonusRaw !== "") payload.inviteBonusTokens = Number(inviteBonusRaw);
+      if ($("tgGroupUrlInput")) payload.telegramGroupUrl = $("tgGroupUrlInput").value.trim();
+      if ($("tgGroupBonusInput")) payload.telegramGroupBonus = Number($("tgGroupBonusInput").value || 0);
+      if ($("tgChannelUrlInput")) payload.telegramChannelUrl = $("tgChannelUrlInput").value.trim();
+      if ($("tgChannelBonusInput")) payload.telegramChannelBonus = Number($("tgChannelBonusInput").value || 0);
       await apiFetch("/api/admin/settings", {
         method: "PATCH",
         body: JSON.stringify(payload),
       });
-      showToast("Global settings saved.", "ok");
+      showToast("All settings saved.", "ok");
       await Promise.all([loadOverview(), loadProviders()]);
     } catch (err) {
       showToast(err.message, "err");

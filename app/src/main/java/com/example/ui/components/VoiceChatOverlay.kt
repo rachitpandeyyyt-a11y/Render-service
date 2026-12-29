@@ -70,6 +70,7 @@ fun VoiceChatOverlay(
     liveAssistantText: String,
     voiceError: String?,
     activeVoiceLabel: String,
+    isLoadingVoice: Boolean = false,
     onOpenVoicePicker: () -> Unit,
     onToggleMic: () -> Unit,
     onInterruptSpeaking: () -> Unit,
@@ -107,11 +108,12 @@ fun VoiceChatOverlay(
         VoiceOrbPhase.SPEAKING -> NovaCyan
         VoiceOrbPhase.READY -> NovaMint
     }
-    val statusLabel = when (phase) {
-        VoiceOrbPhase.LISTENING -> "Listening…"
-        VoiceOrbPhase.THINKING -> "Thinking…"
-        VoiceOrbPhase.SPEAKING -> "Nova is speaking"
-        VoiceOrbPhase.READY -> "Tap mic to speak"
+    val statusLabel = when {
+        isLoadingVoice -> "Streaming HD voice…"
+        phase == VoiceOrbPhase.LISTENING -> "Listening…"
+        phase == VoiceOrbPhase.THINKING -> "Thinking…"
+        phase == VoiceOrbPhase.SPEAKING -> "Ai Api Hub speaking"
+        else -> "Tap mic to speak"
     }
 
     Box(
@@ -154,7 +156,7 @@ fun VoiceChatOverlay(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = activeVoiceLabel.substringBefore(" • ").ifBlank { "Nova Voice" },
+                        text = activeVoiceLabel.substringBefore(" • ").ifBlank { "Online HD Voice" },
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = Color.White,
                         maxLines = 1,
@@ -333,7 +335,7 @@ fun VoiceChatOverlay(
                             micActive -> AppIcons.Mic
                             else -> AppIcons.MicOff
                         },
-                        contentDescription = if (speaking) "Interrupt Nova" else if (micActive) "Stop listening" else "Start listening",
+                        contentDescription = if (speaking) "Interrupt Ai Api Hub" else if (micActive) "Stop listening" else "Start listening",
                         tint = Color.White,
                         modifier = Modifier.size(30.dp)
                     )

@@ -1,6 +1,6 @@
 {
-  "name": "Nova AI",
-  "description": "Nova AI — Fast, smart ChatGPT-style AI assistant with hands-free voice chat, speech-to-text, read aloud, and Coder mode.",
+  "name": "Ai Api Hub",
+  "description": "Ai Api Hub — Chat (ai-api-hub) & Image Generator (ai-api-hub-image) with OpenAI-compatible API keys, expiry & monthly limits, online neural voices, redeem codes, invites, and Telegram rewards.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

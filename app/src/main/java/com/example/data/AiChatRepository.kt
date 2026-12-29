@@ -90,9 +90,9 @@ class KeylessMultiProviderChatRepository(
     override val usesServerProxy: Boolean
         get() = proxyBaseUrl.startsWith("https://")
 
-    private val tag = "NovaChat"
+    private val tag = "AiApiHubChat"
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-    private val busyErrorMessage = "Nova AI is busy right now. Please try again in a moment."
+    private val busyErrorMessage = "Ai Api Hub is busy right now. Please try again in a moment."
 
     @Volatile
     private var serverStreamSupported: Boolean? = null
@@ -132,7 +132,7 @@ class KeylessMultiProviderChatRepository(
             proxyClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext null
                 val json = JSONObject(response.body?.string().orEmpty())
-                val limit = json.optInt("dailyLimit", 40).coerceIn(1, 5000)
+                val limit = json.optInt("dailyLimit", 500).coerceIn(1, 100000)
                 val chars = json.optInt("maxPromptChars", 4000).coerceIn(100, 8000)
                 val maintenance = json.optBoolean("maintenanceMode", false)
                 val announcement = if (json.optBoolean("announcementEnabled", false)) {
@@ -149,7 +149,15 @@ class KeylessMultiProviderChatRepository(
                     announcementText = announcement,
                     enforceOneAccountPerDevice = enforceOne,
                     latestNotificationId = latestNotifId,
-                    serverEpochMs = serverEpoch
+                    serverEpochMs = serverEpoch,
+                    offerActive = json.optBoolean("offerActive", false),
+                    offerLabel = json.optString("offerLabel", "Free Unlimited until Jan 1"),
+                    offerEndsAt = json.optString("offerEndsAt", "2027-01-01T23:59:59.000Z"),
+                    telegramGroupUrl = json.optString("telegramGroupUrl", "https://t.me/+nD1tEjd_cio1NTI1"),
+                    telegramChannelUrl = json.optString("telegramChannelUrl", "https://t.me/AIAPIHUB_Official"),
+                    telegramGroupBonus = json.optInt("telegramGroupBonus", 150),
+                    telegramChannelBonus = json.optInt("telegramChannelBonus", 150),
+                    inviteBonusTokens = json.optInt("inviteBonusTokens", 500)
                 )
             }
         } catch (e: Exception) {
@@ -219,10 +227,12 @@ class KeylessMultiProviderChatRepository(
             proxyClient.newCall(reqBuilder.get().build()).execute().use { response ->
                 if (!response.isSuccessful) return@withContext null
                 val json = JSONObject(response.body?.string().orEmpty())
-                val limit = json.optInt("dailyLimit", 40).coerceIn(1, 5000)
+                val limit = json.optInt("dailyLimit", 500).coerceIn(1, 100000)
                 val chars = json.optInt("maxPromptChars", 4000).coerceIn(100, 8000)
                 val used = json.optInt("usedToday", 0).coerceAtLeast(0)
-                val remaining = json.optInt("remainingToday", (limit - used).coerceAtLeast(0)).coerceAtLeast(0)
+                val tokenBalance = json.optInt("tokenBalance", 0).coerceAtLeast(0)
+                val unlimited = json.optBoolean("unlimited", false) || json.optBoolean("offerActive", false)
+                val remaining = json.optInt("remainingToday", (limit - used).coerceAtLeast(0) + tokenBalance).coerceAtLeast(0)
                 val serverEpoch = json.optLong("serverEpochMs", 0L).takeIf { it > 0L }
                     ?: response.headers.getDate("Date")?.time
                 val dateKey = PreferencesRepository.utcDateKeyFor(serverEpoch ?: System.currentTimeMillis())
@@ -232,7 +242,12 @@ class KeylessMultiProviderChatRepository(
                     usedToday = used,
                     remainingToday = remaining,
                     dateKey = dateKey,
-                    serverEpochMs = serverEpoch
+                    serverEpochMs = serverEpoch,
+                    unlimited = unlimited,
+                    tokenBalance = tokenBalance,
+                    offerActive = json.optBoolean("offerActive", false),
+                    offerLabel = json.optString("offerLabel", "Free Unlimited until Jan 1"),
+                    offerEndsAt = json.optString("offerEndsAt", "")
                 )
             }
         } catch (e: Exception) {

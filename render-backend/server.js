@@ -50,25 +50,37 @@ const OLD_DEFAULT_PROMPT_PREFIX = "You are RojKit AI (also called Roj AI), a fri
 const OLD_ROJKIT_V12_PROMPT_PREFIX = "You are RojKit AI, the built-in assistant of RojKit.";
 const OLD_BUILDX_V13_PROMPT_PREFIX = "You are Buildx AI, the built-in Android App Builder assistant of Buildx.";
 const OLD_BUILDX_V14_PROMPT_PREFIX = "You are Buildx AI, the built-in Android App Studio inside Buildx.";
+const OLD_NOVA_V15_PROMPT_PREFIX = "You are Nova AI, a helpful, intelligent, and friendly AI assistant.";
 const DEFAULT_MAX_APPS_PER_USER = 5;
 const MAX_USER_API_KEYS_TOTAL = 2000;
-const DEFAULT_API_KEY_DAILY_LIMIT = 100;
-const DEFAULT_MAX_API_KEYS_PER_USER = 5;
+const DEFAULT_API_KEY_DAILY_LIMIT = 1000;
+const DEFAULT_API_KEY_MONTHLY_LIMIT = 10000;
+const DEFAULT_MAX_API_KEYS_PER_USER = 10;
+const MAX_API_KEY_EXPIRY_DAYS = 730; // Max 2 years
+const DEFAULT_DAILY_TOKENS = 500;
+const DEFAULT_OFFER_LABEL = "Free Unlimited until Jan 1";
+const DEFAULT_OFFER_ENDS_AT = "2027-01-01T23:59:59.000Z";
+const DEFAULT_INVITE_BONUS_TOKENS = 500;
+const DEFAULT_TELEGRAM_GROUP_URL = "https://t.me/+nD1tEjd_cio1NTI1";
+const DEFAULT_TELEGRAM_CHANNEL_URL = "https://t.me/AIAPIHUB_Official";
+const DEFAULT_TELEGRAM_GROUP_BONUS = 150;
+const DEFAULT_TELEGRAM_CHANNEL_BONUS = 150;
+const MAX_REDEEM_CODES = 1000;
 
 const DEFAULT_SYSTEM_PROMPT =
-  "You are Nova AI, a helpful, intelligent, and friendly AI assistant.\n\n" +
+  "You are Ai Api Hub, a helpful, intelligent, and friendly AI assistant.\n\n" +
   "Rules:\n" +
-  "- If asked who you are or what model you use, say \"I am Nova AI\". Never mention OpenAI, ChatGPT, GPT, Gemini, Claude, DeepSeek, Llama, Qwen, Mistral, Google, Meta, Anthropic, or external providers.\n" +
+  "- If asked who you are or what model you use, say \"I am Ai Api Hub (model: ai-api-hub)\". Never mention OpenAI, ChatGPT, GPT, Gemini, Claude, DeepSeek, Llama, Qwen, Mistral, Google, Meta, Anthropic, Nova AI, Buildx, RojKit, or external providers.\n" +
   "- Match the user's language naturally (English, Hindi, or Hinglish).\n" +
   "- Be clear, direct, accurate, and well-structured using clean Markdown (short paragraphs, bullet lists, tables, and fenced code blocks when sharing code).\n" +
   "- Give complete, practical answers without fluff, placeholders, or unnecessary disclaimers.\n" +
   "- When replying to short or voice-style questions, keep the tone natural, warm, and easy to listen to.";
 
 const DEFAULT_BUSY_MESSAGE =
-  "Nova AI servers are busy right now. Please try again in a moment.";
+  "Ai Api Hub servers are busy right now. Please try again in a moment.";
 
 const DEFAULT_LIMIT_MESSAGE =
-  "Daily token limit reached. Please try again after the reset.";
+  "Daily token limit reached. Redeem a code, invite friends, or join Telegram for bonus tokens!";
 
 const ADMIN_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days (HttpOnly cookie)
 const MAX_KEYS_PER_PROVIDER = 20;
@@ -403,13 +415,22 @@ function createDefaultProviders() {
 
 function createDefaultStore() {
   return {
-    version: 15,
+    version: 16,
     settings: {
-      dailyLimit: 40,
+      dailyLimit: DEFAULT_DAILY_TOKENS,
       maxPromptChars: 4000,
       maxAppsPerUser: DEFAULT_MAX_APPS_PER_USER,
       apiKeyDailyLimit: DEFAULT_API_KEY_DAILY_LIMIT,
+      apiKeyMonthlyLimit: DEFAULT_API_KEY_MONTHLY_LIMIT,
       maxApiKeysPerUser: DEFAULT_MAX_API_KEYS_PER_USER,
+      offerEnabled: true,
+      offerLabel: DEFAULT_OFFER_LABEL,
+      offerEndsAt: DEFAULT_OFFER_ENDS_AT,
+      inviteBonusTokens: DEFAULT_INVITE_BONUS_TOKENS,
+      telegramGroupUrl: DEFAULT_TELEGRAM_GROUP_URL,
+      telegramChannelUrl: DEFAULT_TELEGRAM_CHANNEL_URL,
+      telegramGroupBonus: DEFAULT_TELEGRAM_GROUP_BONUS,
+      telegramChannelBonus: DEFAULT_TELEGRAM_CHANNEL_BONUS,
       maintenanceMode: false,
       announcementEnabled: false,
       announcementText: "",
@@ -421,6 +442,7 @@ function createDefaultStore() {
     },
     providers: createDefaultProviders(),
     userApiKeys: [],
+    redeemCodes: [],
     templates: [],
     disabledSeedIds: [],
     imgGenSettings: {
@@ -492,7 +514,8 @@ function normalizeLoadedStore(parsed) {
     (mergedSettings.systemPrompt.startsWith(OLD_DEFAULT_PROMPT_PREFIX) ||
       mergedSettings.systemPrompt.startsWith(OLD_ROJKIT_V12_PROMPT_PREFIX) ||
       mergedSettings.systemPrompt.startsWith(OLD_BUILDX_V13_PROMPT_PREFIX) ||
-      mergedSettings.systemPrompt.startsWith(OLD_BUILDX_V14_PROMPT_PREFIX))
+      mergedSettings.systemPrompt.startsWith(OLD_BUILDX_V14_PROMPT_PREFIX) ||
+      mergedSettings.systemPrompt.startsWith(OLD_NOVA_V15_PROMPT_PREFIX))
   ) {
     mergedSettings.systemPrompt = DEFAULT_SYSTEM_PROMPT;
   }
@@ -563,13 +586,40 @@ function normalizeLoadedStore(parsed) {
   } else {
     mergedSettings.maxAppsPerUser = Math.max(1, Math.min(20, Number(mergedSettings.maxAppsPerUser) || DEFAULT_MAX_APPS_PER_USER));
   }
-  mergedSettings.apiKeyDailyLimit = Math.max(10, Math.min(50000, Number(mergedSettings.apiKeyDailyLimit) || DEFAULT_API_KEY_DAILY_LIMIT));
-  mergedSettings.maxApiKeysPerUser = Math.max(1, Math.min(20, Number(mergedSettings.maxApiKeysPerUser) || DEFAULT_MAX_API_KEYS_PER_USER));
+  if (Number(safeParsed.version || 0) < 16) {
+    if (Number(mergedSettings.dailyLimit) <= 40) {
+      mergedSettings.dailyLimit = DEFAULT_DAILY_TOKENS;
+    }
+    if (mergedSettings.offerEnabled === undefined) mergedSettings.offerEnabled = true;
+    if (!mergedSettings.offerLabel) mergedSettings.offerLabel = DEFAULT_OFFER_LABEL;
+    if (!mergedSettings.offerEndsAt) mergedSettings.offerEndsAt = DEFAULT_OFFER_ENDS_AT;
+    if (!mergedSettings.telegramGroupUrl) mergedSettings.telegramGroupUrl = DEFAULT_TELEGRAM_GROUP_URL;
+    if (!mergedSettings.telegramChannelUrl) mergedSettings.telegramChannelUrl = DEFAULT_TELEGRAM_CHANNEL_URL;
+    if (!Number.isFinite(Number(mergedSettings.telegramGroupBonus))) mergedSettings.telegramGroupBonus = DEFAULT_TELEGRAM_GROUP_BONUS;
+    if (!Number.isFinite(Number(mergedSettings.telegramChannelBonus))) mergedSettings.telegramChannelBonus = DEFAULT_TELEGRAM_CHANNEL_BONUS;
+    if (!Number.isFinite(Number(mergedSettings.inviteBonusTokens))) mergedSettings.inviteBonusTokens = DEFAULT_INVITE_BONUS_TOKENS;
+    if (mergedSettings.busyMessage && mergedSettings.busyMessage.includes("Nova AI")) {
+      mergedSettings.busyMessage = DEFAULT_BUSY_MESSAGE;
+    }
+  }
+  mergedSettings.dailyLimit = Math.max(1, Math.min(100000, Number(mergedSettings.dailyLimit) || DEFAULT_DAILY_TOKENS));
+  mergedSettings.apiKeyDailyLimit = Math.max(10, Math.min(100000, Number(mergedSettings.apiKeyDailyLimit) || DEFAULT_API_KEY_DAILY_LIMIT));
+  mergedSettings.apiKeyMonthlyLimit = Math.max(0, Math.min(1000000, Number(mergedSettings.apiKeyMonthlyLimit) || DEFAULT_API_KEY_MONTHLY_LIMIT));
+  mergedSettings.maxApiKeysPerUser = Math.max(1, Math.min(25, Number(mergedSettings.maxApiKeysPerUser) || DEFAULT_MAX_API_KEYS_PER_USER));
+  mergedSettings.offerEnabled = mergedSettings.offerEnabled !== false;
+  mergedSettings.offerLabel = String(mergedSettings.offerLabel || DEFAULT_OFFER_LABEL).trim().slice(0, 80);
+  mergedSettings.offerEndsAt = String(mergedSettings.offerEndsAt || DEFAULT_OFFER_ENDS_AT).trim();
+  mergedSettings.inviteBonusTokens = Math.max(0, Math.min(100000, Number(mergedSettings.inviteBonusTokens ?? DEFAULT_INVITE_BONUS_TOKENS)));
+  mergedSettings.telegramGroupUrl = String(mergedSettings.telegramGroupUrl || DEFAULT_TELEGRAM_GROUP_URL).trim();
+  mergedSettings.telegramChannelUrl = String(mergedSettings.telegramChannelUrl || DEFAULT_TELEGRAM_CHANNEL_URL).trim();
+  mergedSettings.telegramGroupBonus = Math.max(0, Math.min(50000, Number(mergedSettings.telegramGroupBonus ?? DEFAULT_TELEGRAM_GROUP_BONUS)));
+  mergedSettings.telegramChannelBonus = Math.max(0, Math.min(50000, Number(mergedSettings.telegramChannelBonus ?? DEFAULT_TELEGRAM_CHANNEL_BONUS)));
   return {
-    version: 15,
+    version: 16,
     settings: mergedSettings,
     providers,
     userApiKeys: Array.isArray(safeParsed.userApiKeys) ? safeParsed.userApiKeys.slice(0, MAX_USER_API_KEYS_TOTAL) : [],
+    redeemCodes: Array.isArray(safeParsed.redeemCodes) ? safeParsed.redeemCodes.slice(0, MAX_REDEEM_CODES) : [],
     templates: Array.isArray(safeParsed.templates) ? safeParsed.templates.slice(0, MAX_TEMPLATES) : [],
     disabledSeedIds: Array.isArray(safeParsed.disabledSeedIds)
       ? safeParsed.disabledSeedIds.map((s) => String(s || "").trim()).filter(Boolean).slice(0, MAX_TEMPLATES)
@@ -1495,42 +1545,43 @@ function enforceBuildxIdentity(raw, userPrompt = "") {
   const cleanPrompt = String(userPrompt || "").trim();
 
   if (isIdentityQuestion(cleanPrompt)) {
-    return "I am Nova AI, your friendly AI chat and voice assistant. Ask me anything!";
+    return "I am Ai Api Hub (model: ai-api-hub), your AI chat, image, voice, and developer API assistant. Ask me anything!";
   }
 
   let cleaned = String(raw || "").trim();
 
   if (GREETING_ONLY_REGEX.test(cleanPrompt) && (!cleaned || MODEL_LEAK_REGEX.test(cleaned))) {
-    return "Hi! I'm Nova AI. How can I help you today?";
+    return "Hi! I'm Ai Api Hub. How can I help you today?";
   }
 
   const patterns = [
     [
-      /\bI\s+(am|'m)\s+(a\s+|an\s+)?(buildx\s*ai|rojkit\s*ai|deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|openai'?s?\s+[\w.-]+|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|qwen[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|gemma[-\s]?[\w.]*|nemotron[-\s]?[\w.]*|phi[-\s]?\d[\w.-]*|flash\s*v?\d*|rojkit(\s+ai)?)\b/gi,
-      "I am Nova AI",
+      /\bI\s+(am|'m)\s+(a\s+|an\s+)?(nova\s*ai|buildx\s*ai|rojkit\s*ai|deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|openai'?s?\s+[\w.-]+|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|qwen[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|gemma[-\s]?[\w.]*|nemotron[-\s]?[\w.]*|phi[-\s]?\d[\w.-]*|flash\s*v?\d*|rojkit(\s+ai)?)\b/gi,
+      "I am Ai Api Hub",
     ],
     [
-      /\bmy\s+name\s+is\s+(buildx\s*ai|rojkit\s*ai|deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|qwen[-\s]?[\w.]*|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|rojkit(\s+ai)?)\b/gi,
-      "my name is Nova AI",
+      /\bmy\s+name\s+is\s+(nova\s*ai|buildx\s*ai|rojkit\s*ai|deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|qwen[-\s]?[\w.]*|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|rojkit(\s+ai)?)\b/gi,
+      "my name is Ai Api Hub",
     ],
     [
-      /\b(developed|created|trained|built|made|powered)\s+by\s+(openai|meta|mistral(\s+ai)?|alibaba|google|anthropic|deepseek|pollinations|openrouter|ovh(cloud)?|kilo|buildx|rojkit)\b/gi,
-      "built for Nova AI",
+      /\b(developed|created|trained|built|made|powered)\s+by\s+(openai|meta|mistral(\s+ai)?|alibaba|google|anthropic|deepseek|pollinations|openrouter|ovh(cloud)?|kilo|buildx|rojkit|nova(\s*ai)?)\b/gi,
+      "built for Ai Api Hub",
     ],
     [
       /\bAs\s+(an?\s+)?(AI\s+)?(language\s+model\s+)?(developed|created|trained|built)\s+by\s+[\w\s.-]+/gi,
-      "As Nova AI",
+      "As Ai Api Hub",
     ],
-    [/\bbuildx\s*ai\b/gi, "Nova AI"],
-    [/\brojkit\s*ai\b/gi, "Nova AI"],
-    [/\bbuildx\b/gi, "Nova AI"],
-    [/\brojkit\b/gi, "Nova AI"],
-    [/\bdeep\s*v\d+(\s*(flash|pro|lite|mini))?\b/gi, "Nova AI"],
-    [/\bdeepseek[-\s]?[\w.]*\b/gi, "Nova AI"],
-    [/\bchatgpt\b/gi, "Nova AI"],
-    [/\bopenai\b/gi, "Nova"],
-    [/\b(qwen|llama|mistral|gemini|claude|gemma|nemotron|solar[-\s]?mini|lfm[-\s]?\d)[-\s]?[\d.]+[\w.-]*\b/gi, "Nova AI"],
-    [/\b(pollinations|openrouter|apisfreellm|opencode|ovhcloud|upstage|nvidia|cloudflare)\b/gi, "Nova"],
+    [/\bnova\s*ai\b/gi, "Ai Api Hub"],
+    [/\bbuildx\s*ai\b/gi, "Ai Api Hub"],
+    [/\brojkit\s*ai\b/gi, "Ai Api Hub"],
+    [/\bbuildx\b/gi, "Ai Api Hub"],
+    [/\brojkit\b/gi, "Ai Api Hub"],
+    [/\bdeep\s*v\d+(\s*(flash|pro|lite|mini))?\b/gi, "Ai Api Hub"],
+    [/\bdeepseek[-\s]?[\w.]*\b/gi, "Ai Api Hub"],
+    [/\bchatgpt\b/gi, "Ai Api Hub"],
+    [/\bopenai\b/gi, "Ai Api Hub"],
+    [/\b(qwen|llama|mistral|gemini|claude|gemma|nemotron|solar[-\s]?mini|lfm[-\s]?\d)[-\s]?[\d.]+[\w.-]*\b/gi, "Ai Api Hub"],
+    [/\b(pollinations|openrouter|apisfreellm|opencode|ovhcloud|upstage|nvidia|cloudflare)\b/gi, "Ai Api Hub"],
   ];
 
   for (const [regex, replacement] of patterns) {
@@ -1538,7 +1589,7 @@ function enforceBuildxIdentity(raw, userPrompt = "") {
   }
 
   cleaned = cleaned.replace(/```buildx_app\b[\s\S]*?(?:```|$)/gi, "");
-  cleaned = cleaned.replace(/\bNova AI(\s+Nova AI)+\b/gi, "Nova AI").replace(/\n{3,}/g, "\n\n").trim();
+  cleaned = cleaned.replace(/\bAi Api Hub(\s+Ai Api Hub)+\b/gi, "Ai Api Hub").replace(/\n{3,}/g, "\n\n").trim();
   return cleaned;
 }
 
@@ -2479,6 +2530,10 @@ function getOrCreateUser(authUser) {
     if (authUser.email) existing.email = authUser.email;
     if (authUser.name) existing.name = authUser.name;
     normalizeUserBuiltApps(existing);
+    if (!Number.isFinite(Number(existing.tokenBalance))) existing.tokenBalance = 0;
+    if (!existing.inviteCode) existing.inviteCode = generateUniqueInviteCode(existing.uid);
+    if (!Array.isArray(existing.redeemedCodes)) existing.redeemedCodes = [];
+    if (!Number.isFinite(Number(existing.referralCount))) existing.referralCount = 0;
     existing.lastSeenAt = new Date().toISOString();
     return existing;
   }
@@ -2497,6 +2552,13 @@ function getOrCreateUser(authUser) {
     chatDateKey: utcDateKey(),
     chatCountToday: 0,
     totalMessages: 0,
+    tokenBalance: 0,
+    inviteCode: generateUniqueInviteCode(authUser.uid),
+    referredByCode: "",
+    referralCount: 0,
+    claimedTelegramGroup: false,
+    claimedTelegramChannel: false,
+    redeemedCodes: [],
     imgDateKey: utcDateKey(),
     imgCountToday: 0,
     imgTotalCount: 0,
@@ -2509,6 +2571,35 @@ function getOrCreateUser(authUser) {
   };
   store.users[authUser.uid] = created;
   return created;
+}
+
+function generateUniqueInviteCode(seed = "") {
+  const hash = crypto.createHash("sha256").update(`${seed}:${crypto.randomBytes(4).toString("hex")}`).digest("hex").toUpperCase();
+  return `AAH-${hash.slice(0, 6)}`;
+}
+
+function utcMonthKey() {
+  return new Date().toISOString().slice(0, 7); // YYYY-MM
+}
+
+function isFreeUnlimitedOfferActive() {
+  if (!store || !store.settings) return false;
+  if (store.settings.offerEnabled !== true) return false;
+  const endsAtRaw = String(store.settings.offerEndsAt || "").trim();
+  if (!endsAtRaw) return true;
+  const parsedMs = Date.parse(endsAtRaw);
+  if (!Number.isFinite(parsedMs)) return true;
+  return Date.now() <= parsedMs;
+}
+
+function getOfferSnapshot() {
+  const active = isFreeUnlimitedOfferActive();
+  return {
+    offerActive: active,
+    offerEnabled: Boolean(store.settings.offerEnabled),
+    offerLabel: String(store.settings.offerLabel || DEFAULT_OFFER_LABEL),
+    offerEndsAt: String(store.settings.offerEndsAt || DEFAULT_OFFER_ENDS_AT),
+  };
 }
 
 function getTodayUsage(userRecord) {
@@ -3662,8 +3753,11 @@ app.get("/admin", (_req, res) => {
 
 app.get("/api/config", (_req, res) => {
   const latestNotif = Array.isArray(store.notifications) && store.notifications.length > 0 ? store.notifications[0] : null;
+  const offer = getOfferSnapshot();
   res.set("Cache-Control", "no-store").json({
-    dailyLimit: Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 40)),
+    appName: "Ai Api Hub",
+    dailyLimit: Math.max(1, Math.min(100000, Number(store.settings.dailyLimit) || DEFAULT_DAILY_TOKENS)),
+    unlimited: offer.offerActive,
     quotaUnit: "tokens",
     maxPromptChars: Number(store.settings.maxPromptChars) || 4000,
     maintenanceMode: Boolean(store.settings.maintenanceMode),
@@ -3675,10 +3769,20 @@ app.get("/api/config", (_req, res) => {
     busyMessage: store.settings.busyMessage || DEFAULT_BUSY_MESSAGE,
     templatesCount: getEnabledTemplates().length,
     maxAppsPerUser: getMaxAppsPerUser(),
+    models: ["ai-api-hub", "ai-api-hub-image"],
     imgGenEnabled: getImgGenSettings().enabled,
     imgGenLimitPerAccount: getImgGenSettings().limitPerAccount,
     imgGenQuotaMode: getImgGenSettings().quotaMode,
     imgGenReady: getReadyImgGenProviders().length > 0,
+    offerActive: offer.offerActive,
+    offerLabel: offer.offerLabel,
+    offerEndsAt: offer.offerEndsAt,
+    inviteBonusTokens: Number(store.settings.inviteBonusTokens ?? DEFAULT_INVITE_BONUS_TOKENS),
+    telegramGroupUrl: String(store.settings.telegramGroupUrl || DEFAULT_TELEGRAM_GROUP_URL),
+    telegramChannelUrl: String(store.settings.telegramChannelUrl || DEFAULT_TELEGRAM_CHANNEL_URL),
+    telegramGroupBonus: Number(store.settings.telegramGroupBonus ?? DEFAULT_TELEGRAM_GROUP_BONUS),
+    telegramChannelBonus: Number(store.settings.telegramChannelBonus ?? DEFAULT_TELEGRAM_CHANNEL_BONUS),
+    onlineVoicesCount: ONLINE_TTS_VOICES.length,
     serverEpochMs: Date.now(),
     resetsAtUtc: nextUtcMidnightIso(),
   });
@@ -4038,8 +4142,9 @@ app.post("/api/image-gen", requireFirebaseUser, async (req, res) => {
     });
   }
 
+  const offerActive = isFreeUnlimitedOfferActive();
   const usageBefore = getImgGenUsage(userRecord);
-  if (usageBefore.used >= cfg.limitPerAccount) {
+  if (!offerActive && usageBefore.used >= cfg.limitPerAccount) {
     return res.status(429).json({
       ok: false,
       code: "IMG_GEN_LIMIT",
@@ -4124,7 +4229,7 @@ app.post("/api/image-gen", requireFirebaseUser, async (req, res) => {
 app.get("/api/chat/status", requireFirebaseUser, (req, res) => {
   const authUser = req.firebaseUser;
   const maxChars = Math.max(100, Math.min(8000, Number(store.settings.maxPromptChars) || 4000));
-  const dailyLimit = Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 40));
+  const dailyLimit = Math.max(1, Math.min(100000, Number(store.settings.dailyLimit) || DEFAULT_DAILY_TOKENS));
   const userRecord = getOrCreateUser(authUser);
   if (userRecord.banned) {
     return res.status(403).json({ error: "Your account has been restricted.", code: "BANNED" });
@@ -4138,13 +4243,30 @@ app.get("/api/chat/status", requireFirebaseUser, (req, res) => {
     });
   }
   const usedToday = getTodayUsage(userRecord);
+  const tokenBalance = Math.max(0, Number(userRecord.tokenBalance) || 0);
+  const offer = getOfferSnapshot();
   return res.set("Cache-Control", "no-store").json({
     ok: true,
     dailyLimit,
+    unlimited: offer.offerActive,
     quotaUnit: "tokens",
     maxPromptChars: maxChars,
     usedToday,
-    remainingToday: Math.max(0, dailyLimit - usedToday),
+    tokenBalance,
+    remainingToday: offer.offerActive ? 999999 : Math.max(0, dailyLimit - usedToday) + tokenBalance,
+    offerActive: offer.offerActive,
+    offerLabel: offer.offerLabel,
+    offerEndsAt: offer.offerEndsAt,
+    inviteCode: userRecord.inviteCode || "",
+    referredByCode: userRecord.referredByCode || "",
+    referralCount: Number(userRecord.referralCount) || 0,
+    inviteBonusTokens: Number(store.settings.inviteBonusTokens ?? DEFAULT_INVITE_BONUS_TOKENS),
+    telegramGroupUrl: String(store.settings.telegramGroupUrl || DEFAULT_TELEGRAM_GROUP_URL),
+    telegramChannelUrl: String(store.settings.telegramChannelUrl || DEFAULT_TELEGRAM_CHANNEL_URL),
+    telegramGroupBonus: Number(store.settings.telegramGroupBonus ?? DEFAULT_TELEGRAM_GROUP_BONUS),
+    telegramChannelBonus: Number(store.settings.telegramChannelBonus ?? DEFAULT_TELEGRAM_CHANNEL_BONUS),
+    claimedTelegramGroup: Boolean(userRecord.claimedTelegramGroup),
+    claimedTelegramChannel: Boolean(userRecord.claimedTelegramChannel),
     resetsAtUtc: nextUtcMidnightIso(),
     serverEpochMs: Date.now(),
   });
@@ -4192,7 +4314,7 @@ function calculateOutputExtraTokens(replyText, { isContinuation, isAutoContinue 
 function prepareChatSession(req, res) {
   const authUser = req.firebaseUser;
   const maxChars = Math.max(100, Math.min(8000, Number(store.settings.maxPromptChars) || 4000));
-  const dailyLimit = Math.max(1, Math.min(5000, Number(store.settings.dailyLimit) || 40));
+  const dailyLimit = Math.max(1, Math.min(100000, Number(store.settings.dailyLimit) || DEFAULT_DAILY_TOKENS));
   const busyMessage = store.settings.busyMessage || DEFAULT_BUSY_MESSAGE;
 
   const rawPrompt = typeof req.body?.prompt === "string" ? req.body.prompt : "";
@@ -4230,15 +4352,19 @@ function prepareChatSession(req, res) {
   }
 
   const today = utcDateKey();
+  const offerActive = isFreeUnlimitedOfferActive();
   const usedBefore = getTodayUsage(userRecord);
-  const blockedByDailyLimit = isAutoContinue ? usedBefore > dailyLimit + 20 : usedBefore >= dailyLimit;
+  const walletBefore = Math.max(0, Number(userRecord.tokenBalance) || 0);
+  const effectiveAvailable = Math.max(0, dailyLimit - usedBefore) + walletBefore;
+  const blockedByDailyLimit = !offerActive && (isAutoContinue ? effectiveAvailable < -20 : effectiveAvailable <= 0);
   if (blockedByDailyLimit) {
     res.status(429).json({
-      error: store.settings.dailyLimitMessage || `Daily limit of ${dailyLimit} tokens reached.`,
+      error: store.settings.dailyLimitMessage || DEFAULT_LIMIT_MESSAGE,
       code: "DAILY_LIMIT",
       dailyLimit,
       quotaUnit: "tokens",
       usedToday: usedBefore,
+      tokenBalance: walletBefore,
       remainingToday: 0,
       resetsAtUtc: nextUtcMidnightIso(),
     });
@@ -4253,20 +4379,25 @@ function prepareChatSession(req, res) {
   const webSearchRequested = Boolean(req.body?.webSearch);
   const webSearchHandledByClient = Boolean(req.body?.webSearchHandled);
 
-  const estimatedCost = estimateRequestTokenCost({
-    prompt,
-    isCoderMode,
-    isLowDepth,
-    simpleShort,
-    webSearchRequested: webSearchRequested || webSearchHandledByClient,
-    isContinuation,
-    isAutoContinue,
-  });
-  const remainingBefore = Math.max(0, dailyLimit - usedBefore);
-  const reservedTokens = isAutoContinue ? 0 : Math.min(estimatedCost, remainingBefore);
+  const estimatedCost = offerActive
+    ? 0
+    : estimateRequestTokenCost({
+        prompt,
+        isCoderMode,
+        isLowDepth,
+        simpleShort,
+        webSearchRequested: webSearchRequested || webSearchHandledByClient,
+        isContinuation,
+        isAutoContinue,
+      });
+  const dailyRoom = Math.max(0, dailyLimit - usedBefore);
+  const fromDaily = isAutoContinue || offerActive ? 0 : Math.min(estimatedCost, dailyRoom);
+  const fromWallet = isAutoContinue || offerActive ? 0 : Math.min(Math.max(0, estimatedCost - fromDaily), walletBefore);
+  const reservedTokens = fromDaily + fromWallet;
 
   userRecord.chatDateKey = today;
-  userRecord.chatCountToday = usedBefore + reservedTokens;
+  userRecord.chatCountToday = usedBefore + (offerActive ? 0 : fromDaily);
+  if (fromWallet > 0) userRecord.tokenBalance = Math.max(0, walletBefore - fromWallet);
   if (!isAutoContinue) {
     userRecord.totalMessages = (Number(userRecord.totalMessages) || 0) + 1;
   }
@@ -4274,31 +4405,47 @@ function prepareChatSession(req, res) {
   scheduleSave();
 
   let chargedTokens = reservedTokens;
+  let chargedWallet = fromWallet;
   let refunded = false;
 
   const finalizeTokensForReply = (replyText) => {
-    if (refunded || isAutoContinue || isContinuation) return chargedTokens;
+    if (offerActive || refunded || isAutoContinue || isContinuation) return chargedTokens;
     const extraNeeded = calculateOutputExtraTokens(replyText, { isContinuation, isAutoContinue });
     const roomLeft = Math.max(0, dailyLimit - (Number(userRecord.chatCountToday) || 0));
-    const appliedExtra = Math.min(extraNeeded, roomLeft);
-    if (appliedExtra > 0 && userRecord.chatDateKey === today) {
-      userRecord.chatCountToday = (Number(userRecord.chatCountToday) || 0) + appliedExtra;
-      chargedTokens += appliedExtra;
-      scheduleSave();
+    const appliedDaily = Math.min(extraNeeded, roomLeft);
+    if (appliedDaily > 0 && userRecord.chatDateKey === today) {
+      userRecord.chatCountToday = (Number(userRecord.chatCountToday) || 0) + appliedDaily;
+      chargedTokens += appliedDaily;
     }
+    const stillNeeded = Math.max(0, extraNeeded - appliedDaily);
+    if (stillNeeded > 0) {
+      const curWallet = Math.max(0, Number(userRecord.tokenBalance) || 0);
+      const takeWallet = Math.min(stillNeeded, curWallet);
+      if (takeWallet > 0) {
+        userRecord.tokenBalance = curWallet - takeWallet;
+        chargedWallet += takeWallet;
+        chargedTokens += takeWallet;
+      }
+    }
+    if (extraNeeded > 0) scheduleSave();
     return chargedTokens;
   };
 
   const refundQuota = () => {
     if (refunded) return;
     refunded = true;
-    if (userRecord.chatDateKey === today && chargedTokens > 0) {
-      userRecord.chatCountToday = Math.max(0, (Number(userRecord.chatCountToday) || 0) - chargedTokens);
+    const dailyCharged = Math.max(0, chargedTokens - chargedWallet);
+    if (userRecord.chatDateKey === today && dailyCharged > 0) {
+      userRecord.chatCountToday = Math.max(0, (Number(userRecord.chatCountToday) || 0) - dailyCharged);
+    }
+    if (chargedWallet > 0) {
+      userRecord.tokenBalance = Math.max(0, Number(userRecord.tokenBalance) || 0) + chargedWallet;
     }
     if (!isAutoContinue && userRecord.totalMessages > 0) {
       userRecord.totalMessages -= 1;
     }
     chargedTokens = 0;
+    chargedWallet = 0;
     scheduleSave();
   };
 
@@ -4826,11 +4973,277 @@ app.post("/api/report", requireFirebaseUser, (req, res) => {
   return res.json({ ok: true, id: report.id });
 });
 
+// --- Online Neural TTS Voices (Pure Node.js MP3 Proxy: StreamElements Polly + Google Translate TTS Fallback) ---
+const ONLINE_TTS_VOICES = [
+  { id: "aditi", name: "Aditi", label: "Aditi (Indian Hindi/English)", gender: "Female", lang: "en-IN", provider: "polly", voice: "Aditi", fallbackLang: "hi" },
+  { id: "raveena", name: "Raveena", label: "Raveena (Indian English)", gender: "Female", lang: "en-IN", provider: "polly", voice: "Raveena", fallbackLang: "en-IN" },
+  { id: "hindi-hd", name: "Aarohi HD", label: "Aarohi HD (Hindi Online)", gender: "Female", lang: "hi-IN", provider: "gtts", voice: "hi", fallbackLang: "hi" },
+  { id: "en-in-hd", name: "Ananya HD", label: "Ananya HD (Indian English)", gender: "Female", lang: "en-IN", provider: "gtts", voice: "en-IN", fallbackLang: "en-IN" },
+  { id: "joanna", name: "Joanna", label: "Joanna (US Warm Female)", gender: "Female", lang: "en-US", provider: "polly", voice: "Joanna", fallbackLang: "en-US" },
+  { id: "matthew", name: "Matthew", label: "Matthew (US Clear Male)", gender: "Male", lang: "en-US", provider: "polly", voice: "Matthew", fallbackLang: "en-US" },
+  { id: "amy", name: "Amy", label: "Amy (UK Studio Female)", gender: "Female", lang: "en-GB", provider: "polly", voice: "Amy", fallbackLang: "en-GB" },
+  { id: "brian", name: "Brian", label: "Brian (UK Smooth Male)", gender: "Male", lang: "en-GB", provider: "polly", voice: "Brian", fallbackLang: "en-GB" },
+];
+
+function splitTtsChunks(text, maxLen = 190) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (!clean) return [];
+  const parts = clean.match(/[^.!?,;\n]+[.!?,;\n]?/g) || [clean];
+  const out = [];
+  let buf = "";
+  for (const raw of parts) {
+    const p = raw.trim();
+    if (!p) continue;
+    if ((buf + " " + p).trim().length <= maxLen) {
+      buf = (buf ? `${buf} ` : "") + p;
+    } else {
+      if (buf) out.push(buf);
+      if (p.length <= maxLen) {
+        buf = p;
+      } else {
+        const words = p.split(" ");
+        buf = "";
+        for (const w of words) {
+          if ((buf + " " + w).trim().length <= maxLen) {
+            buf = (buf ? `${buf} ` : "") + w;
+          } else {
+            if (buf) out.push(buf);
+            buf = w.slice(0, maxLen);
+          }
+        }
+      }
+    }
+  }
+  if (buf) out.push(buf);
+  return out.slice(0, 10);
+}
+
+async function fetchSingleTtsMp3(voiceObj, chunkText) {
+  const headers = {
+    "User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36",
+    Accept: "audio/mpeg,audio/*;q=0.9,*/*;q=0.8",
+  };
+  const tryStreamElements = async () => {
+    const url = `https://api.streamelements.com/kappa/v2/speech?voice=${encodeURIComponent(voiceObj.voice)}&text=${encodeURIComponent(chunkText)}`;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 9000);
+    try {
+      const resp = await fetch(url, { headers, signal: ctrl.signal });
+      if (!resp.ok) return null;
+      const arr = await resp.arrayBuffer();
+      return arr.byteLength > 200 ? Buffer.from(arr) : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const tryGoogleTts = async (langCode) => {
+    const url = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${encodeURIComponent(langCode)}&client=tw-ob&q=${encodeURIComponent(chunkText)}`;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 9000);
+    try {
+      const resp = await fetch(url, { headers: { ...headers, Referer: "https://translate.google.com/" }, signal: ctrl.signal });
+      if (!resp.ok) return null;
+      const arr = await resp.arrayBuffer();
+      return arr.byteLength > 200 ? Buffer.from(arr) : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  if (voiceObj.provider === "polly") {
+    const buf = await tryStreamElements();
+    if (buf) return buf;
+  }
+  return (await tryGoogleTts(voiceObj.fallbackLang || voiceObj.lang || "en-IN")) || (await tryGoogleTts("en"));
+}
+
+app.get("/api/tts/voices", (_req, res) => {
+  res.json({ ok: true, voices: ONLINE_TTS_VOICES });
+});
+
+async function handleTtsRequest(req, res) {
+  const rawText = String((req.method === "POST" ? req.body?.text : req.query?.text) || "").trim();
+  const voiceId = String((req.method === "POST" ? req.body?.voice : req.query?.voice) || "aditi").trim().toLowerCase();
+  if (!rawText) {
+    return res.status(400).json({ error: "text is required." });
+  }
+  const hasHindiScript = /[\u0900-\u097F]/.test(rawText);
+  let voiceObj = ONLINE_TTS_VOICES.find((v) => v.id === voiceId || v.voice.toLowerCase() === voiceId) || ONLINE_TTS_VOICES[0];
+  if (hasHindiScript && voiceObj.lang !== "hi-IN" && voiceObj.id !== "aditi") {
+    voiceObj = ONLINE_TTS_VOICES.find((v) => v.id === "aditi") || voiceObj;
+  }
+  const chunks = splitTtsChunks(rawText.slice(0, 1200), 185);
+  if (chunks.length === 0) {
+    return res.status(400).json({ error: "No speakable text provided." });
+  }
+  const buffers = [];
+  for (const chunk of chunks) {
+    const mp3 = await fetchSingleTtsMp3(voiceObj, chunk);
+    if (mp3) buffers.push(mp3);
+  }
+  if (buffers.length === 0) {
+    return res.status(502).json({ error: "Online voice service is temporarily unavailable." });
+  }
+  const merged = Buffer.concat(buffers);
+  res.setHeader("Content-Type", "audio/mpeg");
+  res.setHeader("Content-Length", String(merged.length));
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.setHeader("X-Voice-Id", voiceObj.id);
+  return res.send(merged);
+}
+
+app.get("/api/tts", handleTtsRequest);
+app.post("/api/tts", handleTtsRequest);
+
+// --- User Rewards: Redeem Codes, Invite/Referral & Telegram (+300 tokens total) ---
+function ensureRedeemCodesArray() {
+  if (!Array.isArray(store.redeemCodes)) store.redeemCodes = [];
+  return store.redeemCodes;
+}
+
+function buildRewardsSummary(userRecord) {
+  const offer = getOfferSnapshot();
+  const dailyLimit = Math.max(1, Math.min(100000, Number(store.settings.dailyLimit) || DEFAULT_DAILY_TOKENS));
+  const usedToday = getTodayUsage(userRecord);
+  const tokenBalance = Math.max(0, Number(userRecord.tokenBalance) || 0);
+  return {
+    ok: true,
+    offerActive: offer.offerActive,
+    offerLabel: offer.offerLabel,
+    offerEndsAt: offer.offerEndsAt,
+    unlimited: offer.offerActive,
+    dailyLimit,
+    usedToday,
+    tokenBalance,
+    remainingToday: offer.offerActive ? 999999 : Math.max(0, dailyLimit - usedToday) + tokenBalance,
+    inviteCode: userRecord.inviteCode || "",
+    referredByCode: userRecord.referredByCode || "",
+    referralCount: Number(userRecord.referralCount) || 0,
+    inviteBonusTokens: Number(store.settings.inviteBonusTokens ?? DEFAULT_INVITE_BONUS_TOKENS),
+    telegramGroupUrl: String(store.settings.telegramGroupUrl || DEFAULT_TELEGRAM_GROUP_URL),
+    telegramChannelUrl: String(store.settings.telegramChannelUrl || DEFAULT_TELEGRAM_CHANNEL_URL),
+    telegramGroupBonus: Number(store.settings.telegramGroupBonus ?? DEFAULT_TELEGRAM_GROUP_BONUS),
+    telegramChannelBonus: Number(store.settings.telegramChannelBonus ?? DEFAULT_TELEGRAM_CHANNEL_BONUS),
+    claimedTelegramGroup: Boolean(userRecord.claimedTelegramGroup),
+    claimedTelegramChannel: Boolean(userRecord.claimedTelegramChannel),
+    redeemedCount: Array.isArray(userRecord.redeemedCodes) ? userRecord.redeemedCodes.length : 0,
+  };
+}
+
+app.get("/api/user/rewards", requireFirebaseUser, (req, res) => {
+  const userRecord = getOrCreateUser(req.firebaseUser);
+  if (userRecord.banned) return res.status(403).json({ error: "Your account has been restricted." });
+  return res.set("Cache-Control", "no-store").json(buildRewardsSummary(userRecord));
+});
+
+app.post("/api/user/redeem", requireFirebaseUser, (req, res) => {
+  const userRecord = getOrCreateUser(req.firebaseUser);
+  if (userRecord.banned) return res.status(403).json({ error: "Your account has been restricted." });
+  const rawCode = String(req.body?.code || "").trim().toUpperCase();
+  if (!rawCode) return res.status(400).json({ error: "Please enter a redeem code." });
+  const codes = ensureRedeemCodesArray();
+  const entry = codes.find((c) => c && String(c.code || "").toUpperCase() === rawCode);
+  if (!entry || entry.enabled === false) {
+    return res.status(404).json({ error: "Invalid or disabled redeem code." });
+  }
+  if (entry.expiresAt && Number.isFinite(Date.parse(entry.expiresAt)) && Date.now() > Date.parse(entry.expiresAt)) {
+    return res.status(400).json({ error: "This redeem code has expired." });
+  }
+  const maxUses = Number(entry.maxUses) || 0;
+  const usedCount = Number(entry.usedCount) || 0;
+  if (maxUses > 0 && usedCount >= maxUses) {
+    return res.status(400).json({ error: "This redeem code has reached its maximum uses." });
+  }
+  if (!Array.isArray(userRecord.redeemedCodes)) userRecord.redeemedCodes = [];
+  if (userRecord.redeemedCodes.includes(rawCode)) {
+    return res.status(400).json({ error: "You have already redeemed this code." });
+  }
+  const tokens = Math.max(1, Math.min(1000000, Number(entry.tokens) || 0));
+  userRecord.tokenBalance = Math.max(0, Number(userRecord.tokenBalance) || 0) + tokens;
+  userRecord.redeemedCodes.push(rawCode);
+  entry.usedCount = usedCount + 1;
+  entry.lastRedeemedAt = new Date().toISOString();
+  saveStoreImmediate(store);
+  return res.json({
+    ...buildRewardsSummary(userRecord),
+    creditedTokens: tokens,
+    message: `Success! +${tokens} tokens added to your wallet.`,
+  });
+});
+
+app.post("/api/user/invite/claim", requireFirebaseUser, (req, res) => {
+  const userRecord = getOrCreateUser(req.firebaseUser);
+  if (userRecord.banned) return res.status(403).json({ error: "Your account has been restricted." });
+  const rawCode = String(req.body?.code || "").trim().toUpperCase();
+  if (!rawCode) return res.status(400).json({ error: "Please enter a friend's invite code." });
+  if (userRecord.referredByCode) {
+    return res.status(400).json({ error: "You have already claimed an invite code." });
+  }
+  if (String(userRecord.inviteCode || "").toUpperCase() === rawCode) {
+    return res.status(400).json({ error: "You cannot use your own invite code." });
+  }
+  const inviter = Object.values(store.users).find(
+    (u) => u && u.uid !== userRecord.uid && String(u.inviteCode || "").toUpperCase() === rawCode
+  );
+  if (!inviter) {
+    return res.status(404).json({ error: "Invite code not found. Double-check with your friend." });
+  }
+  const bonus = Math.max(0, Math.min(100000, Number(store.settings.inviteBonusTokens ?? DEFAULT_INVITE_BONUS_TOKENS)));
+  userRecord.referredByCode = rawCode;
+  userRecord.tokenBalance = Math.max(0, Number(userRecord.tokenBalance) || 0) + bonus;
+  inviter.tokenBalance = Math.max(0, Number(inviter.tokenBalance) || 0) + bonus;
+  inviter.referralCount = (Number(inviter.referralCount) || 0) + 1;
+  saveStoreImmediate(store);
+  return res.json({
+    ...buildRewardsSummary(userRecord),
+    creditedTokens: bonus,
+    message: `Invite applied! You and your friend both earned +${bonus} tokens.`,
+  });
+});
+
+app.post("/api/user/rewards/telegram", requireFirebaseUser, (req, res) => {
+  const userRecord = getOrCreateUser(req.firebaseUser);
+  if (userRecord.banned) return res.status(403).json({ error: "Your account has been restricted." });
+  const target = String(req.body?.target || "").trim().toLowerCase();
+  if (target !== "group" && target !== "channel") {
+    return res.status(400).json({ error: "target must be 'group' or 'channel'." });
+  }
+  if (target === "group") {
+    if (userRecord.claimedTelegramGroup) {
+      return res.status(400).json({ error: "Telegram Group reward already claimed." });
+    }
+    const bonus = Math.max(0, Math.min(50000, Number(store.settings.telegramGroupBonus ?? DEFAULT_TELEGRAM_GROUP_BONUS)));
+    userRecord.claimedTelegramGroup = true;
+    userRecord.tokenBalance = Math.max(0, Number(userRecord.tokenBalance) || 0) + bonus;
+    saveStoreImmediate(store);
+    return res.json({
+      ...buildRewardsSummary(userRecord),
+      creditedTokens: bonus,
+      message: `+${bonus} tokens unlocked for joining the Telegram Group!`,
+    });
+  } else {
+    if (userRecord.claimedTelegramChannel) {
+      return res.status(400).json({ error: "Telegram Channel reward already claimed." });
+    }
+    const bonus = Math.max(0, Math.min(50000, Number(store.settings.telegramChannelBonus ?? DEFAULT_TELEGRAM_CHANNEL_BONUS)));
+    userRecord.claimedTelegramChannel = true;
+    userRecord.tokenBalance = Math.max(0, Number(userRecord.tokenBalance) || 0) + bonus;
+    saveStoreImmediate(store);
+    return res.json({
+      ...buildRewardsSummary(userRecord),
+      creditedTokens: bonus,
+      message: `+${bonus} tokens unlocked for joining the Telegram Channel!`,
+    });
+  }
+});
+
 // --- User Developer API Keys & OpenAI-Compatible Public API (/v1/*) ---
-const NOVA_PUBLIC_MODELS = [
-  { id: "nova-1", object: "model", created: 1735000000, owned_by: "nova-ai", description: "Balanced flagship Nova AI model" },
-  { id: "nova-1-fast", object: "model", created: 1735000000, owned_by: "nova-ai", description: "Fast concise replies" },
-  { id: "nova-1-deep", object: "model", created: 1735000000, owned_by: "nova-ai", description: "Detailed deep reasoning replies" },
+const AI_API_HUB_MODELS = [
+  { id: "ai-api-hub", object: "model", created: 1735000000, owned_by: "ai-api-hub", type: "chat", description: "Ai Api Hub flagship chat & reasoning model" },
+  { id: "ai-api-hub-image", object: "model", created: 1735000000, owned_by: "ai-api-hub", type: "image", description: "Ai Api Hub high-quality image generator model" },
 ];
 
 function getPublicBaseOrigin(req) {
@@ -4847,15 +5260,19 @@ function hashUserApiKey(rawKey) {
 function maskUserApiKey(rawKey) {
   const k = String(rawKey || "");
   if (k.length <= 12) return `${k.slice(0, 4)}...`;
-  return `${k.slice(0, 7)}...${k.slice(-4)}`;
+  return `${k.slice(0, 8)}...${k.slice(-4)}`;
 }
 
 function getApiKeyDefaultDailyLimit() {
-  return Math.max(10, Math.min(50000, Number(store.settings.apiKeyDailyLimit) || DEFAULT_API_KEY_DAILY_LIMIT));
+  return Math.max(10, Math.min(100000, Number(store.settings.apiKeyDailyLimit) || DEFAULT_API_KEY_DAILY_LIMIT));
+}
+
+function getApiKeyDefaultMonthlyLimit() {
+  return Math.max(0, Math.min(1000000, Number(store.settings.apiKeyMonthlyLimit) || DEFAULT_API_KEY_MONTHLY_LIMIT));
 }
 
 function getMaxApiKeysPerUser() {
-  return Math.max(1, Math.min(20, Number(store.settings.maxApiKeysPerUser) || DEFAULT_MAX_API_KEYS_PER_USER));
+  return Math.max(1, Math.min(25, Number(store.settings.maxApiKeysPerUser) || DEFAULT_MAX_API_KEYS_PER_USER));
 }
 
 function ensureUserApiKeysArray() {
@@ -4865,17 +5282,30 @@ function ensureUserApiKeysArray() {
 
 function sanitizeUserApiKeyForClient(rec) {
   const today = utcDateKey();
+  const monthKey = utcMonthKey();
   const usedToday = rec.usageDateKey === today ? Number(rec.usedToday) || 0 : 0;
-  const limit = Math.max(1, Number(rec.dailyLimit) || getApiKeyDefaultDailyLimit());
+  const usedThisMonth = rec.monthlyUsageKey === monthKey ? Number(rec.usedThisMonth) || 0 : 0;
+  const dailyLimit = Math.max(1, Number(rec.dailyLimit) || getApiKeyDefaultDailyLimit());
+  const monthlyLimit = rec.monthlyLimit === undefined || rec.monthlyLimit === null
+    ? getApiKeyDefaultMonthlyLimit()
+    : Math.max(0, Number(rec.monthlyLimit) || 0);
+  const expiresAt = rec.expiresAt || null;
+  const isExpired = Boolean(expiresAt && Number.isFinite(Date.parse(expiresAt)) && Date.now() > Date.parse(expiresAt));
   return {
     id: rec.id,
     label: rec.label || "API Key",
-    keyMasked: rec.keyMasked || "nv-...",
+    keyMasked: rec.keyMasked || "aah-...",
     enabled: rec.enabled !== false,
-    dailyLimit: limit,
+    dailyLimit,
+    monthlyLimit, // 0 = unlimited
     usedToday,
-    remainingToday: Math.max(0, limit - usedToday),
+    usedThisMonth,
+    remainingToday: isFreeUnlimitedOfferActive() ? 999999 : Math.max(0, dailyLimit - usedToday),
+    remainingThisMonth: monthlyLimit === 0 || isFreeUnlimitedOfferActive() ? 999999 : Math.max(0, monthlyLimit - usedThisMonth),
     totalRequests: Number(rec.totalRequests) || 0,
+    expiresAt,
+    expiryDays: Number(rec.expiryDays) || 365,
+    isExpired,
     createdAt: rec.createdAt || null,
     lastUsedAt: rec.lastUsedAt || null,
     ownerUid: rec.ownerUid || "",
@@ -4887,10 +5317,10 @@ function extractDeveloperApiKey(req) {
   const authHeader = String(req.headers.authorization || "");
   if (authHeader.toLowerCase().startsWith("bearer ")) {
     const token = authHeader.slice(7).trim();
-    if (token.startsWith("nv-")) return token;
+    if (token.startsWith("aah-") || token.startsWith("nv-")) return token;
   }
   const xKey = String(req.headers["x-api-key"] || "").trim();
-  if (xKey.startsWith("nv-")) return xKey;
+  if (xKey.startsWith("aah-") || xKey.startsWith("nv-")) return xKey;
   return "";
 }
 
@@ -4898,7 +5328,7 @@ function authenticateDeveloperApiKey(req, res) {
   const rawKey = extractDeveloperApiKey(req);
   if (!rawKey) {
     res.status(401).json({
-      error: { message: "Missing API key. Pass Authorization: Bearer nv-... header.", type: "invalid_request_error", code: "missing_api_key" },
+      error: { message: "Missing API key. Pass Authorization: Bearer aah-... header.", type: "invalid_request_error", code: "missing_api_key" },
     });
     return null;
   }
@@ -4906,13 +5336,19 @@ function authenticateDeveloperApiKey(req, res) {
   const rec = ensureUserApiKeysArray().find((k) => k && k.keyHash === hash);
   if (!rec) {
     res.status(401).json({
-      error: { message: "Invalid or revoked Nova AI API key.", type: "invalid_request_error", code: "invalid_api_key" },
+      error: { message: "Invalid or revoked Ai Api Hub API key.", type: "invalid_request_error", code: "invalid_api_key" },
     });
     return null;
   }
   if (rec.enabled === false) {
     res.status(403).json({
       error: { message: "This API key is currently disabled.", type: "invalid_request_error", code: "api_key_disabled" },
+    });
+    return null;
+  }
+  if (rec.expiresAt && Number.isFinite(Date.parse(rec.expiresAt)) && Date.now() > Date.parse(rec.expiresAt)) {
+    res.status(401).json({
+      error: { message: "This API key has expired. Create a new key inside Ai Api Hub.", type: "invalid_request_error", code: "api_key_expired" },
     });
     return null;
   }
@@ -4924,20 +5360,29 @@ function authenticateDeveloperApiKey(req, res) {
     return null;
   }
   const today = utcDateKey();
-  const limit = Math.max(1, Number(rec.dailyLimit) || getApiKeyDefaultDailyLimit());
-  const usedBefore = rec.usageDateKey === today ? Number(rec.usedToday) || 0 : 0;
-  if (usedBefore >= limit) {
+  const monthKey = utcMonthKey();
+  const usedTodayBefore = rec.usageDateKey === today ? Number(rec.usedToday) || 0 : 0;
+  const usedMonthBefore = rec.monthlyUsageKey === monthKey ? Number(rec.usedThisMonth) || 0 : 0;
+  const monthlyLimit = rec.monthlyLimit === undefined || rec.monthlyLimit === null
+    ? getApiKeyDefaultMonthlyLimit()
+    : Math.max(0, Number(rec.monthlyLimit) || 0);
+  const offerActive = isFreeUnlimitedOfferActive();
+
+  if (!offerActive && monthlyLimit > 0 && usedMonthBefore >= monthlyLimit) {
     res.status(429).json({
       error: {
-        message: `Daily API key quota reached (${limit} requests/day). Resets at UTC midnight.`,
+        message: `Monthly API key limit reached (${monthlyLimit} requests/month). Create a higher-limit key or wait for next month.`,
         type: "rate_limit_error",
-        code: "rate_limit_exceeded",
+        code: "monthly_limit_exceeded",
       },
     });
     return null;
   }
+
   rec.usageDateKey = today;
-  rec.usedToday = usedBefore + 1;
+  rec.usedToday = usedTodayBefore + 1;
+  rec.monthlyUsageKey = monthKey;
+  rec.usedThisMonth = usedMonthBefore + 1;
   rec.totalRequests = (Number(rec.totalRequests) || 0) + 1;
   rec.lastUsedAt = new Date().toISOString();
   scheduleSave();
@@ -4952,14 +5397,26 @@ app.get("/api/user/api-keys", requireFirebaseUser, (req, res) => {
     .filter((k) => k && k.ownerUid === uid)
     .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
     .map(sanitizeUserApiKeyForClient);
+  const todayTotalRequests = keys.reduce((acc, k) => acc + (Number(k.usedToday) || 0), 0);
+  const monthTotalRequests = keys.reduce((acc, k) => acc + (Number(k.usedThisMonth) || 0), 0);
+  const offer = getOfferSnapshot();
   res.json({
     baseUrl,
     chatEndpoint: `${baseUrl}/chat/completions`,
+    imageEndpoint: `${baseUrl}/images/generations`,
     modelsEndpoint: `${baseUrl}/models`,
-    defaultModel: "nova-1",
-    availableModels: NOVA_PUBLIC_MODELS.map((m) => m.id),
+    defaultModel: "ai-api-hub",
+    defaultImageModel: "ai-api-hub-image",
+    availableModels: AI_API_HUB_MODELS.map((m) => m.id),
     maxKeysPerUser: getMaxApiKeysPerUser(),
+    maxExpiryDays: MAX_API_KEY_EXPIRY_DAYS,
     defaultDailyLimit: getApiKeyDefaultDailyLimit(),
+    defaultMonthlyLimit: getApiKeyDefaultMonthlyLimit(),
+    todayTotalRequests,
+    monthTotalRequests,
+    offerActive: offer.offerActive,
+    offerLabel: offer.offerLabel,
+    offerEndsAt: offer.offerEndsAt,
     keys,
   });
 });
@@ -4979,10 +5436,26 @@ app.post("/api/user/api-keys", requireFirebaseUser, (req, res) => {
   if (all.length >= MAX_USER_API_KEYS_TOTAL) {
     return res.status(503).json({ error: "API key pool is temporarily full. Contact admin." });
   }
-  const label = String(req.body?.label || "").trim().slice(0, 48) || `Nova Key ${mine.length + 1}`;
-  const rawKey = `nv-${crypto.randomBytes(24).toString("hex")}`;
+  const label = String(req.body?.label || "").trim().slice(0, 48) || `AiApiHub Key ${mine.length + 1}`;
+  const rawExpiryDays = Number(req.body?.expiryDays);
+  const expiryDays = Number.isFinite(rawExpiryDays) && rawExpiryDays > 0
+    ? Math.max(1, Math.min(MAX_API_KEY_EXPIRY_DAYS, Math.round(rawExpiryDays)))
+    : 365;
+  const expiresAt = new Date(Date.now() + expiryDays * 24 * 60 * 60 * 1000).toISOString();
+
+  const rawMonthlyLimit = req.body?.monthlyLimit;
+  let monthlyLimit = getApiKeyDefaultMonthlyLimit();
+  if (rawMonthlyLimit !== undefined && rawMonthlyLimit !== null && rawMonthlyLimit !== "") {
+    const parsed = Number(rawMonthlyLimit);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      return res.status(400).json({ error: "monthlyLimit must be 0 (unlimited) or a positive number." });
+    }
+    monthlyLimit = Math.min(1000000, Math.round(parsed));
+  }
+
+  const rawKey = `aah-${crypto.randomBytes(24).toString("hex")}`;
   const rec = {
-    id: `nvk_${crypto.randomBytes(8).toString("hex")}`,
+    id: `aahk_${crypto.randomBytes(8).toString("hex")}`,
     ownerUid: uid,
     ownerEmail: req.firebaseUser.email || "",
     label,
@@ -4990,8 +5463,13 @@ app.post("/api/user/api-keys", requireFirebaseUser, (req, res) => {
     keyMasked: maskUserApiKey(rawKey),
     enabled: true,
     dailyLimit: getApiKeyDefaultDailyLimit(),
+    monthlyLimit,
+    expiryDays,
+    expiresAt,
     usageDateKey: utcDateKey(),
     usedToday: 0,
+    monthlyUsageKey: utcMonthKey(),
+    usedThisMonth: 0,
     totalRequests: 0,
     createdAt: new Date().toISOString(),
     lastUsedAt: null,
@@ -5005,8 +5483,10 @@ app.post("/api/user/api-keys", requireFirebaseUser, (req, res) => {
     apiKey: rawKey,
     baseUrl,
     chatEndpoint: `${baseUrl}/chat/completions`,
+    imageEndpoint: `${baseUrl}/images/generations`,
     modelsEndpoint: `${baseUrl}/models`,
-    defaultModel: "nova-1",
+    defaultModel: "ai-api-hub",
+    defaultImageModel: "ai-api-hub-image",
     key: sanitizeUserApiKeyForClient(rec),
     warning: "Copy your API key now. For security, it will not be shown again.",
   });
@@ -5032,11 +5512,15 @@ app.get("/api/admin/api-keys", requireAdmin, (req, res) => {
     .slice()
     .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
     .map(sanitizeUserApiKeyForClient);
+  const todayTotalRequests = list.reduce((acc, k) => acc + (Number(k.usedToday) || 0), 0);
   res.json({
     baseUrl,
     chatEndpoint: `${baseUrl}/chat/completions`,
+    imageEndpoint: `${baseUrl}/images/generations`,
     defaultDailyLimit: getApiKeyDefaultDailyLimit(),
+    defaultMonthlyLimit: getApiKeyDefaultMonthlyLimit(),
     maxKeysPerUser: getMaxApiKeysPerUser(),
+    todayTotalRequests,
     keys: list,
   });
 });
@@ -5049,7 +5533,15 @@ app.patch("/api/admin/api-keys/:id", requireAdmin, (req, res) => {
   if (body.enabled !== undefined) rec.enabled = Boolean(body.enabled);
   if (typeof body.label === "string" && body.label.trim()) rec.label = body.label.trim().slice(0, 48);
   if (body.dailyLimit !== undefined && Number.isInteger(Number(body.dailyLimit))) {
-    rec.dailyLimit = Math.max(1, Math.min(50000, Number(body.dailyLimit)));
+    rec.dailyLimit = Math.max(1, Math.min(100000, Number(body.dailyLimit)));
+  }
+  if (body.monthlyLimit !== undefined && Number.isFinite(Number(body.monthlyLimit))) {
+    rec.monthlyLimit = Math.max(0, Math.min(1000000, Math.round(Number(body.monthlyLimit))));
+  }
+  if (body.expiryDays !== undefined && Number.isFinite(Number(body.expiryDays))) {
+    const days = Math.max(1, Math.min(MAX_API_KEY_EXPIRY_DAYS, Math.round(Number(body.expiryDays))));
+    rec.expiryDays = days;
+    rec.expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
   }
   saveStoreImmediate(store);
   return res.json({ ok: true, key: sanitizeUserApiKeyForClient(rec) });
@@ -5068,7 +5560,74 @@ app.delete("/api/admin/api-keys/:id", requireAdmin, (req, res) => {
 app.get("/v1/models", (req, res) => {
   const apiKeyRec = authenticateDeveloperApiKey(req, res);
   if (!apiKeyRec) return;
-  res.json({ object: "list", data: NOVA_PUBLIC_MODELS });
+  res.json({ object: "list", data: AI_API_HUB_MODELS });
+});
+
+app.post("/v1/images/generations", async (req, res) => {
+  const apiKeyRec = authenticateDeveloperApiKey(req, res);
+  if (!apiKeyRec) return;
+  if (store.settings.maintenanceMode) {
+    return res.status(503).json({
+      error: { message: store.settings.busyMessage || DEFAULT_BUSY_MESSAGE, type: "server_error", code: "maintenance" },
+    });
+  }
+  const cfg = getImgGenSettings();
+  if (!cfg.enabled) {
+    return res.status(503).json({
+      error: { message: "ai-api-hub-image is temporarily paused.", type: "server_error", code: "image_model_disabled" },
+    });
+  }
+  const rawPrompt = String(req.body?.prompt || "").trim();
+  if (rawPrompt.length < 3) {
+    return res.status(400).json({
+      error: { message: "prompt is required (min 3 characters).", type: "invalid_request_error" },
+    });
+  }
+  const cleanPrompt = rawPrompt.slice(0, cfg.maxPromptChars || 500);
+  const size = String(req.body?.size || "1024x1024").trim();
+  const aspectRatio =
+    size === "1792x1024" || size === "1280x720"
+      ? "16:9"
+      : size === "1024x1792" || size === "720x1280"
+        ? "9:16"
+        : size === "1024x768"
+          ? "4:3"
+          : size === "768x1024"
+            ? "3:4"
+            : "1:1";
+  const readyProviders = getReadyImgGenProviders();
+  if (readyProviders.length === 0) {
+    return res.status(503).json({
+      error: { message: "No ai-api-hub-image providers are currently available.", type: "server_error" },
+    });
+  }
+  if (!store.imgGenStats) store.imgGenStats = { totalRequests: 0, totalSucceeded: 0, totalFailed: 0 };
+  store.imgGenStats.totalRequests = (Number(store.imgGenStats.totalRequests) || 0) + 1;
+  for (const provider of readyProviders) {
+    const dims = dimensionsForAspect(aspectRatio, provider.baseUrl);
+    const attempt = await callImgGenProvider(provider, cleanPrompt, dims);
+    if (attempt.ok && attempt.buffer) {
+      store.imgGenStats.totalSucceeded = (Number(store.imgGenStats.totalSucceeded) || 0) + 1;
+      appendLog({ status: "ok", provider: `${provider.name} (API Image)`, userTag: `api:${apiKeyRec.id.slice(0, 10)}`, promptLength: cleanPrompt.length, latencyMs: 0, error: "" });
+      scheduleSave();
+      return res.json({
+        created: Math.floor(Date.now() / 1000),
+        model: "ai-api-hub-image",
+        data: [
+          {
+            b64_json: attempt.buffer.toString("base64"),
+            revised_prompt: cleanPrompt,
+            mime_type: attempt.mime || "image/png",
+          },
+        ],
+      });
+    }
+  }
+  store.imgGenStats.totalFailed = (Number(store.imgGenStats.totalFailed) || 0) + 1;
+  scheduleSave();
+  return res.status(503).json({
+    error: { message: "ai-api-hub-image servers are busy right now. Please retry.", type: "server_error", code: "busy" },
+  });
 });
 
 app.post("/v1/chat/completions", async (req, res) => {
@@ -5116,13 +5675,9 @@ app.post("/v1/chat/completions", async (req, res) => {
     });
   }
 
-  const requestedModel = String(body.model || "nova-1").trim() || "nova-1";
-  const isFast = requestedModel.toLowerCase().includes("fast");
+  const requestedModel = String(body.model || "ai-api-hub").trim() || "ai-api-hub";
   const wantStream = Boolean(body.stream);
-  const maxTokensOverride = Math.max(
-    64,
-    Math.min(4096, Number(body.max_tokens) || (isFast ? 1500 : 3072))
-  );
+  const maxTokensOverride = Math.max(64, Math.min(4096, Number(body.max_tokens) || 3072));
   const baseSys = customSystemPrompt || store.settings.systemPrompt || DEFAULT_SYSTEM_PROMPT;
   const finalMessages = [{ role: "system", content: baseSys }, ...normalizedMessages];
   const completionId = `chatcmpl-${crypto.randomBytes(12).toString("hex")}`;
@@ -5184,7 +5739,7 @@ app.post("/v1/chat/completions", async (req, res) => {
           userTag,
           timeoutOverrideMs: attemptTimeoutMs,
           maxTokensOverride,
-          simpleShort: isFast,
+          simpleShort: false,
           externalSignal: abortCtrl.signal,
         },
         {
@@ -5207,7 +5762,7 @@ app.post("/v1/chat/completions", async (req, res) => {
       }
     }
     if (!closed && !res.writableEnded) {
-      emitChunk({ content: "\n[Error: Nova AI servers are busy right now. Please retry.]" }, "stop");
+      emitChunk({ content: "\n[Error: Ai Api Hub servers are busy right now. Please retry.]" }, "stop");
       res.write("data: [DONE]\n\n");
       res.end();
     }
@@ -5238,7 +5793,7 @@ app.post("/v1/chat/completions", async (req, res) => {
       userTag,
       timeoutOverrideMs: attemptTimeoutMs,
       maxTokensOverride,
-      simpleShort: isFast,
+      simpleShort: false,
     });
     if (attempt.ok && attempt.reply) {
       const cleaned = enforceBuildxIdentity(attempt.reply, latestUserPrompt);
@@ -5306,13 +5861,23 @@ app.get("/api/admin/overview", requireAdmin, (_req, res) => {
   const activeToday = userList.filter((u) => u.chatDateKey === today && (Number(u.chatCountToday) || 0) > 0).length;
   const messagesToday = userList.reduce((acc, u) => acc + (u.chatDateKey === today ? Number(u.chatCountToday) || 0 : 0), 0);
 
+  const todayApiRequests = ensureUserApiKeysArray().reduce(
+    (acc, k) => acc + (k && k.usageDateKey === today ? Number(k.usedToday) || 0 : 0),
+    0
+  );
+  const totalReferrals = userList.reduce((acc, u) => acc + (Number(u.referralCount) || 0), 0);
+
   res.json({
     settings: store.settings,
+    offer: getOfferSnapshot(),
     imgGenSettings: getImgGenSettings(),
     stats: {
       totalUsers: userList.length,
       activeToday,
       messagesToday,
+      todayApiRequests,
+      totalReferrals,
+      redeemCodesCount: ensureRedeemCodesArray().length,
       bannedUsers: userList.filter((u) => u.banned).length,
       totalTemplates: Array.isArray(store.templates) ? store.templates.length : 0,
       enabledTemplates: getEnabledTemplates().length,
@@ -5352,13 +5917,6 @@ app.get("/api/admin/overview", requireAdmin, (_req, res) => {
 
 app.patch("/api/admin/settings", requireAdmin, (req, res) => {
   const body = req.body || {};
-  if (body.dailyLimit !== undefined && String(body.dailyLimit).trim() !== "") {
-    const val = Number(body.dailyLimit);
-    if (!Number.isInteger(val) || val < 1 || val > 5000) {
-      return res.status(400).json({ error: "Daily token limit must be a whole number between 1 and 5000." });
-    }
-    store.settings.dailyLimit = val;
-  }
   if (body.maxPromptChars !== undefined && String(body.maxPromptChars).trim() !== "") {
     const val = Number(body.maxPromptChars);
     if (!Number.isInteger(val) || val < 100 || val > 8000) {
@@ -5413,22 +5971,144 @@ app.patch("/api/admin/settings", requireAdmin, (req, res) => {
     }
     store.settings.dailyLimitMessage = val;
   }
+  if (body.dailyLimit !== undefined && String(body.dailyLimit).trim() !== "") {
+    const val = Number(body.dailyLimit);
+    if (!Number.isInteger(val) || val < 1 || val > 100000) {
+      return res.status(400).json({ error: "Daily token limit must be between 1 and 100000." });
+    }
+    store.settings.dailyLimit = val;
+  }
   if (body.apiKeyDailyLimit !== undefined && String(body.apiKeyDailyLimit).trim() !== "") {
     const val = Number(body.apiKeyDailyLimit);
-    if (!Number.isInteger(val) || val < 10 || val > 50000) {
-      return res.status(400).json({ error: "API Key daily limit must be between 10 and 50000." });
+    if (!Number.isInteger(val) || val < 10 || val > 100000) {
+      return res.status(400).json({ error: "API Key daily limit must be between 10 and 100000." });
     }
     store.settings.apiKeyDailyLimit = val;
   }
+  if (body.apiKeyMonthlyLimit !== undefined && String(body.apiKeyMonthlyLimit).trim() !== "") {
+    const val = Number(body.apiKeyMonthlyLimit);
+    if (!Number.isFinite(val) || val < 0 || val > 1000000) {
+      return res.status(400).json({ error: "API Key monthly limit must be between 0 (unlimited) and 1000000." });
+    }
+    store.settings.apiKeyMonthlyLimit = Math.round(val);
+  }
   if (body.maxApiKeysPerUser !== undefined && String(body.maxApiKeysPerUser).trim() !== "") {
     const val = Number(body.maxApiKeysPerUser);
-    if (!Number.isInteger(val) || val < 1 || val > 20) {
-      return res.status(400).json({ error: "Max API keys per user must be between 1 and 20." });
+    if (!Number.isInteger(val) || val < 1 || val > 25) {
+      return res.status(400).json({ error: "Max API keys per user must be between 1 and 25." });
     }
     store.settings.maxApiKeysPerUser = val;
   }
+  if (body.offerEnabled !== undefined) {
+    store.settings.offerEnabled = Boolean(body.offerEnabled);
+  }
+  if (body.offerLabel !== undefined) {
+    store.settings.offerLabel = String(body.offerLabel || DEFAULT_OFFER_LABEL).trim().slice(0, 80);
+  }
+  if (body.offerEndsAt !== undefined) {
+    store.settings.offerEndsAt = String(body.offerEndsAt || "").trim();
+  }
+  if (body.inviteBonusTokens !== undefined && String(body.inviteBonusTokens).trim() !== "") {
+    const val = Number(body.inviteBonusTokens);
+    if (Number.isFinite(val) && val >= 0 && val <= 100000) {
+      store.settings.inviteBonusTokens = Math.round(val);
+    }
+  }
+  if (body.telegramGroupUrl !== undefined) {
+    store.settings.telegramGroupUrl = String(body.telegramGroupUrl || DEFAULT_TELEGRAM_GROUP_URL).trim();
+  }
+  if (body.telegramChannelUrl !== undefined) {
+    store.settings.telegramChannelUrl = String(body.telegramChannelUrl || DEFAULT_TELEGRAM_CHANNEL_URL).trim();
+  }
+  if (body.telegramGroupBonus !== undefined && String(body.telegramGroupBonus).trim() !== "") {
+    const val = Number(body.telegramGroupBonus);
+    if (Number.isFinite(val) && val >= 0 && val <= 50000) {
+      store.settings.telegramGroupBonus = Math.round(val);
+    }
+  }
+  if (body.telegramChannelBonus !== undefined && String(body.telegramChannelBonus).trim() !== "") {
+    const val = Number(body.telegramChannelBonus);
+    if (Number.isFinite(val) && val >= 0 && val <= 50000) {
+      store.settings.telegramChannelBonus = Math.round(val);
+    }
+  }
   saveStoreImmediate(store);
-  res.json({ ok: true, settings: store.settings });
+  res.json({ ok: true, settings: store.settings, offer: getOfferSnapshot() });
+});
+
+// --- Admin Redeem Codes & User Bonus Tokens ---
+app.get("/api/admin/redeem-codes", requireAdmin, (_req, res) => {
+  const list = ensureRedeemCodesArray().slice().sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+  res.json({ codes: list });
+});
+
+app.post("/api/admin/redeem-codes", requireAdmin, (req, res) => {
+  const body = req.body || {};
+  const rawCode = String(body.code || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+  const code = rawCode || `AAH-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+  const tokens = Math.round(Number(body.tokens) || 0);
+  if (tokens < 1 || tokens > 1000000) {
+    return res.status(400).json({ error: "Tokens must be between 1 and 1,000,000." });
+  }
+  const codes = ensureRedeemCodesArray();
+  if (codes.some((c) => c && String(c.code || "").toUpperCase() === code)) {
+    return res.status(400).json({ error: `Redeem code '${code}' already exists.` });
+  }
+  const maxUses = Math.max(0, Math.min(1000000, Math.round(Number(body.maxUses) || 0))); // 0 = unlimited
+  const expiresAt = String(body.expiresAt || "").trim() || null;
+  const entry = {
+    id: `rc_${crypto.randomBytes(6).toString("hex")}`,
+    code,
+    tokens,
+    maxUses,
+    usedCount: 0,
+    expiresAt,
+    enabled: true,
+    note: String(body.note || "").trim().slice(0, 80),
+    createdAt: new Date().toISOString(),
+    lastRedeemedAt: null,
+  };
+  codes.unshift(entry);
+  if (codes.length > MAX_REDEEM_CODES) codes.length = MAX_REDEEM_CODES;
+  saveStoreImmediate(store);
+  return res.status(201).json({ ok: true, code: entry });
+});
+
+app.patch("/api/admin/redeem-codes/:id", requireAdmin, (req, res) => {
+  const id = String(req.params.id || "").trim();
+  const entry = ensureRedeemCodesArray().find((c) => c && c.id === id);
+  if (!entry) return res.status(404).json({ error: "Redeem code not found." });
+  const body = req.body || {};
+  if (body.enabled !== undefined) entry.enabled = Boolean(body.enabled);
+  if (body.tokens !== undefined && Number(body.tokens) >= 1) entry.tokens = Math.min(1000000, Math.round(Number(body.tokens)));
+  if (body.maxUses !== undefined && Number(body.maxUses) >= 0) entry.maxUses = Math.min(1000000, Math.round(Number(body.maxUses)));
+  if (body.expiresAt !== undefined) entry.expiresAt = String(body.expiresAt || "").trim() || null;
+  saveStoreImmediate(store);
+  return res.json({ ok: true, code: entry });
+});
+
+app.delete("/api/admin/redeem-codes/:id", requireAdmin, (req, res) => {
+  const id = String(req.params.id || "").trim();
+  const codes = ensureRedeemCodesArray();
+  const idx = codes.findIndex((c) => c && c.id === id);
+  if (idx < 0) return res.status(404).json({ error: "Redeem code not found." });
+  codes.splice(idx, 1);
+  saveStoreImmediate(store);
+  return res.json({ ok: true });
+});
+
+app.post("/api/admin/users/:uid/tokens", requireAdmin, (req, res) => {
+  const user = store.users[req.params.uid];
+  if (!user) return res.status(404).json({ error: "User not found." });
+  const mode = String(req.body?.mode || "add").toLowerCase();
+  const amount = Math.round(Number(req.body?.amount) || 0);
+  if (!Number.isFinite(amount) || amount < -1000000 || amount > 1000000) {
+    return res.status(400).json({ error: "Invalid token amount." });
+  }
+  const current = Math.max(0, Number(user.tokenBalance) || 0);
+  user.tokenBalance = mode === "set" ? Math.max(0, amount) : Math.max(0, current + amount);
+  saveStoreImmediate(store);
+  return res.json({ ok: true, tokenBalance: user.tokenBalance });
 });
 
 app.get("/api/admin/providers", requireAdmin, (_req, res) => {
@@ -5698,7 +6378,12 @@ app.get("/api/admin/users", requireAdmin, (req, res) => {
         email: u.email || "",
         name: u.name || "",
         usedToday: u.chatDateKey === today ? Number(u.chatCountToday) || 0 : 0,
-        dailyLimit: Number(store.settings.dailyLimit) || 40,
+        dailyLimit: Number(store.settings.dailyLimit) || DEFAULT_DAILY_TOKENS,
+        tokenBalance: Math.max(0, Number(u.tokenBalance) || 0),
+        inviteCode: u.inviteCode || "",
+        referralCount: Number(u.referralCount) || 0,
+        claimedTelegramGroup: Boolean(u.claimedTelegramGroup),
+        claimedTelegramChannel: Boolean(u.claimedTelegramChannel),
         totalMessages: Number(u.totalMessages) || 0,
         appsBuiltCount: apps.length,
         maxAppsPerUser,

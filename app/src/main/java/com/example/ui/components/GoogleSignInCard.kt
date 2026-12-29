@@ -204,17 +204,17 @@ fun BuildxAuthGateScreen(
             Spacer(Modifier.weight(1f))
 
             Image(
-                painter = painterResource(id = R.drawable.ic_nova_logo),
-                contentDescription = "Nova AI logo",
+                painter = painterResource(id = R.drawable.ic_aiapihub_logo),
+                contentDescription = "Ai Api Hub logo",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(92.dp)
+                    .size(96.dp)
                     .shadow(
-                        elevation = 16.dp,
-                        shape = RoundedCornerShape(26.dp),
-                        spotColor = NovaEmerald.copy(alpha = 0.35f)
+                        elevation = 18.dp,
+                        shape = RoundedCornerShape(28.dp),
+                        spotColor = NovaEmerald.copy(alpha = 0.45f)
                     )
-                    .clip(RoundedCornerShape(26.dp))
+                    .clip(RoundedCornerShape(28.dp))
             )
 
             Spacer(Modifier.height(22.dp))
@@ -222,10 +222,10 @@ fun BuildxAuthGateScreen(
             Surface(
                 shape = RoundedCornerShape(50),
                 color = softTint(NovaEmerald, BuildxBlueSoft),
-                border = BorderStroke(1.dp, NovaEmerald.copy(alpha = 0.28f))
+                border = BorderStroke(1.dp, NovaEmerald.copy(alpha = 0.38f))
             ) {
                 Text(
-                    text = "NOVA AI • VOICE & CHAT",
+                    text = "AI API HUB • CHAT • IMAGE • API",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                     color = NovaEmerald,
                     modifier = Modifier.padding(horizontal = 13.dp, vertical = 5.dp)
@@ -235,7 +235,7 @@ fun BuildxAuthGateScreen(
             Spacer(Modifier.height(14.dp))
 
             Text(
-                text = "Your smart AI\nchat & voice companion",
+                text = "One hub for AI chat,\nimages & developer APIs",
                 style = MaterialTheme.typography.headlineLarge,
                 color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center
@@ -244,7 +244,7 @@ fun BuildxAuthGateScreen(
             Spacer(Modifier.height(8.dp))
 
             Text(
-                text = "Ask anything, write code, or tap the voice orb for natural hands-free conversations in English or Hinglish.",
+                text = "Use ai-api-hub & ai-api-hub-image, create API keys up to 2 years, stream online HD voices & earn bonus tokens.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -264,23 +264,23 @@ fun BuildxAuthGateScreen(
                     verticalArrangement = Arrangement.spacedBy(13.dp)
                 ) {
                     AuthFeatureRow(
+                        icon = AppIcons.AutoAwesome,
+                        text = "ai-api-hub Chat & ai-api-hub-image Generator"
+                    )
+                    AuthFeatureRow(
+                        icon = AppIcons.Api,
+                        text = "OpenAI-compatible /v1 API keys (up to 2 years expiry)"
+                    )
+                    AuthFeatureRow(
                         icon = AppIcons.GraphicEq,
-                        text = "Hands-free Voice Mode, mic dictation & Auto Voice"
-                    )
-                    AuthFeatureRow(
-                        icon = AppIcons.Code,
-                        text = "Clean ChatGPT-style chat, code help & personal API keys"
-                    )
-                    AuthFeatureRow(
-                        icon = AppIcons.History,
-                        text = "Multiple saved chats organized in your drawer"
+                        text = "Online HD neural voices, dictation & Live Voice Orb"
                     )
                     AuthFeatureRow(
                         icon = AppIcons.VerifiedUser,
                         text = if (boundEmailMasked.isNotBlank()) {
                             "$dailyChatLimit daily tokens • Linked to $boundEmailMasked"
                         } else {
-                            "$dailyChatLimit daily tokens synced to your Google account"
+                            "Free Unlimited Offer + Redeem, Invite & Telegram rewards"
                         }
                     )
                 }

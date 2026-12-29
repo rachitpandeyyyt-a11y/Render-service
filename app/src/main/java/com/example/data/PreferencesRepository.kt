@@ -20,10 +20,10 @@ import java.util.TimeZone
 private val Context.buildxDataStore: DataStore<Preferences> by preferencesDataStore(name = "buildx_prefs")
 
 data class UserPreferences(
-    val darkTheme: Boolean = false,
+    val darkTheme: Boolean = true,
     val autoVoiceEnabled: Boolean = false,
-    val selectedVoiceId: String = "auto",
-    val speechRate: Float = 1.03f,
+    val selectedVoiceId: String = "aditi",
+    val speechRate: Float = 1.0f,
     val displayName: String = "User",
     val chatDateKey: String = "",
     val chatCountToday: Int = 0,
@@ -60,10 +60,10 @@ class PreferencesRepository(private val context: Context) {
 
     val preferences: Flow<UserPreferences> = context.buildxDataStore.data.map { prefs ->
         UserPreferences(
-            darkTheme = prefs[Keys.DARK_THEME] ?: false,
+            darkTheme = prefs[Keys.DARK_THEME] ?: true,
             autoVoiceEnabled = prefs[Keys.AUTO_VOICE_ENABLED] ?: false,
-            selectedVoiceId = prefs[Keys.SELECTED_VOICE_ID] ?: "auto",
-            speechRate = (prefs[Keys.SPEECH_RATE]?.toFloatOrNull() ?: 1.03f).coerceIn(0.75f, 1.5f),
+            selectedVoiceId = prefs[Keys.SELECTED_VOICE_ID] ?: "aditi",
+            speechRate = (prefs[Keys.SPEECH_RATE]?.toFloatOrNull() ?: 1.0f).coerceIn(0.75f, 1.5f),
             displayName = prefs[Keys.DISPLAY_NAME] ?: "User",
             chatDateKey = prefs[Keys.CHAT_DATE_KEY] ?: "",
             chatCountToday = prefs[Keys.CHAT_COUNT_TODAY] ?: 0,
@@ -93,7 +93,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setSelectedVoiceId(voiceId: String) {
-        context.buildxDataStore.edit { it[Keys.SELECTED_VOICE_ID] = voiceId.trim().ifEmpty { "auto" } }
+        context.buildxDataStore.edit { it[Keys.SELECTED_VOICE_ID] = voiceId.trim().ifEmpty { "aditi" } }
     }
 
     suspend fun setSpeechRate(rate: Float) {

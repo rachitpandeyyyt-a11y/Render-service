@@ -44,13 +44,13 @@ class NovaChatHelpersTest {
         assertFalse(cleaned.contains("RojKit", ignoreCase = true))
         assertFalse(cleaned.contains("DeepSeek", ignoreCase = true))
         assertFalse(cleaned.contains("ChatGPT", ignoreCase = true))
-        assertTrue(cleaned.contains("Nova AI"))
+        assertTrue(cleaned.contains("Ai Api Hub"))
     }
 
     @Test
     fun enforceNovaIdentity_handlesBlankIdentityQuestion() {
         val reply = AiChatHelpers.enforceNovaIdentity("", "who are you?")
-        assertTrue(reply.contains("Nova AI"))
+        assertTrue(reply.contains("Ai Api Hub"))
     }
 
     @Test

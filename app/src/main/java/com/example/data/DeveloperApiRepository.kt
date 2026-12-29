@@ -17,9 +17,15 @@ data class DeveloperApiKeyItem(
     val keyMasked: String,
     val enabled: Boolean,
     val dailyLimit: Int,
+    val monthlyLimit: Int, // 0 = Unlimited
     val usedToday: Int,
+    val usedThisMonth: Int,
     val remainingToday: Int,
+    val remainingThisMonth: Int,
     val totalRequests: Int,
+    val expiresAt: String,
+    val expiryDays: Int,
+    val isExpired: Boolean,
     val createdAt: String,
     val lastUsedAt: String
 )
@@ -27,11 +33,20 @@ data class DeveloperApiKeyItem(
 data class DeveloperApiDashboard(
     val baseUrl: String,
     val chatEndpoint: String,
+    val imageEndpoint: String,
     val modelsEndpoint: String,
     val defaultModel: String,
+    val defaultImageModel: String,
     val availableModels: List<String>,
     val maxKeysPerUser: Int,
+    val maxExpiryDays: Int,
     val defaultDailyLimit: Int,
+    val defaultMonthlyLimit: Int,
+    val todayTotalRequests: Int,
+    val monthTotalRequests: Int,
+    val offerActive: Boolean,
+    val offerLabel: String,
+    val offerEndsAt: String,
     val keys: List<DeveloperApiKeyItem>
 )
 
@@ -39,14 +54,17 @@ data class CreatedApiKeyResult(
     val rawApiKey: String,
     val baseUrl: String,
     val chatEndpoint: String,
+    val imageEndpoint: String,
     val defaultModel: String,
+    val defaultImageModel: String,
     val warning: String,
     val key: DeveloperApiKeyItem
 )
 
 /**
- * Calls the Render backend's Firebase-authenticated Developer API key endpoints
- * so users can generate OpenAI-compatible API keys and copy their Base URL.
+ * Manages Ai Api Hub developer API keys (aah-...), expiry up to 2 years (730 days),
+ * monthly limits, today's aggregate request stats, and endpoints for both
+ * ai-api-hub (chat) and ai-api-hub-image (image generation).
  */
 class DeveloperApiRepository {
     private val baseOrigin = BuildConfig.CHAT_PROXY_URL.trimEnd('/')
@@ -74,7 +92,7 @@ class DeveloperApiRepository {
                 if (!res.isSuccessful) {
                     val err = json?.optString("error").orEmpty()
                         .ifBlank {
-                            if (res.code == 404) "Redeploy your updated Render backend to enable user API keys."
+                            if (res.code == 404) "Redeploy your updated Render backend to enable Ai Api Hub keys."
                             else "Failed to load API keys (HTTP ${res.code})."
                         }
                     throw IllegalStateException(err)
@@ -89,9 +107,8 @@ class DeveloperApiRepository {
                         }
                     }
                     if (isEmpty()) {
-                        add("nova-1")
-                        add("nova-1-fast")
-                        add("nova-1-deep")
+                        add(HubModel.CHAT.id)
+                        add(HubModel.IMAGE.id)
                     }
                 }
                 val keysArr = root.optJSONArray("keys")
@@ -104,24 +121,42 @@ class DeveloperApiRepository {
                 }
                 val fallbackBase = "$baseOrigin/v1"
                 val baseUrl = root.optString("baseUrl", fallbackBase).ifBlank { fallbackBase }
+                val todaySum = root.optInt("todayTotalRequests", keys.sumOf { it.usedToday })
+                val monthSum = root.optInt("monthTotalRequests", keys.sumOf { it.usedThisMonth })
                 DeveloperApiDashboard(
                     baseUrl = baseUrl,
                     chatEndpoint = root.optString("chatEndpoint", "$baseUrl/chat/completions").ifBlank { "$baseUrl/chat/completions" },
+                    imageEndpoint = root.optString("imageEndpoint", "$baseUrl/images/generations").ifBlank { "$baseUrl/images/generations" },
                     modelsEndpoint = root.optString("modelsEndpoint", "$baseUrl/models").ifBlank { "$baseUrl/models" },
-                    defaultModel = root.optString("defaultModel", "nova-1").ifBlank { "nova-1" },
+                    defaultModel = root.optString("defaultModel", HubModel.CHAT.id).ifBlank { HubModel.CHAT.id },
+                    defaultImageModel = root.optString("defaultImageModel", HubModel.IMAGE.id).ifBlank { HubModel.IMAGE.id },
                     availableModels = models,
-                    maxKeysPerUser = root.optInt("maxKeysPerUser", 5),
-                    defaultDailyLimit = root.optInt("defaultDailyLimit", 100),
+                    maxKeysPerUser = root.optInt("maxKeysPerUser", 10),
+                    maxExpiryDays = root.optInt("maxExpiryDays", 730),
+                    defaultDailyLimit = root.optInt("defaultDailyLimit", 1000),
+                    defaultMonthlyLimit = root.optInt("defaultMonthlyLimit", 10000),
+                    todayTotalRequests = todaySum,
+                    monthTotalRequests = monthSum,
+                    offerActive = root.optBoolean("offerActive", false),
+                    offerLabel = root.optString("offerLabel", "Free Unlimited until Jan 1"),
+                    offerEndsAt = root.optString("offerEndsAt", ""),
                     keys = keys
                 )
             }
         }
     }
 
-    suspend fun createApiKey(label: String): Result<CreatedApiKeyResult> = withContext(Dispatchers.IO) {
+    suspend fun createApiKey(
+        label: String,
+        expiryDays: Int,
+        monthlyLimit: Int
+    ): Result<CreatedApiKeyResult> = withContext(Dispatchers.IO) {
         runCatching {
             val token = requireIdToken()
-            val payload = JSONObject().put("label", label.trim().ifEmpty { "My Nova Key" }.take(48))
+            val payload = JSONObject()
+                .put("label", label.trim().ifEmpty { "AiApiHub Key" }.take(48))
+                .put("expiryDays", expiryDays.coerceIn(1, 730))
+                .put("monthlyLimit", monthlyLimit.coerceAtLeast(0))
             val req = Request.Builder()
                 .url("$baseOrigin/api/user/api-keys")
                 .header("Authorization", "Bearer $token")
@@ -147,7 +182,9 @@ class DeveloperApiRepository {
                     rawApiKey = rawKey,
                     baseUrl = baseUrl,
                     chatEndpoint = root.optString("chatEndpoint", "$baseUrl/chat/completions"),
-                    defaultModel = root.optString("defaultModel", "nova-1"),
+                    imageEndpoint = root.optString("imageEndpoint", "$baseUrl/images/generations"),
+                    defaultModel = root.optString("defaultModel", HubModel.CHAT.id),
+                    defaultImageModel = root.optString("defaultImageModel", HubModel.IMAGE.id),
                     warning = root.optString("warning", "Copy this key now. It will not be shown again."),
                     key = parseKeyItem(root.optJSONObject("key") ?: JSONObject())
                 )
@@ -180,12 +217,18 @@ class DeveloperApiRepository {
         return DeveloperApiKeyItem(
             id = obj.optString("id", ""),
             label = obj.optString("label", "API Key").ifBlank { "API Key" },
-            keyMasked = obj.optString("keyMasked", "nv-..."),
+            keyMasked = obj.optString("keyMasked", "aah-..."),
             enabled = obj.optBoolean("enabled", true),
-            dailyLimit = obj.optInt("dailyLimit", 100),
+            dailyLimit = obj.optInt("dailyLimit", 1000),
+            monthlyLimit = obj.optInt("monthlyLimit", 10000),
             usedToday = obj.optInt("usedToday", 0),
-            remainingToday = obj.optInt("remainingToday", 100),
+            usedThisMonth = obj.optInt("usedThisMonth", 0),
+            remainingToday = obj.optInt("remainingToday", 1000),
+            remainingThisMonth = obj.optInt("remainingThisMonth", 10000),
             totalRequests = obj.optInt("totalRequests", 0),
+            expiresAt = obj.optString("expiresAt", ""),
+            expiryDays = obj.optInt("expiryDays", 365),
+            isExpired = obj.optBoolean("isExpired", false),
             createdAt = obj.optString("createdAt", ""),
             lastUsedAt = obj.optString("lastUsedAt", "")
         )

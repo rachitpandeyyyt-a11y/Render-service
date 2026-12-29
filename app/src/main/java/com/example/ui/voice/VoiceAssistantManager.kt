@@ -2,6 +2,10 @@ package com.example.ui.voice
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.PlaybackParams
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -10,18 +14,30 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import android.speech.tts.Voice
+import com.example.BuildConfig
 import com.example.data.AiChatHelpers
+import com.example.data.SharedHttpClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 import java.util.UUID
 
 /**
- * Represents a selectable voice option in Nova AI.
- * Combines curated accent/style presets (guaranteed on every Android phone)
- * with any real installed on-device English/Hindi TTS voices.
+ * Represents a studio Online Neural Voice served via the Ai Api Hub backend (/api/tts).
+ * Falls back to on-device TTS only if the device is offline or the online proxy is unreachable.
  */
 data class NovaVoiceOption(
     val id: String,
@@ -29,23 +45,28 @@ data class NovaVoiceOption(
     val subtitle: String,
     val localeTag: String,
     val pitch: Float = 1.0f,
-    val isSystemVoice: Boolean = false
+    val isOnline: Boolean = true,
+    val genderTag: String = "Female"
 )
 
-/**
- * Manages on-device Android SpeechRecognizer (STT) and TextToSpeech (TTS)
- * with customizable accents/voices, speech speed, Read Aloud, Auto Voice,
- * and hands-free Voice Mode.
- */
 class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ttsBaseUrl = BuildConfig.CHAT_PROXY_URL.trimEnd('/')
+    private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+    private val ttsClient by lazy(LazyThreadSafetyMode.NONE) {
+        SharedHttpClient.withTimeouts(connectSec = 10, readSec = 25, writeSec = 10)
+    }
 
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
-    private var pendingSpeech: Triple<String, Long?, (() -> Unit)?>? = null
-    private var currentUtteranceDone: (() -> Unit)? = null
-    private var deviceVoiceMap: Map<String, Voice> = emptyMap()
+    private var mediaPlayer: MediaPlayer? = null
+    private var fetchJob: Job? = null
+    private var activeTempFile: File? = null
+
+    // Emergency offline-only fallback
+    private var fallbackTts: TextToSpeech? = null
+    private var fallbackReady = false
+    private var currentDoneCallback: (() -> Unit)? = null
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var onFinalTranscript: ((String) -> Unit)? = null
@@ -57,6 +78,9 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
 
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
+
+    private val _isLoadingVoice = MutableStateFlow(false)
+    val isLoadingVoice: StateFlow<Boolean> = _isLoadingVoice.asStateFlow()
 
     private val _speakingMessageId = MutableStateFlow<Long?>(null)
     val speakingMessageId: StateFlow<Long?> = _speakingMessageId.asStateFlow()
@@ -70,29 +94,28 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
     private val _voiceError = MutableStateFlow<String?>(null)
     val voiceError: StateFlow<String?> = _voiceError.asStateFlow()
 
-    private val _availableVoices = MutableStateFlow(PRESET_VOICES)
+    private val _availableVoices = MutableStateFlow(ONLINE_VOICES)
     val availableVoices: StateFlow<List<NovaVoiceOption>> = _availableVoices.asStateFlow()
 
-    private val _selectedVoiceId = MutableStateFlow("auto")
+    private val _selectedVoiceId = MutableStateFlow("aditi")
     val selectedVoiceId: StateFlow<String> = _selectedVoiceId.asStateFlow()
 
-    private val _speechRate = MutableStateFlow(1.03f)
+    private val _speechRate = MutableStateFlow(1.0f)
     val speechRate: StateFlow<Float> = _speechRate.asStateFlow()
 
     init {
         runCatching {
-            tts = TextToSpeech(appContext, this)
+            fallbackTts = TextToSpeech(appContext, this)
         }
     }
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            val engine = tts ?: return
-            loadInstalledVoices(engine)
-            applyVoiceInternal(engine, _selectedVoiceId.value, _speechRate.value)
+            val engine = fallbackTts ?: return
             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
                     mainHandler.post {
+                        _isLoadingVoice.value = false
                         _isSpeaking.value = true
                         _rmsLevel.value = 0.55f
                     }
@@ -100,114 +123,37 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
 
                 override fun onDone(utteranceId: String?) {
                     mainHandler.post {
-                        val cb = currentUtteranceDone
-                        currentUtteranceDone = null
-                        _isSpeaking.value = false
-                        _speakingMessageId.value = null
-                        _rmsLevel.value = 0f
-                        cb?.invoke()
+                        finishSpeaking()
                     }
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
-                    mainHandler.post {
-                        currentUtteranceDone = null
-                        _isSpeaking.value = false
-                        _speakingMessageId.value = null
-                        _rmsLevel.value = 0f
-                    }
+                    mainHandler.post { finishSpeaking(invokeCallback = false) }
                 }
 
                 override fun onError(utteranceId: String?, errorCode: Int) {
-                    mainHandler.post {
-                        currentUtteranceDone = null
-                        _isSpeaking.value = false
-                        _speakingMessageId.value = null
-                        _rmsLevel.value = 0f
-                    }
+                    mainHandler.post { finishSpeaking(invokeCallback = false) }
                 }
             })
-            ttsReady = true
-            val pending = pendingSpeech
-            pendingSpeech = null
-            if (pending != null) {
-                speak(pending.first, pending.second, pending.third)
-            }
+            fallbackReady = true
         }
-    }
-
-    private fun loadInstalledVoices(engine: TextToSpeech) {
-        val discovered = runCatching {
-            engine.voices.orEmpty()
-                .filter { v ->
-                    val lang = v.locale?.language?.lowercase(Locale.US).orEmpty()
-                    lang == "en" || lang == "hi"
-                }
-                .sortedWith(
-                    compareBy<Voice>(
-                        { if (it.locale?.country.equals("IN", ignoreCase = true)) 0 else 1 },
-                        { if (it.locale?.language.equals("en", ignoreCase = true)) 0 else 1 },
-                        { if (it.isNetworkConnectionRequired) 1 else 0 },
-                        { it.name }
-                    )
-                )
-                .take(12)
-        }.getOrDefault(emptyList())
-
-        val map = mutableMapOf<String, Voice>()
-        val extraOptions = discovered.mapIndexed { idx, voice ->
-            val id = "voice:${voice.name}"
-            map[id] = voice
-            val loc = voice.locale ?: Locale.US
-            val regionLabel = when (loc.toLanguageTag().lowercase(Locale.US)) {
-                "en-in" -> "English (India)"
-                "hi-in" -> "Hindi (India)"
-                "en-us" -> "English (US)"
-                "en-gb" -> "English (UK)"
-                "en-au" -> "English (Australia)"
-                else -> loc.displayName.ifBlank { loc.toLanguageTag() }
-            }
-            val lowerName = voice.name.lowercase(Locale.US)
-            val styleTag = when {
-                lowerName.contains("female") || lowerName.contains("sfg") || lowerName.contains("hia") || lowerName.contains("ene") -> "Soft"
-                lowerName.contains("male") || lowerName.contains("hie") || lowerName.contains("hid") || lowerName.contains("iob") -> "Deep"
-                else -> "Voice ${idx + 1}"
-            }
-            val qualityTag = if (voice.isNetworkConnectionRequired) "HD" else "On-device"
-            NovaVoiceOption(
-                id = id,
-                label = "$regionLabel • $styleTag",
-                subtitle = "$qualityTag (${voice.name.take(24)})",
-                localeTag = loc.toLanguageTag(),
-                pitch = 1.0f,
-                isSystemVoice = true
-            )
-        }
-        deviceVoiceMap = map
-        _availableVoices.value = PRESET_VOICES + extraOptions
     }
 
     fun applyVoiceSettings(voiceId: String, rate: Float) {
-        val cleanId = voiceId.trim().ifEmpty { "auto" }
-        val cleanRate = rate.coerceIn(0.75f, 1.5f)
-        _selectedVoiceId.value = cleanId
-        _speechRate.value = cleanRate
-        mainHandler.post {
-            val engine = tts ?: return@post
-            if (ttsReady) {
-                applyVoiceInternal(engine, cleanId, cleanRate)
-            }
-        }
+        val clean = voiceId.trim().lowercase(Locale.US)
+        val matched = ONLINE_VOICES.firstOrNull { it.id == clean } ?: ONLINE_VOICES.first()
+        _selectedVoiceId.value = matched.id
+        _speechRate.value = rate.coerceIn(0.75f, 1.5f)
     }
 
     fun previewVoice(voiceId: String, rate: Float) {
         applyVoiceSettings(voiceId, rate)
         val option = findOption(voiceId)
-        val sample = if (option.localeTag.startsWith("hi", ignoreCase = true)) {
-            "Namaste! Main Nova AI hoon. Aap mujhse Hindi ya Hinglish mein baat kar sakte hain."
+        val sample = if (option.localeTag.startsWith("hi", ignoreCase = true) || option.id == "aditi") {
+            "Namaste! Main Ai Api Hub hoon. Aap online HD voice sun rahe hain."
         } else {
-            "Hi! I'm Nova AI, your voice assistant. Ask me anything whenever you're ready."
+            "Hi! I'm Ai Api Hub. You're listening to my online studio voice."
         }
         speak(sample, messageId = null, onDone = null)
     }
@@ -215,29 +161,7 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
     fun currentVoiceLabel(): String = findOption(_selectedVoiceId.value).label
 
     private fun findOption(voiceId: String): NovaVoiceOption =
-        _availableVoices.value.firstOrNull { it.id == voiceId } ?: PRESET_VOICES.first()
-
-    private fun applyVoiceInternal(engine: TextToSpeech, voiceId: String, rate: Float) {
-        val option = findOption(voiceId)
-        val directVoice = deviceVoiceMap[voiceId]
-        if (directVoice != null) {
-            runCatching { engine.voice = directVoice }
-        } else {
-            val targetLocale = when (option.localeTag) {
-                "auto" -> {
-                    val def = Locale.getDefault()
-                    if (def.language == "hi" || def.country == "IN") Locale.forLanguageTag("en-IN") else def
-                }
-                else -> Locale.forLanguageTag(option.localeTag)
-            }
-            val langRes = engine.setLanguage(targetLocale)
-            if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
-                engine.setLanguage(Locale.US)
-            }
-        }
-        engine.setSpeechRate(rate.coerceIn(0.75f, 1.5f))
-        engine.setPitch(option.pitch.coerceIn(0.75f, 1.35f))
-    }
+        _availableVoices.value.firstOrNull { it.id.equals(voiceId, ignoreCase = true) } ?: ONLINE_VOICES.first()
 
     fun startListening(
         onPartial: (String) -> Unit = {},
@@ -333,8 +257,7 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
                     override fun onEvent(eventType: Int, params: Bundle?) = Unit
                 })
 
-                val selectedTag = findOption(_selectedVoiceId.value).localeTag
-                val sttLang = if (selectedTag == "auto") Locale.getDefault().toLanguageTag() else selectedTag
+                val sttLang = findOption(_selectedVoiceId.value).localeTag.ifBlank { "en-IN" }
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
@@ -372,51 +295,202 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
+    /**
+     * Plays speech using the online neural MP3 voice endpoint (/api/tts on Render backend).
+     * Automatically falls back to StreamElements/device TTS only if unreachable.
+     */
     fun speak(
         rawText: String,
         messageId: Long? = null,
         onDone: (() -> Unit)? = null
     ) {
-        val speakable = AiChatHelpers.stripMarkdownForSpeech(rawText)
+        val speakable = AiChatHelpers.stripMarkdownForSpeech(rawText).take(900)
         if (speakable.isBlank()) {
             onDone?.invoke()
             return
         }
+        val voiceOption = findOption(_selectedVoiceId.value)
+        val rate = _speechRate.value.coerceIn(0.75f, 1.5f)
+
         mainHandler.post {
             stopListening()
-            if (!ttsReady) {
-                pendingSpeech = Triple(rawText, messageId, onDone)
-                return@post
-            }
-            val engine = tts ?: run {
-                onDone?.invoke()
-                return@post
-            }
-            applyVoiceInternal(engine, _selectedVoiceId.value, _speechRate.value)
-            runCatching { engine.stop() }
-            currentUtteranceDone = onDone
+            stopSpeakingInternal()
+            currentDoneCallback = onDone
             _speakingMessageId.value = messageId
+            _isLoadingVoice.value = true
             _isSpeaking.value = true
-            _rmsLevel.value = 0.5f
+            _rmsLevel.value = 0.25f
 
-            val chunks = chunkForTts(speakable, 3200)
-            chunks.forEachIndexed { idx, chunk ->
-                val queueMode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-                val id = if (idx == chunks.lastIndex) "nova_${UUID.randomUUID()}" else "nova_mid_$idx"
-                engine.speak(chunk, queueMode, null, id)
+            fetchJob = scope.launch {
+                val mp3File = fetchOnlineVoiceMp3(speakable, voiceOption)
+                withContext(Dispatchers.Main) {
+                    if (mp3File != null && mp3File.exists() && mp3File.length() > 200L) {
+                        playMp3File(mp3File, rate, messageId, onDone)
+                    } else {
+                        // Graceful offline fallback only
+                        speakOfflineFallback(speakable, voiceOption, rate, messageId, onDone)
+                    }
+                }
             }
         }
     }
 
-    fun stopSpeaking() {
-        mainHandler.post {
-            pendingSpeech = null
-            currentUtteranceDone = null
-            runCatching { tts?.stop() }
-            _isSpeaking.value = false
-            _speakingMessageId.value = null
-            _rmsLevel.value = 0f
+    private fun fetchOnlineVoiceMp3(text: String, option: NovaVoiceOption): File? {
+        // 1. Primary: Ai Api Hub Render backend (/api/tts) — zero client key, Polly + gTTS fallback
+        val fromBackend = runCatching {
+            val payload = JSONObject()
+                .put("text", text)
+                .put("voice", option.id)
+            val req = Request.Builder()
+                .url("$ttsBaseUrl/api/tts")
+                .header("Accept", "audio/mpeg")
+                .post(payload.toString().toRequestBody(jsonMedia))
+                .build()
+            ttsClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val bytes = res.body?.bytes() ?: return@use null
+                if (bytes.size < 250) return@use null
+                writeTempMp3(bytes)
+            }
+        }.getOrNull()
+        if (fromBackend != null) return fromBackend
+
+        // 2. Direct online StreamElements Polly fallback (works even before Render redeploy!)
+        val pollyVoice = when (option.id) {
+            "aditi" -> "Aditi"
+            "raveena" -> "Raveena"
+            "joanna" -> "Joanna"
+            "matthew" -> "Matthew"
+            "amy" -> "Amy"
+            "brian" -> "Brian"
+            else -> if (option.localeTag.startsWith("hi", true)) "Aditi" else "Raveena"
         }
+        val shortText = text.take(260)
+        return runCatching {
+            val encodedText = java.net.URLEncoder.encode(shortText, "UTF-8")
+            val url = "https://api.streamelements.com/kappa/v2/speech?voice=$pollyVoice&text=$encodedText"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) Chrome/126.0 Mobile Safari/537.36")
+                .header("Accept", "audio/mpeg")
+                .get()
+                .build()
+            ttsClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val bytes = res.body?.bytes() ?: return@use null
+                if (bytes.size < 250) return@use null
+                writeTempMp3(bytes)
+            }
+        }.getOrNull()
+    }
+
+    private fun writeTempMp3(bytes: ByteArray): File {
+        val dir = File(appContext.cacheDir, "tts_cache").apply { mkdirs() }
+        val file = File(dir, "tts_${System.currentTimeMillis()}.mp3")
+        file.writeBytes(bytes)
+        return file
+    }
+
+    private fun playMp3File(file: File, rate: Float, messageId: Long?, onDone: (() -> Unit)?) {
+        runCatching {
+            activeTempFile?.delete()
+            activeTempFile = file
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(file.absolutePath)
+                setOnPreparedListener { player ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        runCatching {
+                            player.playbackParams = PlaybackParams().setSpeed(rate.coerceIn(0.75f, 1.5f))
+                        }
+                    }
+                    _isLoadingVoice.value = false
+                    _isSpeaking.value = true
+                    _speakingMessageId.value = messageId
+                    _rmsLevel.value = 0.65f
+                    player.start()
+                }
+                setOnCompletionListener {
+                    mainHandler.post { finishSpeaking(invokeCallback = true) }
+                }
+                setOnErrorListener { _, _, _ ->
+                    mainHandler.post { finishSpeaking(invokeCallback = false) }
+                    true
+                }
+                prepareAsync()
+            }
+            mediaPlayer = mp
+        }.onFailure {
+            speakOfflineFallback("", ONLINE_VOICES.first(), rate, messageId, onDone)
+        }
+    }
+
+    private fun speakOfflineFallback(
+        speakable: String,
+        option: NovaVoiceOption,
+        rate: Float,
+        messageId: Long?,
+        onDone: (() -> Unit)?
+    ) {
+        if (speakable.isBlank() || !fallbackReady) {
+            finishSpeaking(invokeCallback = true)
+            return
+        }
+        val engine = fallbackTts ?: run {
+            finishSpeaking(invokeCallback = true)
+            return
+        }
+        val locale = Locale.forLanguageTag(option.localeTag.ifBlank { "en-IN" })
+        val res = engine.setLanguage(locale)
+        if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+            engine.setLanguage(Locale.US)
+        }
+        engine.setSpeechRate(rate)
+        engine.setPitch(option.pitch)
+        _isLoadingVoice.value = false
+        _speakingMessageId.value = messageId
+        _isSpeaking.value = true
+        currentDoneCallback = onDone
+        engine.speak(speakable.take(3000), TextToSpeech.QUEUE_FLUSH, null, "hub_${UUID.randomUUID()}")
+    }
+
+    private fun finishSpeaking(invokeCallback: Boolean = true) {
+        val cb = currentDoneCallback
+        currentDoneCallback = null
+        runCatching { mediaPlayer?.release() }
+        mediaPlayer = null
+        activeTempFile?.delete()
+        activeTempFile = null
+        _isLoadingVoice.value = false
+        _isSpeaking.value = false
+        _speakingMessageId.value = null
+        _rmsLevel.value = 0f
+        if (invokeCallback) cb?.invoke()
+    }
+
+    private fun stopSpeakingInternal() {
+        fetchJob?.cancel()
+        fetchJob = null
+        currentDoneCallback = null
+        runCatching { mediaPlayer?.stop() }
+        runCatching { mediaPlayer?.release() }
+        mediaPlayer = null
+        activeTempFile?.delete()
+        activeTempFile = null
+        runCatching { fallbackTts?.stop() }
+        _isLoadingVoice.value = false
+        _isSpeaking.value = false
+        _speakingMessageId.value = null
+        _rmsLevel.value = 0f
+    }
+
+    fun stopSpeaking() {
+        mainHandler.post { stopSpeakingInternal() }
     }
 
     fun clearError() {
@@ -424,16 +498,16 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
     }
 
     fun release() {
+        scope.cancel()
         mainHandler.post {
-            pendingSpeech = null
-            currentUtteranceDone = null
+            stopSpeakingInternal()
             destroyRecognizerLocked()
             runCatching {
-                tts?.stop()
-                tts?.shutdown()
+                fallbackTts?.stop()
+                fallbackTts?.shutdown()
             }
-            tts = null
-            ttsReady = false
+            fallbackTts = null
+            fallbackReady = false
         }
     }
 
@@ -443,77 +517,71 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
         speechRecognizer = null
     }
 
-    private fun chunkForTts(text: String, maxChars: Int): List<String> {
-        if (text.length <= maxChars) return listOf(text)
-        val out = mutableListOf<String>()
-        var idx = 0
-        while (idx < text.length) {
-            var end = (idx + maxChars).coerceAtMost(text.length)
-            if (end < text.length) {
-                val sentenceBreak = text.lastIndexOf('.', end)
-                val spaceBreak = text.lastIndexOf(' ', end)
-                end = when {
-                    sentenceBreak > idx + maxChars / 2 -> sentenceBreak + 1
-                    spaceBreak > idx + maxChars / 2 -> spaceBreak
-                    else -> end
-                }
-            }
-            out.add(text.substring(idx, end).trim())
-            idx = end
-        }
-        return out.filter { it.isNotEmpty() }
-    }
-
     companion object {
-        val PRESET_VOICES = listOf(
+        val ONLINE_VOICES = listOf(
             NovaVoiceOption(
-                id = "auto",
-                label = "Auto (Smart Default)",
-                subtitle = "Adapts to your phone's best natural voice",
-                localeTag = "auto",
-                pitch = 1.0f
-            ),
-            NovaVoiceOption(
-                id = "preset:en-IN-warm",
-                label = "Anjali • English (India)",
-                subtitle = "Warm, clear Indian English tone",
+                id = "aditi",
+                label = "Aditi • Indian HD",
+                subtitle = "Natural Hindi & Indian English studio voice",
                 localeTag = "en-IN",
-                pitch = 1.12f
+                isOnline = true,
+                genderTag = "Female"
             ),
             NovaVoiceOption(
-                id = "preset:en-IN-deep",
-                label = "Aarav • English (India)",
-                subtitle = "Calm, balanced Indian English tone",
+                id = "raveena",
+                label = "Raveena • Indian English",
+                subtitle = "Warm, crisp Indian English online voice",
                 localeTag = "en-IN",
-                pitch = 0.88f
+                isOnline = true,
+                genderTag = "Female"
             ),
             NovaVoiceOption(
-                id = "preset:hi-IN-warm",
-                label = "Priya • Hindi & Hinglish",
-                subtitle = "Natural Hindi pronunciation & warm pace",
+                id = "hindi-hd",
+                label = "Aarohi HD • Hindi",
+                subtitle = "Smooth online Hindi neural pronunciation",
                 localeTag = "hi-IN",
-                pitch = 1.10f
+                isOnline = true,
+                genderTag = "Female"
             ),
             NovaVoiceOption(
-                id = "preset:hi-IN-deep",
-                label = "Kabir • Hindi & Hinglish",
-                subtitle = "Steady, grounded Hindi voice style",
-                localeTag = "hi-IN",
-                pitch = 0.88f
+                id = "en-in-hd",
+                label = "Ananya HD • India",
+                subtitle = "Clear online Indian English narrator",
+                localeTag = "en-IN",
+                isOnline = true,
+                genderTag = "Female"
             ),
             NovaVoiceOption(
-                id = "preset:en-US-nova",
-                label = "Nova • English (US)",
-                subtitle = "Crisp global English voice",
+                id = "joanna",
+                label = "Joanna • US Studio",
+                subtitle = "Expressive American female studio voice",
                 localeTag = "en-US",
-                pitch = 1.02f
+                isOnline = true,
+                genderTag = "Female"
             ),
             NovaVoiceOption(
-                id = "preset:en-GB-nova",
-                label = "British • English (UK)",
-                subtitle = "Polished UK English accent",
+                id = "matthew",
+                label = "Matthew • US Clear",
+                subtitle = "Confident American male online voice",
+                localeTag = "en-US",
+                isOnline = true,
+                genderTag = "Male"
+            ),
+            NovaVoiceOption(
+                id = "amy",
+                label = "Amy • UK Studio",
+                subtitle = "Polished British female online voice",
                 localeTag = "en-GB",
-                pitch = 1.0f
+                isOnline = true,
+                genderTag = "Female"
+            ),
+            NovaVoiceOption(
+                id = "brian",
+                label = "Brian • UK Smooth",
+                subtitle = "Rich British male online voice",
+                localeTag = "en-GB",
+                isOnline = true,
+                genderTag = "Male"
             )
         )
     }

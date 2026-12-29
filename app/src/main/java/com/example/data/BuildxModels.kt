@@ -2,6 +2,30 @@ package com.example.data
 
 import java.util.UUID
 
+/** The two official Ai Api Hub models. */
+enum class HubModel(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val description: String,
+    val placeholder: String
+) {
+    CHAT(
+        id = "ai-api-hub",
+        label = "ai-api-hub",
+        shortLabel = "Chat",
+        description = "Smart chat, reasoning, coding & voice assistant",
+        placeholder = "Ask ai-api-hub anything..."
+    ),
+    IMAGE(
+        id = "ai-api-hub-image",
+        label = "ai-api-hub-image",
+        shortLabel = "Image",
+        description = "Generate crisp AI images from any prompt",
+        placeholder = "Describe the image to generate..."
+    )
+}
+
 data class ChatConversation(
     val id: String = UUID.randomUUID().toString(),
     val title: String = "New chat",
@@ -15,7 +39,11 @@ data class ChatMessage(
     val isUser: Boolean,
     val timestamp: Long = System.currentTimeMillis(),
     val isStreaming: Boolean = false,
-    val quotaCost: Int? = null
+    val quotaCost: Int? = null,
+    val modelId: String = HubModel.CHAT.id,
+    val imageLocalPath: String? = null,
+    val imageMime: String? = null,
+    val imageAspectRatio: String? = null
 )
 
 enum class LivePhase {
@@ -37,7 +65,45 @@ data class RemoteChatConfig(
     val announcementText: String = "",
     val enforceOneAccountPerDevice: Boolean = true,
     val latestNotificationId: String = "",
-    val serverEpochMs: Long? = null
+    val serverEpochMs: Long? = null,
+    val offerActive: Boolean = false,
+    val offerLabel: String = "Free Unlimited until Jan 1",
+    val offerEndsAt: String = "2027-01-01T23:59:59.000Z",
+    val telegramGroupUrl: String = "https://t.me/+nD1tEjd_cio1NTI1",
+    val telegramChannelUrl: String = "https://t.me/AIAPIHUB_Official",
+    val telegramGroupBonus: Int = 150,
+    val telegramChannelBonus: Int = 150,
+    val inviteBonusTokens: Int = 500
+)
+
+data class RewardsSummary(
+    val offerActive: Boolean = false,
+    val offerLabel: String = "Free Unlimited until Jan 1",
+    val offerEndsAt: String = "2027-01-01T23:59:59.000Z",
+    val dailyLimit: Int = 500,
+    val usedToday: Int = 0,
+    val tokenBalance: Int = 0,
+    val remainingToday: Int = 500,
+    val inviteCode: String = "",
+    val referredByCode: String = "",
+    val referralCount: Int = 0,
+    val inviteBonusTokens: Int = 500,
+    val telegramGroupUrl: String = "https://t.me/+nD1tEjd_cio1NTI1",
+    val telegramChannelUrl: String = "https://t.me/AIAPIHUB_Official",
+    val telegramGroupBonus: Int = 150,
+    val telegramChannelBonus: Int = 150,
+    val claimedTelegramGroup: Boolean = false,
+    val claimedTelegramChannel: Boolean = false,
+    val redeemedCount: Int = 0
+)
+
+data class ImageGenResult(
+    val localFilePath: String,
+    val mime: String,
+    val aspectRatio: String,
+    val width: Int,
+    val height: Int,
+    val warningMessage: String = ""
 )
 
 data class RemoteNotification(
@@ -67,7 +133,12 @@ data class ChatStatusResult(
     val usedToday: Int,
     val remainingToday: Int,
     val dateKey: String,
-    val serverEpochMs: Long? = null
+    val serverEpochMs: Long? = null,
+    val unlimited: Boolean = false,
+    val tokenBalance: Int = 0,
+    val offerActive: Boolean = false,
+    val offerLabel: String = "",
+    val offerEndsAt: String = ""
 )
 
 enum class AiChatMode(
@@ -78,15 +149,15 @@ enum class AiChatMode(
 ) {
     GENERAL(
         id = "general",
-        label = "Normal",
-        placeholder = "Message Nova AI...",
-        instruction = "Respond naturally like a sharp, friendly ChatGPT-style assistant using clean Markdown. Keep answers clear, direct, and complete."
+        label = "ai-api-hub",
+        placeholder = "Ask ai-api-hub anything...",
+        instruction = "Respond naturally like a sharp, friendly assistant using clean Markdown. Keep answers clear, direct, and complete."
     ),
     CODER(
         id = "coder",
         label = "Coder",
-        placeholder = "Ask Nova to write, explain, or debug code...",
-        instruction = "CODER MODE: Provide complete, clean, runnable code in properly fenced ```language blocks with brief clear explanations. Never use '// ... rest' placeholders."
+        placeholder = "Ask ai-api-hub to write or debug code...",
+        instruction = "Provide complete, clean, runnable code in properly fenced ```language blocks with brief clear explanations."
     )
 }
 

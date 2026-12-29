@@ -1,15 +1,15 @@
 {
-  "name": "buildx-render-backend",
-  "version": "1.0.0",
+  "name": "ai-api-hub-backend",
+  "version": "2.0.0",
   "private": true,
-  "description": "Buildx AI App Builder backend with ZIP HTML template manager, 1-app quota & Web Admin Panel",
+  "description": "Ai Api Hub backend: ai-api-hub chat, ai-api-hub-image generator, OpenAI-compatible API keys (max 2y expiry, monthly limits, daily stats), online neural TTS, free unlimited offers, redeem codes, referrals & Telegram rewards",
   "main": "server.js",
   "engines": {
     "node": ">=20.0.0"
   },
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js"
+    "check": "node --check server.js && node --check public/admin.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

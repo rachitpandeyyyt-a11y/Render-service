@@ -43,16 +43,26 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
 
+import com.example.data.HubModel
+import com.example.data.RewardsRepository
+import com.example.data.RewardsSummary
+
 data class NovaChatUiState(
     val messages: List<ChatMessage> = emptyList(),
     val isSending: Boolean = false,
     val liveProgress: LiveChatProgress = LiveChatProgress(),
     val errorMessage: String? = null,
+    val selectedModel: HubModel = HubModel.CHAT,
+    val selectedImageAspect: String = "1:1",
     val selectedMode: AiChatMode = AiChatMode.GENERAL,
     val selectedDepth: AiResponseDepth = AiResponseDepth.MEDIUM,
-    val dailyLimit: Int = 40,
+    val dailyLimit: Int = 500,
     val usedToday: Int = 0,
-    val remainingToday: Int = 40,
+    val tokenBalance: Int = 0,
+    val remainingToday: Int = 500,
+    val offerActive: Boolean = false,
+    val offerLabel: String = "Free Unlimited until Jan 1",
+    val offerEndsAt: String = "2027-01-01T23:59:59.000Z",
     val maxPromptChars: Int = 4000,
     val draftPrompt: String = ""
 )
@@ -74,19 +84,28 @@ data class DeveloperApiUiState(
     val newlyCreatedRawKey: String? = null
 )
 
+data class RewardsUiState(
+    val summary: RewardsSummary = RewardsSummary(),
+    val isLoading: Boolean = false,
+    val isSubmitting: Boolean = false,
+    val errorMessage: String? = null,
+    val statusMessage: String? = null
+)
+
 class BuildxViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
     private val prefsRepo = PreferencesRepository(appContext)
     private val cloudRepo = UserCloudRepository(appContext)
     private val historyRepo = ChatHistoryRepository(appContext)
     private val developerApiRepo = DeveloperApiRepository()
+    private val rewardsRepo = RewardsRepository(appContext)
     private val aiRepo: AiChatRepository = KeylessMultiProviderChatRepository(appContext)
     private val voiceManager = VoiceAssistantManager(appContext)
 
     val preferences: StateFlow<UserPreferences> = prefsRepo.preferences
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferences())
 
-    private val _isDarkTheme = MutableStateFlow(false)
+    private val _isDarkTheme = MutableStateFlow(true)
     val isDarkTheme: StateFlow<Boolean> = _isDarkTheme.asStateFlow()
 
     private val _autoVoiceEnabled = MutableStateFlow(false)
@@ -128,8 +147,12 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
     private val _developerApiState = MutableStateFlow(DeveloperApiUiState())
     val developerApiState: StateFlow<DeveloperApiUiState> = _developerApiState.asStateFlow()
 
+    private val _rewardsState = MutableStateFlow(RewardsUiState())
+    val rewardsState: StateFlow<RewardsUiState> = _rewardsState.asStateFlow()
+
     val isDictating: StateFlow<Boolean> = voiceManager.isListening
     val isSpeaking: StateFlow<Boolean> = voiceManager.isSpeaking
+    val isLoadingVoice: StateFlow<Boolean> = voiceManager.isLoadingVoice
     val speakingMessageId: StateFlow<Long?> = voiceManager.speakingMessageId
     val availableVoices: StateFlow<List<NovaVoiceOption>> = voiceManager.availableVoices
     val selectedVoiceId: StateFlow<String> = voiceManager.selectedVoiceId
@@ -137,7 +160,7 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
 
     private var activeChatJob: Job? = null
     private var cachedDeviceId: String = ""
-    private var serverDailyLimit: Int = 40
+    private var serverDailyLimit: Int = 500
     private var lastVoicePromptText: String = ""
     private var lastSubmittedFromVoice: Boolean = false
 
@@ -273,6 +296,8 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
             cloudRepo.ensureUserDocument(user, PreferencesRepository.utcDateKeyFor(System.currentTimeMillis()))
             _isVerifyingDevice.value = false
             syncChatQuotaStatus(deviceId)
+            loadRewards()
+            loadDeveloperApiKeys()
         }
     }
 
@@ -327,10 +352,10 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun createDeveloperApiKey(label: String) {
+    fun createDeveloperApiKey(label: String, expiryDays: Int = 365, monthlyLimit: Int = 10000) {
         _developerApiState.update { it.copy(isCreating = true, errorMessage = null) }
         viewModelScope.launch {
-            val res = developerApiRepo.createApiKey(label)
+            val res = developerApiRepo.createApiKey(label, expiryDays, monthlyLimit)
             res.fold(
                 onSuccess = { created ->
                     _developerApiState.update { cur ->
@@ -377,6 +402,98 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
 
     fun dismissCreatedApiKey() {
         _developerApiState.update { it.copy(newlyCreatedRawKey = null) }
+    }
+
+    // --- Rewards (Redeem, Invite, Telegram +300) ---
+
+    fun loadRewards() {
+        _rewardsState.update { it.copy(isLoading = true, errorMessage = null) }
+        viewModelScope.launch {
+            rewardsRepo.fetchRewards().fold(
+                onSuccess = { summary -> applyRewardsSummary(summary, null) },
+                onFailure = { err ->
+                    _rewardsState.update { it.copy(isLoading = false, errorMessage = err.message) }
+                }
+            )
+        }
+    }
+
+    fun redeemCode(code: String) {
+        val clean = code.trim()
+        if (clean.isEmpty()) return
+        _rewardsState.update { it.copy(isSubmitting = true, errorMessage = null, statusMessage = null) }
+        viewModelScope.launch {
+            rewardsRepo.redeemCode(clean).fold(
+                onSuccess = { (summary, msg) -> applyRewardsSummary(summary, msg) },
+                onFailure = { err ->
+                    _rewardsState.update { it.copy(isSubmitting = false, errorMessage = err.message ?: "Redeem failed.") }
+                }
+            )
+        }
+    }
+
+    fun claimInviteCode(code: String) {
+        val clean = code.trim()
+        if (clean.isEmpty()) return
+        _rewardsState.update { it.copy(isSubmitting = true, errorMessage = null, statusMessage = null) }
+        viewModelScope.launch {
+            rewardsRepo.claimInviteCode(clean).fold(
+                onSuccess = { (summary, msg) -> applyRewardsSummary(summary, msg) },
+                onFailure = { err ->
+                    _rewardsState.update { it.copy(isSubmitting = false, errorMessage = err.message ?: "Invite claim failed.") }
+                }
+            )
+        }
+    }
+
+    fun claimTelegramReward(target: String) {
+        _rewardsState.update { it.copy(isSubmitting = true, errorMessage = null, statusMessage = null) }
+        viewModelScope.launch {
+            rewardsRepo.claimTelegramReward(target).fold(
+                onSuccess = { (summary, msg) -> applyRewardsSummary(summary, msg) },
+                onFailure = { err ->
+                    _rewardsState.update { it.copy(isSubmitting = false, errorMessage = err.message ?: "Could not claim bonus.") }
+                }
+            )
+        }
+    }
+
+    fun clearRewardsFeedback() {
+        _rewardsState.update { it.copy(errorMessage = null, statusMessage = null) }
+    }
+
+    private fun applyRewardsSummary(summary: RewardsSummary, message: String?) {
+        _rewardsState.update {
+            it.copy(
+                summary = summary,
+                isLoading = false,
+                isSubmitting = false,
+                errorMessage = null,
+                statusMessage = message
+            )
+        }
+        serverDailyLimit = summary.dailyLimit
+        _chatUiState.update {
+            it.copy(
+                dailyLimit = summary.dailyLimit,
+                usedToday = summary.usedToday,
+                tokenBalance = summary.tokenBalance,
+                remainingToday = summary.remainingToday,
+                offerActive = summary.offerActive,
+                offerLabel = summary.offerLabel,
+                offerEndsAt = summary.offerEndsAt
+            )
+        }
+    }
+
+    // --- Active Model Switcher (ai-api-hub vs ai-api-hub-image) ---
+
+    fun selectModel(model: HubModel) {
+        _chatUiState.update { it.copy(selectedModel = model, errorMessage = null) }
+    }
+
+    fun selectImageAspect(aspect: String) {
+        _chatUiState.update { it.copy(selectedImageAspect = aspect) }
     }
 
     fun setDraftPrompt(text: String) {
@@ -616,14 +733,20 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
         val prompt = rawPrompt.trim().take(state.maxPromptChars)
         if (prompt.isEmpty() || state.isSending) return
         if (_maintenanceMode.value) {
-            _chatUiState.update { it.copy(errorMessage = "Nova AI is under brief maintenance. Please try again shortly.") }
+            _chatUiState.update { it.copy(errorMessage = "Ai Api Hub is under brief maintenance. Please try again shortly.") }
+            return
+        }
+
+        // Route to ai-api-hub-image model when Image Studio is selected (unless triggered from live Voice overlay)
+        if (!fromVoice && state.selectedModel == HubModel.IMAGE) {
+            sendImageGenerationRequest(prompt, state.selectedImageAspect)
             return
         }
 
         lastSubmittedFromVoice = fromVoice
         val mode = AiChatMode.GENERAL
         val depth = if (fromVoice) AiResponseDepth.LOW else state.selectedDepth
-        val estimatedCost = AiChatHelpers.estimateChatTokenCost(prompt, mode, depth)
+        val estimatedCost = if (state.offerActive) 0 else AiChatHelpers.estimateChatTokenCost(prompt, mode, depth)
 
         voiceManager.stopSpeaking()
         if (!fromVoice) voiceManager.cancelListening()
@@ -694,9 +817,76 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
                 if (fromVoice && _voiceOverlay.value.isOpen) {
-                    _voiceOverlay.update { it.copy(phase = VoiceOrbPhase.READY, errorMessage = "Couldn't reach Nova AI — tap mic to retry") }
+                    _voiceOverlay.update { it.copy(phase = VoiceOrbPhase.READY, errorMessage = "Couldn't reach Ai Api Hub — tap mic to retry") }
                 }
             }
+        }
+    }
+
+    private fun sendImageGenerationRequest(prompt: String, aspectRatio: String) {
+        val userMsg = ChatMessage(
+            id = System.nanoTime(),
+            text = prompt,
+            isUser = true,
+            modelId = HubModel.IMAGE.id
+        )
+        val assistantMsgId = System.nanoTime() + 1L
+        val placeholder = ChatMessage(
+            id = assistantMsgId,
+            text = "Generating with ai-api-hub-image ($aspectRatio)...",
+            isUser = false,
+            isStreaming = true,
+            modelId = HubModel.IMAGE.id,
+            imageAspectRatio = aspectRatio
+        )
+        _chatUiState.update {
+            it.copy(
+                messages = it.messages + userMsg + placeholder,
+                draftPrompt = "",
+                isSending = true,
+                errorMessage = null,
+                liveProgress = LiveChatProgress(com.example.data.LivePhase.THINKING, "Creating your image...")
+            )
+        }
+        activeChatJob?.cancel()
+        activeChatJob = viewModelScope.launch {
+            val deviceId = getOrCreateDeviceId()
+            rewardsRepo.generateImage(prompt, aspectRatio, deviceId).fold(
+                onSuccess = { img ->
+                    val caption = buildString {
+                        append("Generated with **ai-api-hub-image** (${img.width}×${img.height})")
+                        if (img.warningMessage.isNotBlank()) append("\n\n_${img.warningMessage}_")
+                    }
+                    _chatUiState.update { cur ->
+                        cur.copy(
+                            isSending = false,
+                            liveProgress = LiveChatProgress(),
+                            messages = cur.messages.map { m ->
+                                if (m.id == assistantMsgId) {
+                                    m.copy(
+                                        text = caption,
+                                        isStreaming = false,
+                                        imageLocalPath = img.localFilePath,
+                                        imageMime = img.mime,
+                                        imageAspectRatio = img.aspectRatio
+                                    )
+                                } else m
+                            }
+                        )
+                    }
+                    persistActiveConversation()
+                },
+                onFailure = { err ->
+                    _chatUiState.update { cur ->
+                        cur.copy(
+                            isSending = false,
+                            liveProgress = LiveChatProgress(),
+                            errorMessage = err.message ?: "Image generation failed. Please retry.",
+                            messages = cur.messages.filterNot { it.id == assistantMsgId }
+                        )
+                    }
+                }
+            )
         }
     }
 
@@ -862,7 +1052,24 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 dailyLimit = cfg.dailyLimit,
                 maxPromptChars = cfg.maxPromptChars,
-                remainingToday = (cfg.dailyLimit - it.usedToday).coerceAtLeast(0)
+                offerActive = cfg.offerActive,
+                offerLabel = cfg.offerLabel,
+                offerEndsAt = cfg.offerEndsAt,
+                remainingToday = if (cfg.offerActive) 999999 else (cfg.dailyLimit - it.usedToday).coerceAtLeast(0) + it.tokenBalance
+            )
+        }
+        _rewardsState.update { cur ->
+            cur.copy(
+                summary = cur.summary.copy(
+                    offerActive = cfg.offerActive,
+                    offerLabel = cfg.offerLabel,
+                    offerEndsAt = cfg.offerEndsAt,
+                    telegramGroupUrl = cfg.telegramGroupUrl,
+                    telegramChannelUrl = cfg.telegramChannelUrl,
+                    telegramGroupBonus = cfg.telegramGroupBonus,
+                    telegramChannelBonus = cfg.telegramChannelBonus,
+                    inviteBonusTokens = cfg.inviteBonusTokens
+                )
             )
         }
     }
@@ -885,7 +1092,11 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
                 dailyLimit = status.dailyLimit,
                 maxPromptChars = status.maxPromptChars,
                 usedToday = status.usedToday,
-                remainingToday = status.remainingToday
+                tokenBalance = status.tokenBalance,
+                remainingToday = status.remainingToday,
+                offerActive = status.offerActive || status.unlimited,
+                offerLabel = status.offerLabel.ifBlank { it.offerLabel },
+                offerEndsAt = status.offerEndsAt.ifBlank { it.offerEndsAt }
             )
         }
     }
@@ -905,7 +1116,7 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 dailyLimit = limit,
                 usedToday = used,
-                remainingToday = (limit - used).coerceAtLeast(0)
+                remainingToday = if (it.offerActive) 999999 else (limit - used).coerceAtLeast(0) + it.tokenBalance
             )
         }
     }

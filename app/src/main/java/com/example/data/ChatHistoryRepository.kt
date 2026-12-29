@@ -8,8 +8,8 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * Lightweight local JSON persistence for multi-chat Nova AI conversation history.
- * Stored privately in app internal storage (filesDir/nova_chats.json).
+ * Local JSON persistence for multi-chat Ai Api Hub conversation history
+ * (including references to locally saved ai-api-hub-image files).
  */
 class ChatHistoryRepository(private val context: Context) {
     private val file: File
@@ -56,13 +56,17 @@ class ChatHistoryRepository(private val context: Context) {
                 obj.put("updatedAt", conv.updatedAt)
                 val msgsArr = JSONArray()
                 conv.messages.takeLast(MAX_MESSAGES_PER_CHAT).forEach { msg ->
-                    if (msg.isStreaming && msg.text.isBlank()) return@forEach
+                    if (msg.isStreaming && msg.text.isBlank() && msg.imageLocalPath.isNullOrBlank()) return@forEach
                     val mObj = JSONObject()
                     mObj.put("id", msg.id)
                     mObj.put("text", msg.text)
                     mObj.put("isUser", msg.isUser)
                     mObj.put("timestamp", msg.timestamp)
                     msg.quotaCost?.let { mObj.put("quotaCost", it) }
+                    if (msg.modelId.isNotBlank()) mObj.put("modelId", msg.modelId)
+                    msg.imageLocalPath?.takeIf { it.isNotBlank() }?.let { mObj.put("imageLocalPath", it) }
+                    msg.imageMime?.takeIf { it.isNotBlank() }?.let { mObj.put("imageMime", it) }
+                    msg.imageAspectRatio?.takeIf { it.isNotBlank() }?.let { mObj.put("imageAspectRatio", it) }
                     msgsArr.put(mObj)
                 }
                 obj.put("messages", msgsArr)
@@ -90,6 +94,10 @@ class ChatHistoryRepository(private val context: Context) {
                     val mId = mObj.optLong("id", j.toLong())
                     val ts = mObj.optLong("timestamp", updatedAt)
                     val cost = if (mObj.has("quotaCost")) mObj.optInt("quotaCost") else null
+                    val modelId = mObj.optString("modelId", HubModel.CHAT.id).ifBlank { HubModel.CHAT.id }
+                    val imgPath = mObj.optString("imageLocalPath", "").takeIf { it.isNotBlank() && File(it).exists() }
+                    val imgMime = mObj.optString("imageMime", "").takeIf { it.isNotBlank() }
+                    val imgAspect = mObj.optString("imageAspectRatio", "").takeIf { it.isNotBlank() }
                     msgs.add(
                         ChatMessage(
                             id = mId,
@@ -97,7 +105,11 @@ class ChatHistoryRepository(private val context: Context) {
                             isUser = isUser,
                             timestamp = ts,
                             isStreaming = false,
-                            quotaCost = cost
+                            quotaCost = cost,
+                            modelId = modelId,
+                            imageLocalPath = imgPath,
+                            imageMime = imgMime,
+                            imageAspectRatio = imgAspect
                         )
                     )
                 }

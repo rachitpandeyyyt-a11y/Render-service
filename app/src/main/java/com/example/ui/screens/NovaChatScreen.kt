@@ -3,7 +3,14 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,6 +25,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,13 +49,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Notifications
@@ -87,8 +95,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -106,6 +117,7 @@ import com.example.data.AiChatMode
 import com.example.data.AiResponseDepth
 import com.example.data.ChatConversation
 import com.example.data.ChatMessage
+import com.example.data.HubModel
 import com.example.data.RemoteNotification
 import com.example.ui.NovaChatUiState
 import com.example.ui.components.FileShareHelper
@@ -113,18 +125,23 @@ import com.example.ui.components.MarkdownMessageContent
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.BuildxBlueSoft
 import com.example.ui.theme.DarkUserBubble
+import com.example.ui.theme.HubCyan
+import com.example.ui.theme.HubEmerald
+import com.example.ui.theme.HubGold
+import com.example.ui.theme.HubViolet
 import com.example.ui.theme.LightUserBubble
 import com.example.ui.theme.LocalIsDarkTheme
-import com.example.ui.theme.NovaCyan
-import com.example.ui.theme.NovaEmerald
-import com.example.ui.theme.NovaMint
 import com.example.ui.theme.softTint
 import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Calendar
 import kotlin.math.max
 
 private enum class PendingMicAction { DICTATION, VOICE_OVERLAY }
+private val IMAGE_ASPECTS = listOf("1:1", "4:3", "3:4", "16:9", "9:16")
 
 @Composable
 fun NovaChatScreen(
@@ -138,6 +155,7 @@ fun NovaChatScreen(
     isDictating: Boolean,
     isSpeaking: Boolean,
     speakingMessageId: Long?,
+    apiTodayRequests: Int = 0,
     notifications: List<RemoteNotification>,
     unreadNotificationCount: Int,
     announcementText: String,
@@ -145,6 +163,9 @@ fun NovaChatScreen(
     onToggleAutoVoice: () -> Unit,
     onOpenVoiceSettings: () -> Unit,
     onOpenDeveloperApi: () -> Unit,
+    onOpenRewards: () -> Unit = {},
+    onSelectModel: (HubModel) -> Unit = {},
+    onSelectImageAspect: (String) -> Unit = {},
     onNewChat: () -> Unit,
     onSelectConversation: (String) -> Unit,
     onDeleteConversation: (String) -> Unit,
@@ -199,10 +220,9 @@ fun NovaChatScreen(
         }
     }
 
-    LaunchedEffect(chatState.messages.size, chatState.messages.lastOrNull()?.text?.length) {
+    LaunchedEffect(chatState.messages.size, chatState.messages.lastOrNull()?.text?.length, chatState.messages.lastOrNull()?.imageLocalPath) {
         if (chatState.messages.isNotEmpty()) {
-            val lastIdx = chatState.messages.lastIndex
-            listState.scrollToItem(lastIdx)
+            listState.scrollToItem(chatState.messages.lastIndex)
         }
     }
 
@@ -241,7 +261,7 @@ fun NovaChatScreen(
         AlertDialog(
             onDismissRequest = { showDeleteAccountDialog = false },
             title = { Text("Delete Account?") },
-            text = { Text("This permanently deletes your Google sign-in profile from Nova AI. Local chat history on this phone can also be cleared from the drawer.") },
+            text = { Text("This permanently deletes your Google sign-in profile from Ai Api Hub. Local chat history on this phone can also be cleared from the drawer.") },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
@@ -264,7 +284,7 @@ fun NovaChatScreen(
             title = { Text("Report response") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Help us improve Nova AI by describing the issue.", style = MaterialTheme.typography.bodySmall)
+                    Text("Help us improve Ai Api Hub by describing the issue.", style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
                         value = note,
                         onValueChange = { note = it.take(400) },
@@ -289,13 +309,14 @@ fun NovaChatScreen(
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            NovaHistoryDrawer(
+            HubHistoryDrawer(
                 user = user,
                 conversations = conversations,
                 activeConversationId = activeConversationId,
                 chatState = chatState,
                 isDarkTheme = isDarkTheme,
                 activeVoiceLabel = activeVoiceLabel,
+                apiTodayRequests = apiTodayRequests,
                 unreadNotificationCount = unreadNotificationCount,
                 onNewChat = {
                     scope.launch { drawerState.close() }
@@ -314,6 +335,10 @@ fun NovaChatScreen(
                 onOpenDeveloperApi = {
                     scope.launch { drawerState.close() }
                     onOpenDeveloperApi()
+                },
+                onOpenRewards = {
+                    scope.launch { drawerState.close() }
+                    onOpenRewards()
                 },
                 onOpenNotifications = {
                     scope.launch { drawerState.close() }
@@ -336,15 +361,18 @@ fun NovaChatScreen(
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
-                NovaTopBar(
+                HubTopBar(
+                    offerActive = chatState.offerActive,
                     remainingToday = chatState.remainingToday,
                     dailyLimit = chatState.dailyLimit,
+                    tokenBalance = chatState.tokenBalance,
                     autoVoiceEnabled = autoVoiceEnabled,
                     isSpeaking = isSpeaking,
                     unreadNotificationCount = unreadNotificationCount,
                     onOpenDrawer = { scope.launch { drawerState.open() } },
                     onToggleAutoVoice = onToggleAutoVoice,
                     onStopSpeaking = onStopSpeaking,
+                    onOpenRewards = onOpenRewards,
                     onNewChat = onNewChat
                 )
             }
@@ -356,19 +384,69 @@ fun NovaChatScreen(
                     .imePadding()
                     .navigationBarsPadding()
             ) {
-                AnimatedVisibility(visible = announcementText.isNotBlank()) {
-                    Surface(
-                        color = softTint(NovaEmerald, BuildxBlueSoft),
+                // Glowing Free Unlimited Offer Banner
+                AnimatedVisibility(visible = chatState.offerActive) {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color(0xFF065F46), Color(0xFF0E7490), Color(0xFF5B21B6))
+                                )
+                            )
+                            .clickable { onOpenRewards() }
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.AutoAwesome,
+                                contentDescription = null,
+                                tint = HubGold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "${chatState.offerLabel.ifBlank { "Free Unlimited until Jan 1" }} • Chat, Image & API",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "+300 TG",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = HubGold
+                            )
+                        }
+                    }
+                }
+
+                // Official 2-Model Switcher (ai-api-hub | ai-api-hub-image)
+                HubModelSwitcher(
+                    selectedModel = chatState.selectedModel,
+                    onSelectModel = onSelectModel,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                )
+
+                AnimatedVisibility(visible = announcementText.isNotBlank()) {
+                    Surface(
+                        color = softTint(HubEmerald, BuildxBlueSoft),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text(
                             text = announcementText,
                             style = MaterialTheme.typography.bodySmall,
-                            color = NovaEmerald,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            color = HubEmerald,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                         )
                     }
                 }
@@ -376,14 +454,14 @@ fun NovaChatScreen(
                 AnimatedVisibility(visible = !chatState.errorMessage.isNullOrBlank()) {
                     Surface(
                         color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
@@ -406,11 +484,12 @@ fun NovaChatScreen(
                     contentAlignment = Alignment.TopCenter
                 ) {
                     if (chatState.messages.isEmpty()) {
-                        NovaEmptyState(
-                            onPickStarter = { starter ->
-                                onSendPrompt(starter)
-                            },
-                            onStartVoice = { requestMicAndRun(PendingMicAction.VOICE_OVERLAY) }
+                        HubEmptyState(
+                            selectedModel = chatState.selectedModel,
+                            onPickStarter = { starter -> onSendPrompt(starter) },
+                            onStartVoice = { requestMicAndRun(PendingMicAction.VOICE_OVERLAY) },
+                            onOpenRewards = onOpenRewards,
+                            onOpenApiHub = onOpenDeveloperApi
                         )
                     } else {
                         val lastAssistantId = remember(chatState.messages) {
@@ -429,6 +508,7 @@ fun NovaChatScreen(
                                 if (msg.isUser) {
                                     UserMessageBubble(
                                         text = msg.text,
+                                        isImagePrompt = msg.modelId == HubModel.IMAGE.id,
                                         onCopy = {
                                             context.getSystemService(ClipboardManager::class.java)
                                                 ?.setPrimaryClip(ClipData.newPlainText("Prompt", msg.text))
@@ -438,6 +518,7 @@ fun NovaChatScreen(
                                 } else {
                                     val isLastAssistant = msg.id == lastAssistantId
                                     val showContinue = !msg.isStreaming && isLastAssistant &&
+                                        msg.imageLocalPath.isNullOrBlank() &&
                                         AiChatHelpers.looksIncompleteReply(msg.text)
                                     AssistantMessageRow(
                                         message = msg,
@@ -448,10 +529,37 @@ fun NovaChatScreen(
                                         onToggleReadAloud = { onToggleReadAloud(msg) },
                                         onCopy = {
                                             context.getSystemService(ClipboardManager::class.java)
-                                                ?.setPrimaryClip(ClipData.newPlainText("Nova AI", msg.text))
+                                                ?.setPrimaryClip(ClipData.newPlainText("Ai Api Hub", msg.text))
                                             Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
                                         },
-                                        onShare = { FileShareHelper.shareText(context, msg.text, "Share Nova AI reply") },
+                                        onShare = { FileShareHelper.shareText(context, msg.text, "Share Ai Api Hub reply") },
+                                        onSaveImage = { path, mime ->
+                                            scope.launch {
+                                                val ok = saveImageToGallery(context, path, mime)
+                                                Toast.makeText(
+                                                    context,
+                                                    if (ok != null) "Saved to Pictures/AiApiHub" else "Could not save image",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        },
+                                        onShareImage = { path, mime ->
+                                            scope.launch {
+                                                val uri = saveImageToGallery(context, path, mime)
+                                                if (uri != null) {
+                                                    val intent = Intent(Intent.ACTION_SEND).apply {
+                                                        type = mime.ifBlank { "image/png" }
+                                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                    }
+                                                    runCatching {
+                                                        context.startActivity(Intent.createChooser(intent, "Share generated image"))
+                                                    }
+                                                } else {
+                                                    Toast.makeText(context, "Could not prepare image for sharing", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        },
                                         onContinue = { onContinueMessage(msg) },
                                         onRegenerate = onRegenerateLast,
                                         onReport = { reportTargetSnippet = msg.text.take(600) }
@@ -462,13 +570,14 @@ fun NovaChatScreen(
                     }
                 }
 
-                // Floating rounded ChatGPT-style composer
-                NovaComposerBar(
+                // Floating Glass Composer
+                HubComposerBar(
                     chatState = chatState,
                     activeVoiceLabel = activeVoiceLabel,
                     isDictating = isDictating,
                     onDraftChange = onDraftChange,
                     onDepthChange = onDepthChange,
+                    onSelectImageAspect = onSelectImageAspect,
                     onOpenVoiceSettings = onOpenVoiceSettings,
                     onMicClick = { requestMicAndRun(PendingMicAction.DICTATION) },
                     onVoiceOverlayClick = { requestMicAndRun(PendingMicAction.VOICE_OVERLAY) },
@@ -481,15 +590,18 @@ fun NovaChatScreen(
 }
 
 @Composable
-private fun NovaTopBar(
+private fun HubTopBar(
+    offerActive: Boolean,
     remainingToday: Int,
     dailyLimit: Int,
+    tokenBalance: Int,
     autoVoiceEnabled: Boolean,
     isSpeaking: Boolean,
     unreadNotificationCount: Int,
     onOpenDrawer: () -> Unit,
     onToggleAutoVoice: () -> Unit,
     onStopSpeaking: () -> Unit,
+    onOpenRewards: () -> Unit,
     onNewChat: () -> Unit
 ) {
     Surface(
@@ -500,21 +612,17 @@ private fun NovaTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
                 onClick = onOpenDrawer,
                 modifier = Modifier.testTag("drawer_menu_button")
             ) {
-                BadgedBox(
-                    badge = {
-                        if (unreadNotificationCount > 0) Badge()
-                    }
-                ) {
+                BadgedBox(badge = { if (unreadNotificationCount > 0) Badge() }) {
                     Icon(
                         imageVector = Icons.Rounded.Menu,
-                        contentDescription = "Open chat history",
+                        contentDescription = "Open menu & chat history",
                         tint = MaterialTheme.colorScheme.onBackground
                     )
                 }
@@ -523,20 +631,46 @@ private fun NovaTopBar(
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .clickable { onOpenRewards() }
                     .padding(horizontal = 4.dp)
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Ai Api Hub",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1
+                    )
+                    if (offerActive) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = HubEmerald.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, HubEmerald.copy(alpha = 0.5f))
+                        ) {
+                            Text(
+                                text = "UNLIMITED",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                ),
+                                color = HubEmerald,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
                 Text(
-                    text = "Nova AI",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
-                    ),
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1
-                )
-                val used = (dailyLimit - remainingToday).coerceAtLeast(0)
-                Text(
-                    text = "$remainingToday/$dailyLimit tokens left • $used used",
+                    text = if (offerActive) {
+                        if (tokenBalance > 0) "Free Offer ON • $tokenBalance wallet tok" else "Free Offer ON • All models open"
+                    } else {
+                        "$remainingToday left • $dailyLimit/day + $tokenBalance wallet"
+                    },
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -544,13 +678,12 @@ private fun NovaTopBar(
                 )
             }
 
-            // Auto Voice pill toggle matching screenshot style
             Surface(
                 shape = RoundedCornerShape(50),
-                color = if (autoVoiceEnabled || isSpeaking) softTint(NovaEmerald, BuildxBlueSoft) else MaterialTheme.colorScheme.surface,
+                color = if (autoVoiceEnabled || isSpeaking) softTint(HubEmerald, BuildxBlueSoft) else MaterialTheme.colorScheme.surface,
                 border = BorderStroke(
                     1.dp,
-                    if (autoVoiceEnabled || isSpeaking) NovaEmerald.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline
+                    if (autoVoiceEnabled || isSpeaking) HubEmerald.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline
                 ),
                 onClick = { if (isSpeaking && !autoVoiceEnabled) onStopSpeaking() else onToggleAutoVoice() },
                 modifier = Modifier
@@ -565,16 +698,16 @@ private fun NovaTopBar(
                     Icon(
                         imageVector = if (isSpeaking) AppIcons.VolumeUp else AppIcons.RecordVoiceOver,
                         contentDescription = if (autoVoiceEnabled) "Auto Voice on" else "Auto Voice off",
-                        tint = if (autoVoiceEnabled || isSpeaking) NovaEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (autoVoiceEnabled || isSpeaking) HubEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = if (isSpeaking) "Stop" else "Auto Voice",
+                        text = if (isSpeaking) "Stop" else "HD Voice",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 11.5.sp
+                            fontSize = 11.sp
                         ),
-                        color = if (autoVoiceEnabled || isSpeaking) NovaEmerald else MaterialTheme.colorScheme.onSurface,
+                        color = if (autoVoiceEnabled || isSpeaking) HubEmerald else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1
                     )
                 }
@@ -594,51 +727,133 @@ private fun NovaTopBar(
     }
 }
 
+@Composable
+private fun HubModelSwitcher(
+    selectedModel: HubModel,
+    onSelectModel: (HubModel) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.68f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            HubModel.entries.forEach { model ->
+                val selected = model == selectedModel
+                val accent = if (model == HubModel.CHAT) HubEmerald else HubViolet
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) accent.copy(alpha = 0.2f) else Color.Transparent,
+                    border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.55f)) else null,
+                    onClick = { onSelectModel(model) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("model_tab_${model.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = if (model == HubModel.CHAT) AppIcons.AutoAwesome else AppIcons.Image,
+                            contentDescription = null,
+                            tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = model.label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 12.sp
+                            ),
+                            color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NovaEmptyState(
+private fun HubEmptyState(
+    selectedModel: HubModel,
     onPickStarter: (String) -> Unit,
-    onStartVoice: () -> Unit
+    onStartVoice: () -> Unit,
+    onOpenRewards: () -> Unit,
+    onOpenApiHub: () -> Unit
 ) {
-    val starters = remember {
-        listOf(
-            "Explain quantum computing simply",
-            "Write a professional leave email",
-            "Plan my 7-day fitness routine",
-            "Help me brainstorm YouTube ideas"
-        )
+    val isImage = selectedModel == HubModel.IMAGE
+    val starters = remember(selectedModel) {
+        if (isImage) {
+            listOf(
+                "Cyberpunk Mumbai street at night in rain, 4k neon",
+                "Minimalist glowing emerald AI logo on obsidian glass",
+                "Cozy Himalayan cafe overlooking snowy mountains at sunrise",
+                "Futuristic astronaut playing cricket on Mars"
+            )
+        } else {
+            listOf(
+                "Explain quantum computing simply",
+                "Write a Python script using Ai Api Hub",
+                "Plan my 7-day fitness routine",
+                "Help me brainstorm YouTube ideas"
+            )
+        }
     }
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .widthIn(max = 520.dp)
-            .padding(horizontal = 24.dp),
+            .widthIn(max = 540.dp)
+            .padding(horizontal = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Image(
-            painter = painterResource(id = R.drawable.ic_nova_logo),
-            contentDescription = "Nova AI",
+            painter = painterResource(id = R.drawable.ic_aiapihub_logo),
+            contentDescription = "Ai Api Hub",
             contentScale = ContentScale.Crop,
             modifier = Modifier
-                .size(64.dp)
-                .clip(RoundedCornerShape(18.dp))
+                .size(72.dp)
+                .shadow(
+                    elevation = 16.dp,
+                    shape = RoundedCornerShape(22.dp),
+                    spotColor = (if (isImage) HubViolet else HubEmerald).copy(alpha = 0.45f)
+                )
+                .clip(RoundedCornerShape(22.dp))
         )
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(16.dp))
         Text(
-            text = "What can I help with?",
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+            text = if (isImage) "Create with ai-api-hub-image" else "What can I help with?",
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
             color = MaterialTheme.colorScheme.onBackground,
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Ask anything, chat by voice, or get help with daily tasks.",
+            text = if (isImage) {
+                "Type any scene, logo, or artwork prompt and pick an aspect ratio below."
+            } else {
+                "Powered by ai-api-hub • Online HD voices, API keys & Rewards inside."
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(18.dp))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -646,9 +861,12 @@ private fun NovaEmptyState(
         ) {
             starters.forEach { prompt ->
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(15.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isImage) HubViolet.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outlineVariant
+                    ),
                     onClick = { onPickStarter(prompt) },
                     modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
@@ -656,33 +874,69 @@ private fun NovaEmptyState(
                         text = prompt,
                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                         color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
                     )
                 }
             }
         }
         Spacer(Modifier.height(18.dp))
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = softTint(NovaCyan, Color(0xFFE0F2FE)),
-            border = BorderStroke(1.dp, NovaCyan.copy(alpha = 0.35f)),
-            onClick = onStartVoice,
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .testTag("empty_state_voice_button")
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                Icon(AppIcons.GraphicEq, contentDescription = null, tint = NovaCyan, modifier = Modifier.size(18.dp))
-                Text(
-                    text = "Start live voice chat",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = NovaCyan
-                )
-            }
+            QuickHubPill(
+                icon = AppIcons.GraphicEq,
+                label = "HD Voice Orb",
+                accent = HubCyan,
+                onClick = onStartVoice,
+                testTag = "empty_state_voice_button"
+            )
+            QuickHubPill(
+                icon = AppIcons.Api,
+                label = "API Keys",
+                accent = HubEmerald,
+                onClick = onOpenApiHub,
+                testTag = "empty_state_api_button"
+            )
+            QuickHubPill(
+                icon = AppIcons.WorkspacePremium,
+                label = "Rewards +300",
+                accent = HubGold,
+                onClick = onOpenRewards,
+                testTag = "empty_state_rewards_button"
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickHubPill(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    accent: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = accent.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
+        onClick = onClick,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = accent
+            )
         }
     }
 }
@@ -690,6 +944,7 @@ private fun NovaEmptyState(
 @Composable
 private fun UserMessageBubble(
     text: String,
+    isImagePrompt: Boolean,
     onCopy: () -> Unit
 ) {
     val isDark = LocalIsDarkTheme.current
@@ -699,7 +954,8 @@ private fun UserMessageBubble(
     ) {
         Surface(
             shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
-            color = if (isDark) DarkUserBubble else LightUserBubble,
+            color = if (isImagePrompt) HubViolet.copy(alpha = 0.22f) else if (isDark) DarkUserBubble else LightUserBubble,
+            border = if (isImagePrompt) BorderStroke(1.dp, HubViolet.copy(alpha = 0.45f)) else null,
             onClick = onCopy,
             modifier = Modifier.widthIn(max = 310.dp)
         ) {
@@ -723,10 +979,14 @@ private fun AssistantMessageRow(
     onToggleReadAloud: () -> Unit,
     onCopy: () -> Unit,
     onShare: () -> Unit,
+    onSaveImage: (path: String, mime: String) -> Unit,
+    onShareImage: (path: String, mime: String) -> Unit,
     onContinue: () -> Unit,
     onRegenerate: () -> Unit,
     onReport: () -> Unit
 ) {
+    val isImageMsg = message.modelId == HubModel.IMAGE.id
+    val badgeAccent = if (isImageMsg) HubViolet else HubEmerald
     val estTok = remember(message.text) { max(1, message.text.length / 4) }
     val inf = rememberInfiniteTransition(label = "stream_pulse")
     val pulseAlpha by inf.animateFloat(
@@ -735,37 +995,42 @@ private fun AssistantMessageRow(
         animationSpec = infiniteRepeatable(tween(750, easing = LinearEasing), RepeatMode.Reverse),
         label = "pulse_alpha"
     )
+    val loadedBitmap = remember(message.imageLocalPath) {
+        val path = message.imageLocalPath
+        if (!path.isNullOrBlank() && File(path).exists()) {
+            runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+        } else null
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Header row: emblem + Nova AI + live token badge
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Image(
-                painter = painterResource(id = R.drawable.ic_nova_logo),
-                contentDescription = "Nova AI",
+                painter = painterResource(id = R.drawable.ic_aiapihub_logo),
+                contentDescription = "Ai Api Hub",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(26.dp)
                     .clip(CircleShape)
             )
             Text(
-                text = "Nova AI",
+                text = "Ai Api Hub",
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onBackground
             )
             Surface(
                 shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surfaceVariant
+                color = badgeAccent.copy(alpha = 0.14f)
             ) {
                 Text(
-                    text = if (message.isStreaming) "Live • ~$estTok gen" else "~$estTok tok",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
-                    color = if (message.isStreaming) NovaEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = if (isImageMsg) "ai-api-hub-image" else if (message.isStreaming) "Live • ~$estTok" else "ai-api-hub",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                    color = badgeAccent,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                 )
             }
@@ -782,7 +1047,7 @@ private fun AssistantMessageRow(
                         .size(9.dp)
                         .alpha(pulseAlpha)
                         .clip(CircleShape)
-                        .background(NovaEmerald)
+                        .background(badgeAccent)
                 )
                 Text(
                     text = statusText.ifBlank { "Thinking..." },
@@ -791,14 +1056,88 @@ private fun AssistantMessageRow(
                 )
             }
         } else {
-            MarkdownMessageContent(
-                markdown = message.text,
-                textColor = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (loadedBitmap != null) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, HubViolet.copy(alpha = 0.4f)),
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        Image(
+                            bitmap = loadedBitmap,
+                            contentDescription = "Generated image",
+                            contentScale = ContentScale.FillWidth,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = HubEmerald.copy(alpha = 0.16f),
+                                onClick = {
+                                    onSaveImage(
+                                        message.imageLocalPath.orEmpty(),
+                                        message.imageMime.orEmpty().ifBlank { "image/png" }
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(AppIcons.SaveAlt, contentDescription = null, tint = HubEmerald, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Save", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = HubEmerald)
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = HubCyan.copy(alpha = 0.16f),
+                                onClick = {
+                                    onShareImage(
+                                        message.imageLocalPath.orEmpty(),
+                                        message.imageMime.orEmpty().ifBlank { "image/png" }
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.Share, contentDescription = null, tint = HubCyan, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Share", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = HubCyan)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (message.text.isNotBlank()) {
+                MarkdownMessageContent(
+                    markdown = message.text,
+                    textColor = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
 
-        if (!message.isStreaming && message.text.isNotBlank()) {
+        if (!message.isStreaming && message.text.isNotBlank() && loadedBitmap == null) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -806,8 +1145,8 @@ private fun AssistantMessageRow(
             ) {
                 MiniActionIcon(
                     icon = if (isSpeakingThis) AppIcons.Stop else AppIcons.VolumeUp,
-                    contentDescription = if (isSpeakingThis) "Stop reading" else "Read aloud",
-                    tint = if (isSpeakingThis) NovaEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                    contentDescription = if (isSpeakingThis) "Stop reading" else "Read aloud in HD",
+                    tint = if (isSpeakingThis) HubEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
                     onClick = onToggleReadAloud,
                     testTag = "read_aloud_button"
                 )
@@ -837,14 +1176,14 @@ private fun AssistantMessageRow(
                     Spacer(Modifier.width(6.dp))
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = softTint(NovaEmerald, BuildxBlueSoft),
+                        color = softTint(HubEmerald, BuildxBlueSoft),
                         onClick = onContinue,
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Text(
                             text = "Continue",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = NovaEmerald,
+                            color = HubEmerald,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
@@ -878,21 +1217,24 @@ private fun MiniActionIcon(
 }
 
 @Composable
-private fun NovaComposerBar(
+private fun HubComposerBar(
     chatState: NovaChatUiState,
     activeVoiceLabel: String,
     isDictating: Boolean,
     onDraftChange: (String) -> Unit,
     onDepthChange: (AiResponseDepth) -> Unit,
+    onSelectImageAspect: (String) -> Unit,
     onOpenVoiceSettings: () -> Unit,
     onMicClick: () -> Unit,
     onVoiceOverlayClick: () -> Unit,
     onSendClick: () -> Unit,
     onStopClick: () -> Unit
 ) {
+    val isImage = chatState.selectedModel == HubModel.IMAGE
+    val accent = if (isImage) HubViolet else HubEmerald
     val hasDraft = chatState.draftPrompt.isNotBlank()
-    val estCost = remember(chatState.draftPrompt, chatState.selectedDepth) {
-        if (chatState.draftPrompt.isBlank()) 0
+    val estCost = remember(chatState.draftPrompt, chatState.selectedDepth, isImage) {
+        if (chatState.draftPrompt.isBlank() || isImage || chatState.offerActive) 0
         else AiChatHelpers.estimateChatTokenCost(chatState.draftPrompt, AiChatMode.GENERAL, chatState.selectedDepth)
     }
 
@@ -903,66 +1245,94 @@ private fun NovaComposerBar(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Minimal ChatGPT-style utility row: Voice picker on left, Fast/Deep on right
+        // Utility row: Voice Picker + Depth (chat) OR Aspect Ratio (image)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+                .padding(horizontal = 2.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                onClick = onOpenVoiceSettings,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("composer_voice_picker")
-            ) {
+            if (isImage) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = AppIcons.RecordVoiceOver,
-                        contentDescription = "Choose voice",
-                        tint = NovaEmerald,
-                        modifier = Modifier.size(14.dp)
-                    )
                     Text(
-                        text = activeVoiceLabel.substringBefore(" • ").ifBlank { "Auto" },
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 11.5.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = "Ratio:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                    IMAGE_ASPECTS.forEach { ratio ->
+                        CompactSegmentPill(
+                            label = ratio,
+                            selected = chatState.selectedImageAspect == ratio,
+                            accent = HubViolet,
+                            onClick = { onSelectImageAspect(ratio) }
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    onClick = onOpenVoiceSettings,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("composer_voice_picker")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.RecordVoiceOver,
+                            contentDescription = "Choose online HD voice",
+                            tint = HubCyan,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = activeVoiceLabel.substringBefore(" • ").ifBlank { "Aditi HD" },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.5.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CompactSegmentPill(
+                        label = "Fast",
+                        selected = chatState.selectedDepth == AiResponseDepth.LOW,
+                        accent = HubEmerald,
+                        onClick = { onDepthChange(AiResponseDepth.LOW) }
+                    )
+                    CompactSegmentPill(
+                        label = "Deep",
+                        selected = chatState.selectedDepth == AiResponseDepth.MEDIUM,
+                        accent = HubEmerald,
+                        onClick = { onDepthChange(AiResponseDepth.MEDIUM) }
                     )
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                CompactSegmentPill(
-                    label = "Fast",
-                    selected = chatState.selectedDepth == AiResponseDepth.LOW,
-                    onClick = { onDepthChange(AiResponseDepth.LOW) }
-                )
-                CompactSegmentPill(
-                    label = "Deep",
-                    selected = chatState.selectedDepth == AiResponseDepth.MEDIUM,
-                    onClick = { onDepthChange(AiResponseDepth.MEDIUM) }
-                )
-            }
         }
 
-        // Rounded floating composer card
         Surface(
             shape = RoundedCornerShape(26.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(
                 1.dp,
-                if (isDictating) NovaEmerald.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outline
+                when {
+                    isDictating -> HubCyan.copy(alpha = 0.8f)
+                    isImage -> HubViolet.copy(alpha = 0.45f)
+                    else -> MaterialTheme.colorScheme.outline
+                }
             ),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -974,9 +1344,13 @@ private fun NovaComposerBar(
                 ) {
                     if (chatState.draftPrompt.isEmpty()) {
                         Text(
-                            text = if (isDictating) "Listening… speak now" else "Message Nova AI...",
-                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.5.sp),
-                            color = if (isDictating) NovaEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                            text = when {
+                                isDictating -> "Listening… speak now"
+                                isImage -> "Describe an image for ai-api-hub-image..."
+                                else -> "Ask ai-api-hub anything..."
+                            },
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                            color = if (isDictating) HubCyan else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     BasicTextField(
@@ -984,10 +1358,10 @@ private fun NovaComposerBar(
                         onValueChange = onDraftChange,
                         textStyle = TextStyle(
                             color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 15.5.sp,
+                            fontSize = 15.sp,
                             lineHeight = 22.sp
                         ),
-                        cursorBrush = SolidColor(NovaEmerald),
+                        cursorBrush = SolidColor(accent),
                         maxLines = 5,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1003,10 +1377,14 @@ private fun NovaComposerBar(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = if (estCost > 0) "~$estCost tok • ${chatState.remainingToday} left"
-                        else "${chatState.remainingToday}/${chatState.dailyLimit} tok left",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = when {
+                            chatState.offerActive -> "Unlimited Offer ON • ${chatState.selectedModel.label}"
+                            isImage -> "ai-api-hub-image • ${chatState.selectedImageAspect}"
+                            estCost > 0 -> "~$estCost tok • ${chatState.remainingToday} left"
+                            else -> "${chatState.remainingToday} left • ${chatState.tokenBalance} wallet"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        color = if (chatState.offerActive) HubEmerald else MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1019,17 +1397,16 @@ private fun NovaComposerBar(
                             Icon(
                                 imageVector = AppIcons.Mic,
                                 contentDescription = if (isDictating) "Stop voice input" else "Voice input",
-                                tint = if (isDictating) NovaEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (isDictating) HubCyan else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(21.dp)
                             )
                         }
 
                         Spacer(Modifier.width(2.dp))
 
-                        // Primary circular button: Stop / Send / Live Voice Orb
                         val btnColor = when {
                             chatState.isSending -> MaterialTheme.colorScheme.onBackground
-                            hasDraft -> NovaEmerald
+                            hasDraft -> accent
                             else -> MaterialTheme.colorScheme.onBackground
                         }
                         Surface(
@@ -1055,8 +1432,8 @@ private fun NovaComposerBar(
                                     },
                                     contentDescription = when {
                                         chatState.isSending -> "Stop generating"
-                                        hasDraft -> "Send message"
-                                        else -> "Open Voice Mode"
+                                        hasDraft -> if (isImage) "Generate image" else "Send message"
+                                        else -> "Open Live Voice Mode"
                                     },
                                     tint = if (hasDraft && !chatState.isSending) Color.White else MaterialTheme.colorScheme.background,
                                     modifier = Modifier.size(21.dp)
@@ -1074,12 +1451,13 @@ private fun NovaComposerBar(
 private fun CompactSegmentPill(
     label: String,
     selected: Boolean,
+    accent: Color,
     onClick: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(50),
-        color = if (selected) softTint(NovaEmerald, BuildxBlueSoft) else MaterialTheme.colorScheme.surfaceVariant,
-        border = if (selected) BorderStroke(1.dp, NovaEmerald.copy(alpha = 0.45f)) else null,
+        color = if (selected) accent.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
+        border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.5f)) else null,
         onClick = onClick,
         modifier = Modifier.minimumInteractiveComponentSize()
     ) {
@@ -1089,20 +1467,21 @@ private fun CompactSegmentPill(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 fontSize = 11.5.sp
             ),
-            color = if (selected) NovaEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
         )
     }
 }
 
 @Composable
-private fun NovaHistoryDrawer(
+private fun HubHistoryDrawer(
     user: FirebaseUser,
     conversations: List<ChatConversation>,
     activeConversationId: String,
     chatState: NovaChatUiState,
     isDarkTheme: Boolean,
     activeVoiceLabel: String,
+    apiTodayRequests: Int,
     unreadNotificationCount: Int,
     onNewChat: () -> Unit,
     onSelectConversation: (String) -> Unit,
@@ -1110,6 +1489,7 @@ private fun NovaHistoryDrawer(
     onToggleDarkTheme: () -> Unit,
     onOpenVoiceSettings: () -> Unit,
     onOpenDeveloperApi: () -> Unit,
+    onOpenRewards: () -> Unit,
     onOpenNotifications: () -> Unit,
     onSignOut: () -> Unit,
     onDeleteAccount: () -> Unit
@@ -1125,7 +1505,7 @@ private fun NovaHistoryDrawer(
     val grouped = remember(filtered) { groupConversationsByDate(filtered) }
 
     ModalDrawerSheet(
-        modifier = Modifier.width(304.dp),
+        modifier = Modifier.width(308.dp),
         drawerContainerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
@@ -1135,7 +1515,6 @@ private fun NovaHistoryDrawer(
                 .navigationBarsPadding()
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
-            // Drawer Brand Header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -1143,19 +1522,25 @@ private fun NovaHistoryDrawer(
                     .padding(horizontal = 4.dp, vertical = 6.dp)
             ) {
                 Image(
-                    painter = painterResource(id = R.drawable.ic_nova_logo),
-                    contentDescription = "Nova AI",
+                    painter = painterResource(id = R.drawable.ic_aiapihub_logo),
+                    contentDescription = "Ai Api Hub",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(11.dp))
                 )
                 Spacer(Modifier.width(10.dp))
-                Text(
-                    text = "Nova AI",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Ai Api Hub",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
+                    )
+                    Text(
+                        text = "Chat • Image • /v1 API",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = HubEmerald
+                    )
+                }
                 IconButton(onClick = onToggleDarkTheme) {
                     Icon(
                         imageVector = if (isDarkTheme) AppIcons.LightMode else AppIcons.DarkMode,
@@ -1166,10 +1551,9 @@ private fun NovaHistoryDrawer(
 
             Spacer(Modifier.height(6.dp))
 
-            // New Chat Button
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = NovaEmerald,
+                color = HubEmerald,
                 onClick = onNewChat,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1183,20 +1567,100 @@ private fun NovaHistoryDrawer(
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("New chat", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text("New chat", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
 
             Spacer(Modifier.height(10.dp))
 
-            // Search chats input
+            // Hub Quick Actions: Rewards + API Keys + Online Voices
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = HubGold.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, HubGold.copy(alpha = 0.45f)),
+                onClick = onOpenRewards,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("drawer_rewards_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(AppIcons.WorkspacePremium, contentDescription = null, tint = HubGold, modifier = Modifier.size(20.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Rewards & Redeem", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = HubGold)
+                        Text("Telegram +300 • Invite Friends", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text("${chatState.tokenBalance}", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold), color = HubGold)
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, HubEmerald.copy(alpha = 0.3f)),
+                    onClick = onOpenDeveloperApi,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("drawer_developer_api_button")
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(AppIcons.Api, contentDescription = null, tint = HubEmerald, modifier = Modifier.size(16.dp))
+                            Text("API Hub", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                        }
+                        Text(
+                            text = if (apiTodayRequests > 0) "$apiTodayRequests reqs today" else "Keys & Base URL",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = HubEmerald,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, HubCyan.copy(alpha = 0.3f)),
+                    onClick = onOpenVoiceSettings,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("drawer_voice_settings_button")
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(AppIcons.RecordVoiceOver, contentDescription = null, tint = HubCyan, modifier = Modifier.size(16.dp))
+                            Text("HD Voices", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                        }
+                        Text(
+                            text = activeVoiceLabel.substringBefore(" • ").ifBlank { "Aditi HD" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = HubCyan,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Search chats
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
@@ -1210,7 +1674,7 @@ private fun NovaHistoryDrawer(
                             onValueChange = { searchQuery = it },
                             singleLine = true,
                             textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 13.5.sp),
-                            cursorBrush = SolidColor(NovaEmerald),
+                            cursorBrush = SolidColor(HubEmerald),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -1227,7 +1691,7 @@ private fun NovaHistoryDrawer(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
 
             // History List
             LazyColumn(
@@ -1240,7 +1704,7 @@ private fun NovaHistoryDrawer(
                             text = if (searchQuery.isNotBlank()) "No matching chats" else "Your saved chats will appear here.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 14.dp)
                         )
                     }
                 } else {
@@ -1257,7 +1721,7 @@ private fun NovaHistoryDrawer(
                             val selected = conv.id == activeConversationId
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = if (selected) softTint(NovaEmerald, BuildxBlueSoft) else Color.Transparent,
+                                color = if (selected) softTint(HubEmerald, BuildxBlueSoft) else Color.Transparent,
                                 onClick = { onSelectConversation(conv.id) },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -1270,7 +1734,7 @@ private fun NovaHistoryDrawer(
                                         style = MaterialTheme.typography.bodyMedium.copy(
                                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                                         ),
-                                        color = if (selected) NovaEmerald else MaterialTheme.colorScheme.onSurface,
+                                        color = if (selected) HubEmerald else MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
@@ -1296,79 +1760,32 @@ private fun NovaHistoryDrawer(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Spacer(Modifier.height(8.dp))
 
-            // Quick settings: Voice & Speech + Developer API
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    onClick = onOpenVoiceSettings,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("drawer_voice_settings_button")
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Icon(AppIcons.RecordVoiceOver, contentDescription = null, tint = NovaEmerald, modifier = Modifier.size(16.dp))
-                            Text("Voice", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1)
-                        }
-                        Text(
-                            text = activeVoiceLabel.substringBefore(" • ").ifBlank { "Auto" },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    onClick = onOpenDeveloperApi,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("drawer_developer_api_button")
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Icon(AppIcons.Code, contentDescription = null, tint = NovaEmerald, modifier = Modifier.size(16.dp))
-                            Text("API Keys", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1)
-                        }
-                        Text(
-                            text = "Base URL & /v1",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+            // Token meter
+            val ratio = when {
+                chatState.offerActive -> 1f
+                chatState.dailyLimit > 0 -> (chatState.remainingToday.toFloat() / chatState.dailyLimit.toFloat()).coerceIn(0f, 1f)
+                else -> 0f
             }
-
-            Spacer(Modifier.height(10.dp))
-
-            // Daily token meter
-            val ratio = if (chatState.dailyLimit > 0) {
-                (chatState.remainingToday.toFloat() / chatState.dailyLimit.toFloat()).coerceIn(0f, 1f)
-            } else 0f
             Column(modifier = Modifier.padding(horizontal = 4.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Daily tokens", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
-                        "${chatState.remainingToday} / ${chatState.dailyLimit} left",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = NovaEmerald
+                        if (chatState.offerActive) "Offer Mode" else "Daily tokens",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        if (chatState.offerActive) "FREE UNLIMITED" else "${chatState.remainingToday} / ${chatState.dailyLimit} left",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = HubEmerald
                     )
                 }
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(
                     progress = { ratio },
-                    color = NovaEmerald,
+                    color = HubEmerald,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1379,7 +1796,6 @@ private fun NovaHistoryDrawer(
 
             Spacer(Modifier.height(10.dp))
 
-            // User profile card + quick actions
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
@@ -1393,10 +1809,10 @@ private fun NovaHistoryDrawer(
                         modifier = Modifier
                             .size(34.dp)
                             .clip(CircleShape)
-                            .background(softTint(NovaEmerald, BuildxBlueSoft)),
+                            .background(softTint(HubEmerald, BuildxBlueSoft)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.Person, contentDescription = null, tint = NovaEmerald, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Person, contentDescription = null, tint = HubEmerald, modifier = Modifier.size(18.dp))
                     }
                     Spacer(Modifier.width(9.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -1422,8 +1838,6 @@ private fun NovaHistoryDrawer(
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -1440,6 +1854,36 @@ private fun NovaHistoryDrawer(
         }
     }
 }
+
+private suspend fun saveImageToGallery(context: Context, localPath: String, mime: String): Uri? =
+    withContext(Dispatchers.IO) {
+        val srcFile = File(localPath)
+        if (!srcFile.exists()) return@withContext null
+        val safeMime = mime.ifBlank { "image/png" }
+        val ext = if (safeMime.contains("jpeg") || safeMime.contains("jpg")) "jpg" else "png"
+        val fileName = "AiApiHub_${System.currentTimeMillis()}.$ext"
+        runCatching {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, safeMime)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/AiApiHub")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return@runCatching null
+            resolver.openOutputStream(uri)?.use { out ->
+                srcFile.inputStream().use { input -> input.copyTo(out) }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            }
+            uri
+        }.getOrNull()
+    }
 
 private fun groupConversationsByDate(list: List<ChatConversation>): List<Pair<String, List<ChatConversation>>> {
     val startOfToday = Calendar.getInstance().apply {

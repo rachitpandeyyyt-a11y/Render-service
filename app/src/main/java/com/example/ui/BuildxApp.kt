@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.BuildxAuthGateScreen
 import com.example.ui.components.DeveloperApiDialog
+import com.example.ui.components.RewardsDialog
 import com.example.ui.components.VoiceChatOverlay
 import com.example.ui.components.VoiceSettingsDialog
 import com.example.ui.screens.NovaChatScreen
@@ -33,11 +34,13 @@ fun BuildxApp(vm: BuildxViewModel) {
     val voiceOverlay by vm.voiceOverlay.collectAsStateWithLifecycle()
     val isDictating by vm.isDictating.collectAsStateWithLifecycle()
     val isSpeaking by vm.isSpeaking.collectAsStateWithLifecycle()
+    val isLoadingVoice by vm.isLoadingVoice.collectAsStateWithLifecycle()
     val speakingMessageId by vm.speakingMessageId.collectAsStateWithLifecycle()
     val availableVoices by vm.availableVoices.collectAsStateWithLifecycle()
     val selectedVoiceId by vm.selectedVoiceId.collectAsStateWithLifecycle()
     val speechRate by vm.speechRate.collectAsStateWithLifecycle()
     val developerApiState by vm.developerApiState.collectAsStateWithLifecycle()
+    val rewardsState by vm.rewardsState.collectAsStateWithLifecycle()
 
     val notifications by vm.notifications.collectAsStateWithLifecycle()
     val unreadCount by vm.unreadNotificationCount.collectAsStateWithLifecycle()
@@ -45,10 +48,13 @@ fun BuildxApp(vm: BuildxViewModel) {
 
     var showVoiceSettings by remember { mutableStateOf(false) }
     var showDeveloperApi by remember { mutableStateOf(false) }
+    var showRewards by remember { mutableStateOf(false) }
 
     val activeVoiceLabel = remember(availableVoices, selectedVoiceId) {
-        availableVoices.firstOrNull { it.id == selectedVoiceId }?.label ?: "Auto Voice"
+        availableVoices.firstOrNull { it.id == selectedVoiceId }?.label ?: "Aditi • Indian HD"
     }
+
+    val apiTodayRequests = developerApiState.dashboard?.todayTotalRequests ?: 0
 
     val signedInUser = currentUser
     if (signedInUser == null || isVerifyingDevice) {
@@ -74,6 +80,7 @@ fun BuildxApp(vm: BuildxViewModel) {
             isDictating = isDictating,
             isSpeaking = isSpeaking,
             speakingMessageId = speakingMessageId,
+            apiTodayRequests = apiTodayRequests,
             notifications = notifications,
             unreadNotificationCount = unreadCount,
             announcementText = announcementText,
@@ -84,6 +91,12 @@ fun BuildxApp(vm: BuildxViewModel) {
                 showDeveloperApi = true
                 vm.loadDeveloperApiKeys()
             },
+            onOpenRewards = {
+                showRewards = true
+                vm.loadRewards()
+            },
+            onSelectModel = { vm.selectModel(it) },
+            onSelectImageAspect = { vm.selectImageAspect(it) },
             onNewChat = { vm.startNewChat() },
             onSelectConversation = { vm.selectConversation(it) },
             onDeleteConversation = { vm.deleteConversation(it) },
@@ -115,6 +128,7 @@ fun BuildxApp(vm: BuildxViewModel) {
                 liveAssistantText = voiceOverlay.liveAssistantText,
                 voiceError = voiceOverlay.errorMessage,
                 activeVoiceLabel = activeVoiceLabel,
+                isLoadingVoice = isLoadingVoice,
                 onOpenVoicePicker = { showVoiceSettings = true },
                 onToggleMic = { vm.toggleVoiceOverlayMic() },
                 onInterruptSpeaking = { vm.interruptVoiceOverlaySpeaking() },
@@ -128,6 +142,7 @@ fun BuildxApp(vm: BuildxViewModel) {
                 selectedVoiceId = selectedVoiceId,
                 speechRate = speechRate,
                 isSpeaking = isSpeaking,
+                isLoadingVoice = isLoadingVoice,
                 onSelectVoice = { vm.selectVoice(it) },
                 onSelectSpeed = { vm.selectSpeechRate(it) },
                 onPreviewVoice = { id, rate -> vm.previewVoice(id, rate) },
@@ -145,9 +160,23 @@ fun BuildxApp(vm: BuildxViewModel) {
                 newlyCreatedRawKey = developerApiState.newlyCreatedRawKey,
                 onDismissReveal = { vm.dismissCreatedApiKey() },
                 onRefresh = { vm.loadDeveloperApiKeys() },
-                onCreateKey = { label -> vm.createDeveloperApiKey(label) },
+                onCreateKey = { label, expiryDays, monthlyLimit ->
+                    vm.createDeveloperApiKey(label, expiryDays, monthlyLimit)
+                },
                 onRevokeKey = { id -> vm.revokeDeveloperApiKey(id) },
                 onDismiss = { showDeveloperApi = false }
+            )
+        }
+
+        if (showRewards) {
+            RewardsDialog(
+                state = rewardsState,
+                onRefresh = { vm.loadRewards() },
+                onRedeemCode = { vm.redeemCode(it) },
+                onClaimInvite = { vm.claimInviteCode(it) },
+                onClaimTelegram = { vm.claimTelegramReward(it) },
+                onClearFeedback = { vm.clearRewardsFeedback() },
+                onDismiss = { showRewards = false }
             )
         }
     }
