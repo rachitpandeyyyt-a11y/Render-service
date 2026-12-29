@@ -244,8 +244,11 @@
   function initFirebase() {
     const cfg = webConfig && webConfig.firebase;
     if (!cfg || !cfg.apiKey || !window.firebase) {
-      $("authNotice").textContent = "Google Sign-In configuration missing. Please check server settings.";
+      $("authNotice").textContent =
+        "Set FIREBASE_WEB_API_KEY in Render Environment Variables to enable Google Sign-In on this website.";
       $("authNotice").classList.remove("hidden");
+      $("navSignInBtn").disabled = true;
+      $("heroSignInBtn").disabled = true;
       return;
     }
     if (!firebase.apps.length) {

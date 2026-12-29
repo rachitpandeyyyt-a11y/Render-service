@@ -73,7 +73,7 @@ const DEFAULT_TELEGRAM_CHANNEL_BONUS = 150;
 const MAX_REDEEM_CODES = 1000;
 const PUBLIC_FIREBASE_PROJECT_ID = FIREBASE_PROJECT_ID || "gen-lang-client-0872088041";
 const PUBLIC_FIREBASE_WEB_CONFIG = {
-  apiKey: (process.env.FIREBASE_WEB_API_KEY || "AIzaSyBqFrgItGfzR1ANCXTG1QH2TPHUPpM7H9o").trim(),
+  apiKey: (process.env.FIREBASE_WEB_API_KEY || "").trim(),
   authDomain: (process.env.FIREBASE_AUTH_DOMAIN || `${PUBLIC_FIREBASE_PROJECT_ID}.firebaseapp.com`).trim(),
   projectId: PUBLIC_FIREBASE_PROJECT_ID,
   storageBucket: (process.env.FIREBASE_STORAGE_BUCKET || `${PUBLIC_FIREBASE_PROJECT_ID}.firebasestorage.app`).trim(),
