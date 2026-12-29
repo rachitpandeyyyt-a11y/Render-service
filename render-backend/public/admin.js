@@ -590,6 +590,8 @@
     if ($("imgLimitInput")) $("imgLimitInput").value = cfg.limitPerAccount ?? 5;
     if ($("imgQuotaModeSelect")) $("imgQuotaModeSelect").value = cfg.quotaMode === "lifetime" ? "lifetime" : "daily";
     if ($("imgMaxPromptInput")) $("imgMaxPromptInput").value = cfg.maxPromptChars ?? 500;
+    if ($("imgCropPctInput")) $("imgCropPctInput").value = cfg.watermarkCropPercent ?? 8;
+    if ($("imgCropAllInput")) $("imgCropAllInput").checked = Boolean(cfg.cropAllImages);
     if ($("imgStatsBadge")) {
       $("imgStatsBadge").textContent = `${st.totalSucceeded || 0} OK / ${st.totalFailed || 0} Fail`;
     }
@@ -1118,6 +1120,8 @@
           limitPerAccount: Number($("imgLimitInput").value || 5),
           quotaMode: $("imgQuotaModeSelect").value,
           maxPromptChars: Number($("imgMaxPromptInput").value || 500),
+          watermarkCropPercent: Number($("imgCropPctInput")?.value ?? 8),
+          cropAllImages: Boolean($("imgCropAllInput")?.checked),
         }),
       });
       showToast("Image generation settings saved.", "ok");

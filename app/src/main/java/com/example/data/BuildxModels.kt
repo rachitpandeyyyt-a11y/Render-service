@@ -2,7 +2,7 @@ package com.example.data
 
 import java.util.UUID
 
-/** The two official Ai Api Hub models. */
+/** The three official Ai Api Hub models. */
 enum class HubModel(
     val id: String,
     val label: String,
@@ -14,15 +14,22 @@ enum class HubModel(
         id = "ai-api-hub",
         label = "ai-api-hub",
         shortLabel = "Chat",
-        description = "Smart chat, reasoning, coding & voice assistant",
+        description = "Smart chat, reasoning, coding & multilingual assistant",
         placeholder = "Ask ai-api-hub anything..."
     ),
     IMAGE(
         id = "ai-api-hub-image",
         label = "ai-api-hub-image",
         shortLabel = "Image",
-        description = "Generate crisp AI images from any prompt",
+        description = "Watermark-free AI images in any aspect ratio",
         placeholder = "Describe the image to generate..."
+    ),
+    VOICE(
+        id = "ai-api-hub-voice",
+        label = "ai-api-hub-voice",
+        shortLabel = "Voice",
+        description = "Natural Hindi & English neural text-to-speech",
+        placeholder = "Type text to convert to speech..."
     )
 }
 

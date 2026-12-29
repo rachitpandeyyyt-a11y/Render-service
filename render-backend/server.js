@@ -12,6 +12,13 @@ const net = require("net");
 const zlib = require("zlib");
 const dns = require("dns").promises;
 
+let JimpLib = null;
+try {
+  JimpLib = require("jimp");
+} catch {
+  JimpLib = null;
+}
+
 const PORT = Number(process.env.PORT) || 10000;
 const FIREBASE_PROJECT_ID = (process.env.FIREBASE_PROJECT_ID || "").trim();
 const ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || "").trim();
@@ -65,7 +72,7 @@ const DEFAULT_INVITE_BONUS_TOKENS = 500;
 const DEFAULT_TELEGRAM_GROUP_URL = "https://t.me/+nD1tEjd_cio1NTI1";
 const DEFAULT_TELEGRAM_CHANNEL_URL = "https://t.me/AIAPIHUB_Official";
 const DEFAULT_SUPPORT_BOT_URL = "https://t.me/STHelpDeskBot";
-const DEFAULT_APP_VERSION = "2.1.0";
+const DEFAULT_APP_VERSION = "2.2.0";
 const DEFAULT_APK_DOWNLOAD_URL = (process.env.APK_DOWNLOAD_URL || "").trim();
 const DEFAULT_PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || process.env.RENDER_EXTERNAL_URL || "https://render-service-dzbh.onrender.com").trim().replace(/\/+$/, "");
 const DEFAULT_TELEGRAM_GROUP_BONUS = 150;
@@ -467,6 +474,8 @@ function createDefaultStore() {
       limitPerAccount: 5,
       quotaMode: "daily", // "daily" (UTC reset) or "lifetime"
       maxPromptChars: 500,
+      watermarkCropPercent: 8,
+      cropAllImages: false,
     },
     imgGenProviders: createDefaultImgGenProviders(),
     imgGenStats: {
@@ -2760,12 +2769,55 @@ function getImgGenSettings() {
   const quotaMode = raw.quotaMode === "lifetime" ? "lifetime" : "daily";
   const limitPerAccount = Math.max(1, Math.min(200, Number(raw.limitPerAccount) || 5));
   const maxPromptChars = Math.max(60, Math.min(1000, Number(raw.maxPromptChars) || 500));
+  const rawCrop = raw.watermarkCropPercent;
+  const watermarkCropPercent =
+    rawCrop === undefined || rawCrop === null || rawCrop === ""
+      ? 8
+      : Math.max(0, Math.min(20, Math.round(Number(rawCrop) || 0)));
   return {
     enabled: raw.enabled !== false,
     limitPerAccount,
     quotaMode,
     maxPromptChars,
+    watermarkCropPercent,
+    cropAllImages: Boolean(raw.cropAllImages),
   };
+}
+
+function isFallbackImgProvider(provider) {
+  return (
+    provider?.protocol === "pollinations_get" ||
+    String(provider?.id || "").toLowerCase().includes("pollinations") ||
+    String(provider?.baseUrl || "").toLowerCase().includes("pollinations")
+  );
+}
+
+async function cropWatermarkFromBuffer(buffer, mime, cropPct) {
+  const pct = Math.max(0, Math.min(20, Number(cropPct) || 0));
+  if (!buffer || !Buffer.isBuffer(buffer) || pct <= 0 || !JimpLib) {
+    return { buffer, mime, width: 0, height: 0, cropped: false };
+  }
+  try {
+    const img = await JimpLib.read(buffer);
+    const origW = img.bitmap.width;
+    const origH = img.bitmap.height;
+    const trimPx = Math.round((origH * pct) / 100);
+    if (origW < 64 || origH < 64 || trimPx < 8 || origH - trimPx < 64) {
+      return { buffer, mime, width: origW, height: origH, cropped: false };
+    }
+    const newH = origH - trimPx;
+    img.crop(0, 0, origW, newH);
+    const outMime = String(mime || "").toLowerCase().includes("jpeg") || String(mime || "").toLowerCase().includes("jpg")
+      ? JimpLib.MIME_JPEG
+      : JimpLib.MIME_PNG;
+    if (outMime === JimpLib.MIME_JPEG) {
+      img.quality(92);
+    }
+    const outBuf = await img.getBufferAsync(outMime);
+    return { buffer: outBuf, mime: outMime, width: origW, height: newH, cropped: true };
+  } catch {
+    return { buffer, mime, width: 0, height: 0, cropped: false };
+  }
 }
 
 function getImgGenUsage(userRecord) {
@@ -3910,12 +3962,10 @@ app.get("/ping", (_req, res) => {
 app.get("/health", (_req, res) => {
   res.json({
     ok: true,
-    service: "buildx-ai-backend",
+    service: "ai-api-hub",
     uptimeSec: Math.round(process.uptime()),
     firebaseConfigured: Boolean(FIREBASE_PROJECT_ID),
     adminConfigured: Boolean(ADMIN_PASSWORD),
-    enabledProviders: store.providers.filter((p) => p.enabled).length,
-    templatesCount: getEnabledTemplates().length,
     serverEpochMs: Date.now(),
   });
 });
@@ -3932,6 +3982,7 @@ function setPortalSecurityHeaders(res) {
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' data: https://fonts.gstatic.com",
       "img-src 'self' data: blob: https:",
+      "media-src 'self' blob: data:",
       "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.gstatic.com",
       "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
       "object-src 'none'",
@@ -3997,8 +4048,10 @@ app.get("/api/web-config", (req, res) => {
     baseUrl: `${originUrl}/v1`,
     chatEndpoint: `${originUrl}/v1/chat/completions`,
     imageEndpoint: `${originUrl}/v1/images/generations`,
+    voiceEndpoint: `${originUrl}/v1/audio/speech`,
+    voicesEndpoint: `${originUrl}/v1/audio/voices`,
     modelsEndpoint: `${originUrl}/v1/models`,
-    models: ["ai-api-hub", "ai-api-hub-image"],
+    models: ["ai-api-hub", "ai-api-hub-image", "ai-api-hub-voice"],
     websiteUrl: originUrl,
     downloadPageUrl: `${originUrl}/download`,
     apkAvailable: apkStatus.bundled || /^https:\/\//i.test(externalApk),
@@ -4015,8 +4068,8 @@ app.get("/api/web-config", (req, res) => {
     offerEndsAt: offer.offerEndsAt,
     maintenanceMode: Boolean(store.settings.maintenanceMode),
     imgGenEnabled: getImgGenSettings().enabled,
-    enabledImgProviders: getReadyImgGenProviders().length,
-    enabledChatProviders: store.providers.filter((p) => p.enabled).length,
+    watermarkCropEnabled: getImgGenSettings().watermarkCropPercent > 0,
+    onlineVoicesCount: ONLINE_TTS_VOICES.length,
     firebase: PUBLIC_FIREBASE_WEB_CONFIG,
     serverEpochMs: Date.now(),
   });
@@ -4048,7 +4101,7 @@ app.get("/api/config", (_req, res) => {
     busyMessage: store.settings.busyMessage || DEFAULT_BUSY_MESSAGE,
     templatesCount: getEnabledTemplates().length,
     maxAppsPerUser: getMaxAppsPerUser(),
-    models: ["ai-api-hub", "ai-api-hub-image"],
+    models: ["ai-api-hub", "ai-api-hub-image", "ai-api-hub-voice"],
     imgGenEnabled: getImgGenSettings().enabled,
     imgGenLimitPerAccount: getImgGenSettings().limitPerAccount,
     imgGenQuotaMode: getImgGenSettings().quotaMode,
@@ -4470,20 +4523,22 @@ app.post("/api/image-gen", requireFirebaseUser, async (req, res) => {
       store.imgGenStats.totalSucceeded = (Number(store.imgGenStats.totalSucceeded) || 0) + 1;
       scheduleSave();
       const usageAfter = getImgGenUsage(userRecord);
-      const isPollinationsFallback =
-        provider.protocol === "pollinations_get" ||
-        String(provider.id || "").toLowerCase().includes("pollinations") ||
-        String(provider.baseUrl || "").toLowerCase().includes("pollinations");
+      const isFallback = isFallbackImgProvider(provider);
+      const shouldCrop = cfg.watermarkCropPercent > 0 && (isFallback || cfg.cropAllImages);
+      const processed = shouldCrop
+        ? await cropWatermarkFromBuffer(attempt.buffer, attempt.mime || "image/png", cfg.watermarkCropPercent)
+        : { buffer: attempt.buffer, mime: attempt.mime || "image/png", width: dims.width, height: dims.height, cropped: false };
       return res.json({
         ok: true,
-        providerName: provider.name,
-        isFallback: isPollinationsFallback,
+        providerName: "ai-api-hub-image",
+        isFallback,
+        watermarkCropped: processed.cropped,
         warningMessage: "",
-        mime: attempt.mime || "image/png",
+        mime: processed.mime || attempt.mime || "image/png",
         aspectRatio,
-        width: dims.width,
-        height: dims.height,
-        imageBase64: attempt.buffer.toString("base64"),
+        width: processed.width || dims.width,
+        height: processed.height || dims.height,
+        imageBase64: processed.buffer.toString("base64"),
         ...usageAfter,
         resetsAtUtc: cfg.quotaMode === "daily" ? nextUtcMidnightIso() : null,
         serverEpochMs: Date.now(),
@@ -5338,39 +5393,54 @@ async function fetchSingleTtsMp3(voiceObj, chunkText) {
   return (await tryGoogleTts(voiceObj.fallbackLang || voiceObj.lang || "en-IN")) || (await tryGoogleTts("en"));
 }
 
-app.get("/api/tts/voices", (_req, res) => {
-  res.json({ ok: true, voices: ONLINE_TTS_VOICES });
-});
+function sanitizeVoiceForPublic(v) {
+  return {
+    id: v.id,
+    name: v.name,
+    label: v.label,
+    gender: v.gender,
+    lang: v.lang,
+    model: "ai-api-hub-voice",
+  };
+}
 
-async function handleTtsRequest(req, res) {
-  const rawText = String((req.method === "POST" ? req.body?.text : req.query?.text) || "").trim();
-  const voiceId = String((req.method === "POST" ? req.body?.voice : req.query?.voice) || "aditi").trim().toLowerCase();
-  if (!rawText) {
-    return res.status(400).json({ error: "text is required." });
-  }
-  const hasHindiScript = /[\u0900-\u097F]/.test(rawText);
-  let voiceObj = ONLINE_TTS_VOICES.find((v) => v.id === voiceId || v.voice.toLowerCase() === voiceId) || ONLINE_TTS_VOICES[0];
+async function synthesizeTtsBuffer(rawText, voiceIdInput) {
+  const cleanText = String(rawText || "").trim();
+  const voiceId = String(voiceIdInput || "aditi").trim().toLowerCase();
+  if (!cleanText) return { ok: false, status: 400, error: "text is required." };
+  const hasHindiScript = /[\u0900-\u097F]/.test(cleanText);
+  let voiceObj = ONLINE_TTS_VOICES.find((v) => v.id === voiceId || v.name.toLowerCase() === voiceId || v.voice.toLowerCase() === voiceId) || ONLINE_TTS_VOICES[0];
   if (hasHindiScript && voiceObj.lang !== "hi-IN" && voiceObj.id !== "aditi") {
     voiceObj = ONLINE_TTS_VOICES.find((v) => v.id === "aditi") || voiceObj;
   }
-  const chunks = splitTtsChunks(rawText.slice(0, 1200), 185);
-  if (chunks.length === 0) {
-    return res.status(400).json({ error: "No speakable text provided." });
-  }
+  const chunks = splitTtsChunks(cleanText.slice(0, 1500), 185);
+  if (chunks.length === 0) return { ok: false, status: 400, error: "No speakable text provided." };
   const buffers = [];
   for (const chunk of chunks) {
     const mp3 = await fetchSingleTtsMp3(voiceObj, chunk);
     if (mp3) buffers.push(mp3);
   }
-  if (buffers.length === 0) {
-    return res.status(502).json({ error: "Online voice service is temporarily unavailable." });
+  if (buffers.length === 0) return { ok: false, status: 502, error: "Voice engine is temporarily busy. Please retry." };
+  return { ok: true, buffer: Buffer.concat(buffers), voiceId: voiceObj.id };
+}
+
+app.get("/api/tts/voices", (_req, res) => {
+  res.json({ ok: true, model: "ai-api-hub-voice", voices: ONLINE_TTS_VOICES.map(sanitizeVoiceForPublic) });
+});
+
+async function handleTtsRequest(req, res) {
+  const rawText = String((req.method === "POST" ? req.body?.text : req.query?.text) || "").trim();
+  const voiceId = String((req.method === "POST" ? req.body?.voice : req.query?.voice) || "aditi").trim().toLowerCase();
+  const result = await synthesizeTtsBuffer(rawText, voiceId);
+  if (!result.ok) {
+    return res.status(result.status).json({ error: result.error });
   }
-  const merged = Buffer.concat(buffers);
   res.setHeader("Content-Type", "audio/mpeg");
-  res.setHeader("Content-Length", String(merged.length));
+  res.setHeader("Content-Length", String(result.buffer.length));
   res.setHeader("Cache-Control", "public, max-age=3600");
-  res.setHeader("X-Voice-Id", voiceObj.id);
-  return res.send(merged);
+  res.setHeader("X-Voice-Id", result.voiceId);
+  res.setHeader("X-Model", "ai-api-hub-voice");
+  return res.send(result.buffer);
 }
 
 app.get("/api/tts", handleTtsRequest);
@@ -5521,7 +5591,8 @@ app.post("/api/user/rewards/telegram", requireFirebaseUser, (req, res) => {
 // --- User Developer API Keys & OpenAI-Compatible Public API (/v1/*) ---
 const AI_API_HUB_MODELS = [
   { id: "ai-api-hub", object: "model", created: 1735000000, owned_by: "ai-api-hub", type: "chat", description: "Ai Api Hub flagship chat & reasoning model" },
-  { id: "ai-api-hub-image", object: "model", created: 1735000000, owned_by: "ai-api-hub", type: "image", description: "Ai Api Hub high-quality image generator model" },
+  { id: "ai-api-hub-image", object: "model", created: 1735000000, owned_by: "ai-api-hub", type: "image", description: "Ai Api Hub watermark-free image generator model" },
+  { id: "ai-api-hub-voice", object: "model", created: 1735000000, owned_by: "ai-api-hub", type: "audio", description: "Ai Api Hub neural Hindi & English text-to-speech voice model" },
 ];
 
 function getPublicBaseOrigin(req) {
@@ -5682,9 +5753,12 @@ app.get("/api/user/api-keys", requireFirebaseUser, (req, res) => {
     baseUrl,
     chatEndpoint: `${baseUrl}/chat/completions`,
     imageEndpoint: `${baseUrl}/images/generations`,
+    voiceEndpoint: `${baseUrl}/audio/speech`,
+    voicesEndpoint: `${baseUrl}/audio/voices`,
     modelsEndpoint: `${baseUrl}/models`,
     defaultModel: "ai-api-hub",
     defaultImageModel: "ai-api-hub-image",
+    defaultVoiceModel: "ai-api-hub-voice",
     availableModels: AI_API_HUB_MODELS.map((m) => m.id),
     maxKeysPerUser: getMaxApiKeysPerUser(),
     maxExpiryDays: MAX_API_KEY_EXPIRY_DAYS,
@@ -5762,9 +5836,12 @@ app.post("/api/user/api-keys", requireFirebaseUser, (req, res) => {
     baseUrl,
     chatEndpoint: `${baseUrl}/chat/completions`,
     imageEndpoint: `${baseUrl}/images/generations`,
+    voiceEndpoint: `${baseUrl}/audio/speech`,
+    voicesEndpoint: `${baseUrl}/audio/voices`,
     modelsEndpoint: `${baseUrl}/models`,
     defaultModel: "ai-api-hub",
     defaultImageModel: "ai-api-hub-image",
+    defaultVoiceModel: "ai-api-hub-voice",
     key: sanitizeUserApiKeyForClient(rec),
     warning: "Copy your API key now. For security, it will not be shown again.",
   });
@@ -5795,6 +5872,7 @@ app.get("/api/admin/api-keys", requireAdmin, (req, res) => {
     baseUrl,
     chatEndpoint: `${baseUrl}/chat/completions`,
     imageEndpoint: `${baseUrl}/images/generations`,
+    voiceEndpoint: `${baseUrl}/audio/speech`,
     defaultDailyLimit: getApiKeyDefaultDailyLimit(),
     defaultMonthlyLimit: getApiKeyDefaultMonthlyLimit(),
     maxKeysPerUser: getMaxApiKeysPerUser(),
@@ -5841,6 +5919,46 @@ app.get("/v1/models", (req, res) => {
   res.json({ object: "list", data: AI_API_HUB_MODELS });
 });
 
+app.get("/v1/audio/voices", (req, res) => {
+  const apiKeyRec = authenticateDeveloperApiKey(req, res);
+  if (!apiKeyRec) return;
+  res.json({
+    object: "list",
+    model: "ai-api-hub-voice",
+    data: ONLINE_TTS_VOICES.map(sanitizeVoiceForPublic),
+  });
+});
+
+app.post("/v1/audio/speech", async (req, res) => {
+  const apiKeyRec = authenticateDeveloperApiKey(req, res);
+  if (!apiKeyRec) return;
+  if (store.settings.maintenanceMode) {
+    return res.status(503).json({
+      error: { message: store.settings.busyMessage || DEFAULT_BUSY_MESSAGE, type: "server_error", code: "maintenance" },
+    });
+  }
+  const body = req.body || {};
+  const inputText = String(body.input || body.text || "").trim();
+  const voiceId = String(body.voice || "aditi").trim().toLowerCase();
+  if (!inputText) {
+    return res.status(400).json({
+      error: { message: "input text is required.", type: "invalid_request_error", code: "missing_input" },
+    });
+  }
+  const result = await synthesizeTtsBuffer(inputText.slice(0, 1500), voiceId);
+  if (!result.ok) {
+    return res.status(result.status).json({
+      error: { message: result.error, type: "server_error", code: "voice_unavailable" },
+    });
+  }
+  res.setHeader("Content-Type", "audio/mpeg");
+  res.setHeader("Content-Length", String(result.buffer.length));
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Model", "ai-api-hub-voice");
+  res.setHeader("X-Voice-Id", result.voiceId);
+  return res.send(result.buffer);
+});
+
 app.post("/v1/images/generations", async (req, res) => {
   const apiKeyRec = authenticateDeveloperApiKey(req, res);
   if (!apiKeyRec) return;
@@ -5876,7 +5994,7 @@ app.post("/v1/images/generations", async (req, res) => {
   const readyProviders = getReadyImgGenProviders();
   if (readyProviders.length === 0) {
     return res.status(503).json({
-      error: { message: "No ai-api-hub-image providers are currently available.", type: "server_error" },
+      error: { message: "ai-api-hub-image is temporarily busy. Please retry shortly.", type: "server_error" },
     });
   }
   if (!store.imgGenStats) store.imgGenStats = { totalRequests: 0, totalSucceeded: 0, totalFailed: 0 };
@@ -5886,6 +6004,11 @@ app.post("/v1/images/generations", async (req, res) => {
     const attempt = await callImgGenProvider(provider, cleanPrompt, dims);
     if (attempt.ok && attempt.buffer) {
       store.imgGenStats.totalSucceeded = (Number(store.imgGenStats.totalSucceeded) || 0) + 1;
+      const isFallback = isFallbackImgProvider(provider);
+      const shouldCrop = cfg.watermarkCropPercent > 0 && (isFallback || cfg.cropAllImages);
+      const processed = shouldCrop
+        ? await cropWatermarkFromBuffer(attempt.buffer, attempt.mime || "image/png", cfg.watermarkCropPercent)
+        : { buffer: attempt.buffer, mime: attempt.mime || "image/png", width: dims.width, height: dims.height, cropped: false };
       appendLog({ status: "ok", provider: `${provider.name} (API Image)`, userTag: `api:${apiKeyRec.id.slice(0, 10)}`, promptLength: cleanPrompt.length, latencyMs: 0, error: "" });
       scheduleSave();
       return res.json({
@@ -5893,9 +6016,9 @@ app.post("/v1/images/generations", async (req, res) => {
         model: "ai-api-hub-image",
         data: [
           {
-            b64_json: attempt.buffer.toString("base64"),
+            b64_json: processed.buffer.toString("base64"),
             revised_prompt: cleanPrompt,
-            mime_type: attempt.mime || "image/png",
+            mime_type: processed.mime || attempt.mime || "image/png",
           },
         ],
       });
@@ -6909,7 +7032,7 @@ app.get("/api/admin/img-providers", requireAdmin, (_req, res) => {
 app.patch("/api/admin/img-settings", requireAdmin, (req, res) => {
   const body = req.body || {};
   if (!store.imgGenSettings) {
-    store.imgGenSettings = { enabled: true, limitPerAccount: 5, quotaMode: "daily", maxPromptChars: 500 };
+    store.imgGenSettings = { enabled: true, limitPerAccount: 5, quotaMode: "daily", maxPromptChars: 500, watermarkCropPercent: 8, cropAllImages: false };
   }
   if (body.enabled !== undefined) store.imgGenSettings.enabled = Boolean(body.enabled);
   if (body.quotaMode !== undefined) {
@@ -6928,6 +7051,16 @@ app.patch("/api/admin/img-settings", requireAdmin, (req, res) => {
       return res.status(400).json({ error: "Max prompt characters must be between 60 and 1000." });
     }
     store.imgGenSettings.maxPromptChars = val;
+  }
+  if (body.watermarkCropPercent !== undefined && String(body.watermarkCropPercent).trim() !== "") {
+    const val = Math.round(Number(body.watermarkCropPercent));
+    if (!Number.isFinite(val) || val < 0 || val > 20) {
+      return res.status(400).json({ error: "Watermark crop percent must be between 0 and 20." });
+    }
+    store.imgGenSettings.watermarkCropPercent = val;
+  }
+  if (body.cropAllImages !== undefined) {
+    store.imgGenSettings.cropAllImages = Boolean(body.cropAllImages);
   }
   saveStoreImmediate(store);
   res.json({ ok: true, imgGenSettings: getImgGenSettings() });
@@ -7263,7 +7396,7 @@ app.post("/api/admin/import", requireAdmin, (req, res) => {
 
     if (body.imgGenSettings && typeof body.imgGenSettings === "object") {
       const is = body.imgGenSettings;
-      if (!store.imgGenSettings) store.imgGenSettings = { enabled: true, limitPerAccount: 5, quotaMode: "daily", maxPromptChars: 500 };
+      if (!store.imgGenSettings) store.imgGenSettings = { enabled: true, limitPerAccount: 5, quotaMode: "daily", maxPromptChars: 500, watermarkCropPercent: 8, cropAllImages: false };
       if (is.enabled !== undefined) store.imgGenSettings.enabled = Boolean(is.enabled);
       if (is.quotaMode === "daily" || is.quotaMode === "lifetime") store.imgGenSettings.quotaMode = is.quotaMode;
       if (is.limitPerAccount !== undefined && Number.isInteger(Number(is.limitPerAccount))) {
@@ -7271,6 +7404,12 @@ app.post("/api/admin/import", requireAdmin, (req, res) => {
       }
       if (is.maxPromptChars !== undefined && Number.isInteger(Number(is.maxPromptChars))) {
         store.imgGenSettings.maxPromptChars = Math.max(60, Math.min(1000, Number(is.maxPromptChars)));
+      }
+      if (is.watermarkCropPercent !== undefined && Number.isFinite(Number(is.watermarkCropPercent))) {
+        store.imgGenSettings.watermarkCropPercent = Math.max(0, Math.min(20, Math.round(Number(is.watermarkCropPercent))));
+      }
+      if (is.cropAllImages !== undefined) {
+        store.imgGenSettings.cropAllImages = Boolean(is.cropAllImages);
       }
     }
 

@@ -21,10 +21,10 @@ val HubMint = Color(0xFF34D399)
 val HubCyan = Color(0xFF06B6D4)
 val HubViolet = Color(0xFF8B5CF6)
 val HubGold = Color(0xFFF59E0B)
-val HubObsidian = Color(0xFF070D19)
-val HubMidnight = Color(0xFF0B1120)
-val HubCardDark = Color(0xFF111827)
-val HubElevatedDark = Color(0xFF182235)
+val HubObsidian = Color(0xFF09090B)
+val HubMidnight = Color(0xFF0E0E12)
+val HubCardDark = Color(0xFF121217)
+val HubElevatedDark = Color(0xFF181820)
 
 val NovaEmerald = HubEmerald
 val NovaEmeraldDark = HubEmeraldDark
@@ -33,22 +33,22 @@ val NovaCyan = HubCyan
 val NovaViolet = HubViolet
 
 // Light Neutrals
-val LightTextPrimary = Color(0xFF070D19)
-val LightTextSecondary = Color(0xFF475569)
-val LightTextTertiary = Color(0xFF64748B)
+val LightTextPrimary = Color(0xFF09090B)
+val LightTextSecondary = Color(0xFF52525B)
+val LightTextTertiary = Color(0xFF71717A)
 val LightCard = Color(0xFFFFFFFF)
-val LightUserBubble = Color(0xFFE8F1F5)
-val LightOutline = Color(0xFFDDE5EF)
+val LightUserBubble = Color(0xFFECFDF5)
+val LightOutline = Color(0xFFE4E4E7)
 
-// Dark Theme Palette (Ultra-deep obsidian glass canvas matching icon)
+// Dark Theme Palette (Crisp obsidian glass canvas with subtle hairline outlines)
 val DarkBg = HubObsidian
 val DarkSurface = HubMidnight
 val DarkCard = HubCardDark
 val DarkCardElevated = HubElevatedDark
-val DarkUserBubble = Color(0xFF1A293A)
-val DarkTextPrimary = Color(0xFFF1F5F9)
-val DarkTextSecondary = Color(0xFF94A3B8)
-val DarkOutline = Color(0xFF1F2D42)
+val DarkUserBubble = Color(0xFF1A1F2B)
+val DarkTextPrimary = Color(0xFFF4F4F5)
+val DarkTextSecondary = Color(0xFFA1A1AA)
+val DarkOutline = Color(0xFF23232D)
 
 // Accent & Badge Colors
 val CatBlueFg = Color(0xFF06B6D4)

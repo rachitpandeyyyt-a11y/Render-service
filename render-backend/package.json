@@ -1,20 +1,21 @@
 {
   "name": "ai-api-hub-backend",
-  "version": "2.0.0",
+  "version": "2.2.0",
   "private": true,
-  "description": "Ai Api Hub backend: ai-api-hub chat, ai-api-hub-image generator, OpenAI-compatible API keys (max 2y expiry, monthly limits, daily stats), online neural TTS, free unlimited offers, redeem codes, referrals & Telegram rewards",
+  "description": "Ai Api Hub backend: ai-api-hub chat, ai-api-hub-image generator with auto watermark cropper, ai-api-hub-voice neural TTS, OpenAI-compatible API keys, rewards & hosted web portal",
   "main": "server.js",
   "engines": {
     "node": ">=20.0.0"
   },
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check public/admin.js"
+    "check": "node --check server.js && node --check public/admin.js && node --check public/portal.js && node --check public/download.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
-    "helmet": "^8.0.0"
+    "helmet": "^8.0.0",
+    "jimp": "^0.22.12"
   }
 }

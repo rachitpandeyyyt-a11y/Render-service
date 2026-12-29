@@ -8,6 +8,7 @@
   let activeSnippet = "curl-chat";
   let pendingKeyPayload = null;
   let toastTimer = null;
+  let activeVoiceUrl = null;
 
   function escapeHtml(str) {
     return String(str ?? "")
@@ -52,6 +53,7 @@
     const snippets = {
       "curl-chat": `curl ${base}/chat/completions \\\n  -H "Authorization: Bearer YOUR_AAH_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "model": "ai-api-hub",\n    "messages": [{"role": "user", "content": "Hello Ai Api Hub!"}]\n  }'`,
       "curl-img": `curl ${base}/images/generations \\\n  -H "Authorization: Bearer YOUR_AAH_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "model": "ai-api-hub-image",\n    "prompt": "futuristic neon city at sunset, ultra detailed",\n    "size": "1024x1024"\n  }'`,
+      "curl-voice": `curl ${base}/audio/speech \\\n  -H "Authorization: Bearer YOUR_AAH_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "model": "ai-api-hub-voice",\n    "voice": "aditi",\n    "input": "Namaste! Welcome to Ai Api Hub."\n  }' \\\n  --output speech.mp3`,
       python: `from openai import OpenAI\n\nclient = OpenAI(\n    api_key="YOUR_AAH_KEY",\n    base_url="${base}"\n)\n\nreply = client.chat.completions.create(\n    model="ai-api-hub",\n    messages=[{"role": "user", "content": "Write a haiku about coding"}]\n)\nprint(reply.choices[0].message.content)`,
       node: `const res = await fetch("${base}/chat/completions", {\n  method: "POST",\n  headers: {\n    "Authorization": "Bearer YOUR_AAH_KEY",\n    "Content-Type": "application/json"\n  },\n  body: JSON.stringify({\n    model: "ai-api-hub",\n    messages: [{ role: "user", content: "Explain APIs in 2 lines" }]\n  })\n});\nconst data = await res.json();\nconsole.log(data.choices[0].message.content);`,
     };
@@ -69,14 +71,13 @@
       const resp = await fetch("/health", { cache: "no-store" });
       const ms = Math.max(1, Math.round(performance.now() - t0));
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const data = await resp.json();
       pill.classList.remove("offline");
       text.textContent = `Online • ${ms}ms`;
       if (stat) stat.textContent = `${ms} ms`;
-      if (sub) sub.textContent = data.enabledProviders ? `${data.enabledProviders} chat routes live` : "Server healthy";
+      if (sub) sub.textContent = "All systems operational";
     } catch {
       pill.classList.add("offline");
-      text.textContent = "Server Offline";
+      text.textContent = "Offline";
       if (stat) stat.textContent = "Offline";
       if (sub) sub.textContent = "Tap pill to retry";
     }
@@ -91,9 +92,13 @@
     $("epBaseUrl").textContent = base;
     $("epChatUrl").textContent = webConfig.chatEndpoint || `${base}/chat/completions`;
     $("epImageUrl").textContent = webConfig.imageEndpoint || `${base}/images/generations`;
-    $("statChatProviders").textContent = webConfig.enabledChatProviders ?? 0;
-    $("statImgProviders").textContent = webConfig.enabledImgProviders ?? 0;
-    $("statVersion").textContent = `v${webConfig.appVersion || "2.1.0"}`;
+    if ($("epVoiceUrl")) {
+      $("epVoiceUrl").textContent = webConfig.voiceEndpoint || `${base}/audio/speech`;
+    }
+    const modelCount = Array.isArray(webConfig.models) ? webConfig.models.length : 3;
+    if ($("statModels")) $("statModels").textContent = String(modelCount);
+    if ($("statVoices")) $("statVoices").textContent = String(webConfig.onlineVoicesCount ?? 8);
+    if ($("statVersion")) $("statVersion").textContent = `v${webConfig.appVersion || "2.2.0"}`;
 
     const supportUrl = webConfig.supportBotUrl || "https://t.me/STHelpDeskBot";
     ["navSupportLink", "heroSupportLink", "cardSupportLink", "footerSupport"].forEach((id) => {
@@ -113,12 +118,50 @@
 
     const offerEl = $("offerBannerText");
     if (webConfig.offerActive) {
-      offerEl.textContent = `${webConfig.offerLabel || "Free Unlimited Offer"} — ACTIVE NOW`;
+      offerEl.textContent = `${webConfig.offerLabel || "Free Unlimited Offer"} — Active Now`;
     } else {
-      offerEl.textContent = "Developer API Platform • Chat & Watermark-Free Image Models";
+      offerEl.textContent = "Chat, Watermark-Free Images & Neural Voice API";
     }
 
     renderSnippet();
+  }
+
+  async function previewVoice() {
+    const btn = $("voicePreviewBtn");
+    const select = $("voicePreviewSelect");
+    const input = $("voicePreviewInput");
+    const audio = $("voicePreviewAudio");
+    const text = (input?.value || "").trim();
+    const voice = select?.value || "aditi";
+    if (!text) {
+      showToast("Enter some text to preview.", true);
+      return;
+    }
+    btn.disabled = true;
+    const prevLabel = btn.textContent;
+    btn.textContent = "Generating…";
+    try {
+      const resp = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ voice, text: text.slice(0, 200) }),
+      });
+      if (!resp.ok) {
+        const errData = await resp.json().catch(() => ({}));
+        throw new Error(errData.error || "Voice preview unavailable.");
+      }
+      const blob = await resp.blob();
+      if (activeVoiceUrl) URL.revokeObjectURL(activeVoiceUrl);
+      activeVoiceUrl = URL.createObjectURL(blob);
+      audio.src = activeVoiceUrl;
+      await audio.play();
+      showToast("Playing voice sample…");
+    } catch (err) {
+      showToast(err.message || "Could not play voice preview.", true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = prevLabel;
+    }
   }
 
   async function apiFetch(url, options = {}) {
@@ -172,13 +215,13 @@
       const gBtn = $("claimTgGroupBtn");
       const cBtn = $("claimTgChannelBtn");
       gBtn.disabled = Boolean(rewardsData.claimedTelegramGroup);
-      gBtn.textContent = rewardsData.claimedTelegramGroup ? "Claimed ✓" : "Claim";
+      gBtn.textContent = rewardsData.claimedTelegramGroup ? "Claimed" : "Claim";
       cBtn.disabled = Boolean(rewardsData.claimedTelegramChannel);
-      cBtn.textContent = rewardsData.claimedTelegramChannel ? "Claimed ✓" : "Claim";
+      cBtn.textContent = rewardsData.claimedTelegramChannel ? "Claimed" : "Claim";
 
       const tbody = $("keysTbody");
       if (list.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="7" class="muted">No API keys yet. Create your first key above!</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" style="color:var(--faint);">No API keys yet. Create your first key above.</td></tr>`;
       } else {
         tbody.innerHTML = list
           .map((k) => {
@@ -245,7 +288,7 @@
     const cfg = webConfig && webConfig.firebase;
     if (!cfg || !cfg.apiKey || !window.firebase) {
       $("authNotice").textContent =
-        "Set FIREBASE_WEB_API_KEY in Render Environment Variables to enable Google Sign-In on this website.";
+        "Web Google Sign-In is temporarily paused while server configuration is being finalized.";
       $("authNotice").classList.remove("hidden");
       $("navSignInBtn").disabled = true;
       $("heroSignInBtn").disabled = true;
@@ -275,7 +318,7 @@
         const code = err && err.code ? String(err.code) : "";
         if (code === "auth/unauthorized-domain") {
           $("authNotice").textContent =
-            `Add "${window.location.hostname}" in Firebase Console → Authentication → Settings → Authorized domains to enable web Google Sign-In.`;
+            `Domain "${window.location.hostname}" is not yet authorized for Google Sign-In.`;
           $("authNotice").classList.remove("hidden");
         } else if (code !== "auth/popup-closed-by-user") {
           showToast(err.message || "Google Sign-In failed.", true);
@@ -294,6 +337,7 @@
   function wireEvents() {
     $("liveStatusBtn").addEventListener("click", pingServer);
     $("refreshDashBtn").addEventListener("click", refreshDashboard);
+    $("voicePreviewBtn")?.addEventListener("click", previewVoice);
 
     document.querySelectorAll(".copy-btn").forEach((btn) => {
       btn.addEventListener("click", () => {

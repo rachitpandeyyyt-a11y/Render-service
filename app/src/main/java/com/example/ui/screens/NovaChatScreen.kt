@@ -746,7 +746,7 @@ private fun HubModelSwitcher(
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            HubModel.entries.forEach { model ->
+            listOf(HubModel.CHAT, HubModel.IMAGE).forEach { model ->
                 val selected = model == selectedModel
                 val accent = if (model == HubModel.CHAT) HubEmerald else HubViolet
                 Surface(

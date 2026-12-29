@@ -1,7 +1,10 @@
 package com.example.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.util.Base64
+import java.io.ByteArrayOutputStream
 import com.example.BuildConfig
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -161,22 +164,59 @@ class RewardsRepository(private val appContext: Context) {
                 }
                 val b64 = json.optString("imageBase64", "")
                 if (b64.isBlank()) throw IllegalStateException("Server returned an empty image.")
-                val bytes = Base64.decode(b64, Base64.DEFAULT)
+                val rawBytes = Base64.decode(b64, Base64.DEFAULT)
                 val mime = json.optString("mime", "image/png").ifBlank { "image/png" }
+                val isFallback = json.optBoolean("isFallback", false)
+                val serverCropped = json.optBoolean("watermarkCropped", false)
+                val (finalBytes, finalW, finalH) = if (isFallback && !serverCropped) {
+                    cropBottomWatermark(rawBytes, mime, cropPercent = 8)
+                } else {
+                    Triple(rawBytes, json.optInt("width", 1024), json.optInt("height", 1024))
+                }
                 val ext = if (mime.contains("jpeg") || mime.contains("jpg")) "jpg" else "png"
                 val imgDir = File(appContext.filesDir, "hub_images").apply { mkdirs() }
                 val outFile = File(imgDir, "img_${System.currentTimeMillis()}.$ext")
-                outFile.writeBytes(bytes)
+                outFile.writeBytes(finalBytes)
                 ImageGenResult(
                     localFilePath = outFile.absolutePath,
                     mime = mime,
                     aspectRatio = json.optString("aspectRatio", aspectRatio),
-                    width = json.optInt("width", 1024),
-                    height = json.optInt("height", 1024),
+                    width = finalW,
+                    height = finalH,
                     warningMessage = json.optString("warningMessage", "")
                 )
             }
         }
+    }
+
+    private fun cropBottomWatermark(
+        rawBytes: ByteArray,
+        mime: String,
+        cropPercent: Int = 8
+    ): Triple<ByteArray, Int, Int> {
+        return runCatching {
+            val bmp = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
+                ?: return Triple(rawBytes, 1024, 1024)
+            val w = bmp.width
+            val h = bmp.height
+            val trimPx = (h * cropPercent) / 100
+            if (w < 64 || h < 64 || trimPx < 8 || h - trimPx < 64) {
+                bmp.recycle()
+                return Triple(rawBytes, w, h)
+            }
+            val newH = h - trimPx
+            val cropped = Bitmap.createBitmap(bmp, 0, 0, w, newH)
+            if (cropped !== bmp) bmp.recycle()
+            val out = ByteArrayOutputStream()
+            val fmt = if (mime.contains("jpeg") || mime.contains("jpg")) {
+                Bitmap.CompressFormat.JPEG
+            } else {
+                Bitmap.CompressFormat.PNG
+            }
+            cropped.compress(fmt, 92, out)
+            cropped.recycle()
+            Triple(out.toByteArray(), w, newH)
+        }.getOrElse { Triple(rawBytes, 1024, 1024) }
     }
 
     private fun parseSummary(obj: JSONObject): RewardsSummary {

@@ -596,6 +596,14 @@
               <label for="imgMaxPromptInput">Max Prompt Chars</label>
               <input id="imgMaxPromptInput" type="number" min="60" max="1000" value="500" />
             </div>
+            <div class="field">
+              <label for="imgCropPctInput">Watermark Auto-Crop % (0–20)</label>
+              <input id="imgCropPctInput" type="number" min="0" max="20" value="8" />
+            </div>
+          </div>
+          <div class="checkbox-row" style="margin-top:4px;">
+            <input id="imgCropAllInput" type="checkbox" />
+            <label for="imgCropAllInput" style="color: var(--text); font-size: 13px;">Crop bottom edge on ALL generated images (when unchecked, only fallback images are cropped)</label>
           </div>
           <button type="submit" class="btn btn-primary btn-sm">Save Image Settings</button>
         </form>

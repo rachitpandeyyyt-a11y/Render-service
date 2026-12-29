@@ -232,38 +232,43 @@ private fun HubTwoTabBar(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 6.dp,
-        shadowElevation = 8.dp,
+        tonalElevation = 2.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            HubTabItem(
-                selected = selectedTab == 0,
-                icon = AppIcons.ChatBubble,
-                label = "Chat & Image",
-                accent = HubEmerald,
-                onClick = onSelectChat,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("bottom_tab_chat")
+        Column(modifier = Modifier.fillMaxWidth()) {
+            androidx.compose.material3.HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
             )
-            HubTabItem(
-                selected = selectedTab == 1,
-                icon = AppIcons.Key,
-                label = if (apiTodayRequests > 0) "API Keys ($apiTodayRequests)" else "API Keys",
-                accent = HubCyan,
-                onClick = onSelectApiKeys,
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .testTag("bottom_tab_api_keys")
-            )
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HubTabItem(
+                    selected = selectedTab == 0,
+                    icon = AppIcons.ChatBubble,
+                    label = "Chat",
+                    accent = HubEmerald,
+                    onClick = onSelectChat,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("bottom_tab_chat")
+                )
+                HubTabItem(
+                    selected = selectedTab == 1,
+                    icon = AppIcons.Key,
+                    label = if (apiTodayRequests > 0) "API Keys · $apiTodayRequests" else "API Keys",
+                    accent = HubCyan,
+                    onClick = onSelectApiKeys,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("bottom_tab_api_keys")
+                )
+            }
         }
     }
 }
@@ -279,15 +284,17 @@ private fun HubTabItem(
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (selected) accent.copy(alpha = 0.16f) else Color.Transparent,
-        border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.45f)) else null,
+        color = if (selected) accent.copy(alpha = 0.14f) else Color.Transparent,
+        border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.42f)) else null,
         onClick = onClick,
         modifier = modifier.height(48.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally)
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
         ) {
             Icon(
                 imageVector = icon,
@@ -298,7 +305,7 @@ private fun HubTabItem(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                 ),
                 color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1

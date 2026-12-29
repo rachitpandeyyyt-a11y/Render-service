@@ -34,9 +34,11 @@ data class DeveloperApiDashboard(
     val baseUrl: String,
     val chatEndpoint: String,
     val imageEndpoint: String,
+    val voiceEndpoint: String,
     val modelsEndpoint: String,
     val defaultModel: String,
     val defaultImageModel: String,
+    val defaultVoiceModel: String,
     val availableModels: List<String>,
     val maxKeysPerUser: Int,
     val maxExpiryDays: Int,
@@ -55,8 +57,10 @@ data class CreatedApiKeyResult(
     val baseUrl: String,
     val chatEndpoint: String,
     val imageEndpoint: String,
+    val voiceEndpoint: String,
     val defaultModel: String,
     val defaultImageModel: String,
+    val defaultVoiceModel: String,
     val warning: String,
     val key: DeveloperApiKeyItem
 )
@@ -92,7 +96,7 @@ class DeveloperApiRepository {
                 if (!res.isSuccessful) {
                     val err = json?.optString("error").orEmpty()
                         .ifBlank {
-                            if (res.code == 404) "Redeploy your updated Render backend to enable Ai Api Hub keys."
+                            if (res.code == 404) "Server update in progress. Please try again shortly."
                             else "Failed to load API keys (HTTP ${res.code})."
                         }
                     throw IllegalStateException(err)
@@ -109,6 +113,7 @@ class DeveloperApiRepository {
                     if (isEmpty()) {
                         add(HubModel.CHAT.id)
                         add(HubModel.IMAGE.id)
+                        add(HubModel.VOICE.id)
                     }
                 }
                 val keysArr = root.optJSONArray("keys")
@@ -127,9 +132,11 @@ class DeveloperApiRepository {
                     baseUrl = baseUrl,
                     chatEndpoint = root.optString("chatEndpoint", "$baseUrl/chat/completions").ifBlank { "$baseUrl/chat/completions" },
                     imageEndpoint = root.optString("imageEndpoint", "$baseUrl/images/generations").ifBlank { "$baseUrl/images/generations" },
+                    voiceEndpoint = root.optString("voiceEndpoint", "$baseUrl/audio/speech").ifBlank { "$baseUrl/audio/speech" },
                     modelsEndpoint = root.optString("modelsEndpoint", "$baseUrl/models").ifBlank { "$baseUrl/models" },
                     defaultModel = root.optString("defaultModel", HubModel.CHAT.id).ifBlank { HubModel.CHAT.id },
                     defaultImageModel = root.optString("defaultImageModel", HubModel.IMAGE.id).ifBlank { HubModel.IMAGE.id },
+                    defaultVoiceModel = root.optString("defaultVoiceModel", HubModel.VOICE.id).ifBlank { HubModel.VOICE.id },
                     availableModels = models,
                     maxKeysPerUser = root.optInt("maxKeysPerUser", 10),
                     maxExpiryDays = root.optInt("maxExpiryDays", 730),
@@ -169,7 +176,7 @@ class DeveloperApiRepository {
                 if (!res.isSuccessful) {
                     val err = json?.optString("error").orEmpty()
                         .ifBlank {
-                            if (res.code == 404) "Redeploy your updated Render backend to create API keys."
+                            if (res.code == 404) "Server update in progress. Please try again shortly."
                             else "Failed to create API key (HTTP ${res.code})."
                         }
                     throw IllegalStateException(err)
@@ -183,8 +190,10 @@ class DeveloperApiRepository {
                     baseUrl = baseUrl,
                     chatEndpoint = root.optString("chatEndpoint", "$baseUrl/chat/completions"),
                     imageEndpoint = root.optString("imageEndpoint", "$baseUrl/images/generations"),
+                    voiceEndpoint = root.optString("voiceEndpoint", "$baseUrl/audio/speech"),
                     defaultModel = root.optString("defaultModel", HubModel.CHAT.id),
                     defaultImageModel = root.optString("defaultImageModel", HubModel.IMAGE.id),
+                    defaultVoiceModel = root.optString("defaultVoiceModel", HubModel.VOICE.id),
                     warning = root.optString("warning", "Copy this key now. It will not be shown again."),
                     key = parseKeyItem(root.optJSONObject("key") ?: JSONObject())
                 )

@@ -3,535 +3,970 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ai Api Hub — AI Chat, Watermark-Free Images &amp; Developer APIs</title>
-  <meta name="description" content="Sign in with Google to generate Ai Api Hub API keys for ai-api-hub and ai-api-hub-image, track today's requests, claim Telegram rewards, and download the Android app." />
+  <title>Ai Api Hub — Unified AI API Platform</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <style>
     :root {
-      --bg: #07090f;
-      --bg-2: #0c101b;
-      --card: rgba(16, 22, 36, 0.78);
-      --card-solid: #101624;
-      --border: rgba(255, 255, 255, 0.09);
-      --border-strong: rgba(16, 185, 129, 0.35);
-      --text: #f3f6ff;
-      --muted: #9aa7c2;
+      --bg: #09090b;
+      --surface: #111115;
+      --surface-2: #16161c;
+      --surface-hover: #1b1b23;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
+      --text: #f4f4f5;
+      --text-secondary: #d4d4d8;
+      --muted: #a1a1aa;
+      --faint: #71717a;
+      --accent: #6366f1;
+      --accent-soft: rgba(99, 102, 241, 0.14);
+      --accent-border: rgba(99, 102, 241, 0.35);
+      --cyan: #22d3ee;
       --emerald: #10b981;
-      --cyan: #06b6d4;
-      --violet: #8b5cf6;
+      --emerald-soft: rgba(16, 185, 129, 0.12);
       --amber: #f59e0b;
-      --danger: #f43f5e;
-      --radius: 18px;
+      --danger: #ef4444;
+      --danger-soft: rgba(239, 68, 68, 0.12);
+      --radius: 14px;
+      --radius-lg: 18px;
       --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-      --sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+      --sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
     }
+
     * { box-sizing: border-box; }
-    html, body {
-      margin: 0; padding: 0;
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
       font-family: var(--sans);
-      background: var(--bg);
+      background-color: var(--bg);
       color: var(--text);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
       min-height: 100vh;
       overflow-x: hidden;
-      -webkit-font-smoothing: antialiased;
     }
-    body::before {
-      content: "";
+
+    /* Subtle architectural dot grid & ambient top glow */
+    .bg-grid {
       position: fixed;
       inset: 0;
       pointer-events: none;
-      background:
-        radial-gradient(60% 45% at 15% 0%, rgba(16, 185, 129, 0.16), transparent 60%),
-        radial-gradient(50% 40% at 88% 8%, rgba(6, 182, 212, 0.15), transparent 62%),
-        radial-gradient(55% 45% at 50% 100%, rgba(139, 92, 246, 0.14), transparent 62%);
-      z-index: 0;
+      z-index: -2;
+      background-image: radial-gradient(rgba(255, 255, 255, 0.065) 1px, transparent 1px);
+      background-size: 28px 28px;
+      mask-image: radial-gradient(ellipse 80% 55% at 50% 0%, #000 40%, transparent 100%);
+      -webkit-mask-image: radial-gradient(ellipse 80% 55% at 50% 0%, #000 40%, transparent 100%);
     }
+    .bg-glow {
+      position: fixed;
+      top: -220px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 960px;
+      height: 540px;
+      pointer-events: none;
+      z-index: -1;
+      background: radial-gradient(ellipse at center, rgba(99, 102, 241, 0.18), rgba(34, 211, 238, 0.07) 45%, transparent 72%);
+      filter: blur(28px);
+    }
+
+    .hidden { display: none !important; }
+    .container { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+    code, pre { font-family: var(--mono); }
     a { color: inherit; text-decoration: none; }
-    .container {
-      position: relative;
-      z-index: 1;
-      max-width: 1140px;
-      margin: 0 auto;
-      padding: 0 20px 64px;
-    }
+
+    /* Navbar */
     .navbar {
       position: sticky;
       top: 0;
       z-index: 50;
+      border-bottom: 1px solid var(--border);
+      background: rgba(9, 9, 11, 0.78);
       backdrop-filter: blur(18px);
       -webkit-backdrop-filter: blur(18px);
-      background: rgba(7, 9, 15, 0.78);
-      border-bottom: 1px solid var(--border);
     }
-    .navbar-inner {
-      max-width: 1140px;
-      margin: 0 auto;
-      padding: 12px 20px;
+    .nav-inner {
+      height: 64px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      flex-wrap: wrap;
     }
     .brand {
-      display: flex;
+      display: inline-flex;
       align-items: center;
       gap: 10px;
-      font-weight: 800;
-      font-size: 18px;
+      font-weight: 700;
+      font-size: 15px;
       letter-spacing: -0.02em;
+      white-space: nowrap;
     }
-    .brand-icon {
-      width: 36px; height: 36px;
-      border-radius: 11px;
-      background: linear-gradient(135deg, var(--emerald), var(--cyan), var(--violet));
-      display: grid; place-items: center;
-      font-weight: 800; font-size: 15px; color: #050811;
-      box-shadow: 0 8px 24px rgba(6, 182, 212, 0.28);
+    .brand-mark {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #6366f1 0%, #22d3ee 100%);
+      display: grid;
+      place-items: center;
+      color: #fff;
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18) inset, 0 6px 18px rgba(99, 102, 241, 0.35);
     }
     .nav-links {
       display: flex;
       align-items: center;
+      gap: 4px;
+    }
+    .nav-link {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--muted);
+      padding: 7px 11px;
+      border-radius: 8px;
+      transition: color 0.15s, background 0.15s;
+      white-space: nowrap;
+    }
+    .nav-link:hover { color: var(--text); background: rgba(255, 255, 255, 0.05); }
+    .nav-right {
+      display: flex;
+      align-items: center;
       gap: 8px;
-      flex-wrap: wrap;
     }
     .status-pill {
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      padding: 6px 12px;
+      height: 34px;
+      padding: 0 11px;
       border-radius: 999px;
-      font-size: 12px;
-      font-weight: 600;
-      background: rgba(16, 185, 129, 0.12);
-      border: 1px solid rgba(16, 185, 129, 0.35);
+      border: 1px solid rgba(16, 185, 129, 0.25);
+      background: var(--emerald-soft);
       color: #6ee7b7;
+      font-size: 12px;
+      font-weight: 500;
       cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 0.15s;
+    }
+    .status-pill:hover { border-color: rgba(16, 185, 129, 0.5); }
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
     }
     .status-pill.offline {
-      background: rgba(244, 63, 94, 0.12);
-      border-color: rgba(244, 63, 94, 0.4);
-      color: #fda4af;
+      border-color: rgba(239, 68, 68, 0.3);
+      background: var(--danger-soft);
+      color: #fca5a5;
     }
-    .dot {
-      width: 8px; height: 8px;
+    .status-pill.offline .status-dot {
+      background: var(--danger);
+      box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.2);
+    }
+    .nav-user-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 3px 4px 3px 10px;
       border-radius: 999px;
-      background: var(--emerald);
-      box-shadow: 0 0 10px var(--emerald);
+      border: 1px solid var(--border);
+      background: var(--surface);
     }
-    .status-pill.offline .dot { background: var(--danger); box-shadow: 0 0 10px var(--danger); }
+    .nav-user-avatar {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      object-fit: cover;
+    }
+    .nav-user-name {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      max-width: 110px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Buttons */
     .btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 8px;
-      border: 1px solid transparent;
-      border-radius: 12px;
-      padding: 10px 16px;
-      font-family: inherit;
-      font-size: 14px;
-      font-weight: 700;
-      cursor: pointer;
-      transition: transform 0.14s ease, opacity 0.14s ease, background 0.14s ease;
-      min-height: 44px;
-    }
-    .btn:active { transform: scale(0.98); }
-    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
-    .btn-primary {
-      background: linear-gradient(135deg, var(--emerald), var(--cyan));
-      color: #041016;
-      box-shadow: 0 10px 28px rgba(16, 185, 129, 0.25);
-    }
-    .btn-primary:hover { filter: brightness(1.06); }
-    .btn-violet {
-      background: linear-gradient(135deg, var(--violet), var(--cyan));
-      color: #ffffff;
-    }
-    .btn-ghost {
-      background: rgba(255, 255, 255, 0.05);
-      border-color: var(--border);
+      height: 40px;
+      padding: 0 16px;
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
       color: var(--text);
+      font-family: var(--sans);
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s, border-color 0.15s, transform 0.1s;
     }
-    .btn-ghost:hover { background: rgba(255, 255, 255, 0.1); }
-    .btn-danger {
-      background: rgba(244, 63, 94, 0.14);
-      border-color: rgba(244, 63, 94, 0.35);
-      color: #fda4af;
-    }
-    .btn-sm { padding: 7px 12px; font-size: 12px; min-height: 36px; border-radius: 10px; }
-    .user-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      background: rgba(255,255,255,0.06);
-      border: 1px solid var(--border);
-      padding: 5px 12px 5px 6px;
-      border-radius: 999px;
-      font-size: 13px;
+    .btn:hover:not(:disabled) { background: var(--surface-hover); border-color: rgba(255, 255, 255, 0.22); }
+    .btn:active:not(:disabled) { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary {
+      background: #f4f4f5;
+      color: #09090b;
+      border-color: #f4f4f5;
       font-weight: 600;
     }
-    .user-chip img { width: 26px; height: 26px; border-radius: 999px; object-fit: cover; }
+    .btn-primary:hover:not(:disabled) { background: #ffffff; border-color: #ffffff; }
+    .btn-accent {
+      background: var(--accent);
+      color: #fff;
+      border-color: rgba(255, 255, 255, 0.12);
+    }
+    .btn-accent:hover:not(:disabled) { background: #4f46e5; border-color: rgba(255, 255, 255, 0.2); }
+    .btn-danger {
+      background: var(--danger-soft);
+      border-color: rgba(239, 68, 68, 0.28);
+      color: #fca5a5;
+    }
+    .btn-danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.2); }
+    .btn-sm { height: 32px; padding: 0 11px; font-size: 12px; border-radius: 8px; }
+    .btn-lg { height: 46px; padding: 0 22px; font-size: 14px; border-radius: 11px; }
 
+    /* Hero */
     .hero {
-      padding: 46px 0 28px;
+      padding: 68px 0 42px;
       text-align: center;
     }
     .offer-pill {
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      padding: 7px 16px;
+      padding: 6px 14px;
       border-radius: 999px;
-      background: linear-gradient(90deg, rgba(16, 185, 129, 0.18), rgba(6, 182, 212, 0.18), rgba(139, 92, 246, 0.18));
-      border: 1px solid rgba(16, 185, 129, 0.42);
-      color: #a7f3d0;
-      font-size: 13px;
-      font-weight: 700;
-      margin-bottom: 18px;
+      border: 1px solid var(--accent-border);
+      background: var(--accent-soft);
+      color: #c7d2fe;
+      font-size: 12px;
+      font-weight: 500;
+      margin-bottom: 22px;
     }
-    h1 {
-      margin: 0 auto 14px;
+    .hero h1 {
+      margin: 0 auto;
       max-width: 780px;
-      font-size: clamp(32px, 5.2vw, 54px);
-      line-height: 1.08;
-      letter-spacing: -0.035em;
+      font-size: clamp(34px, 5.4vw, 58px);
+      line-height: 1.07;
+      letter-spacing: -0.04em;
       font-weight: 800;
-    }
-    .grad {
-      background: linear-gradient(135deg, #34d399, #22d3ee 48%, #a78bfa);
+      background: linear-gradient(180deg, #ffffff 30%, #a1a1aa 100%);
       -webkit-background-clip: text;
       background-clip: text;
       color: transparent;
     }
-    .subtitle {
-      margin: 0 auto 26px;
-      max-width: 640px;
+    .hero-sub {
+      margin: 18px auto 0;
+      max-width: 580px;
       color: var(--muted);
-      font-size: clamp(15px, 2vw, 17px);
+      font-size: clamp(15px, 1.8vw, 17px);
       line-height: 1.6;
     }
-    .hero-cta {
+    .hero-actions {
+      margin-top: 28px;
       display: flex;
       justify-content: center;
-      gap: 12px;
       flex-wrap: wrap;
+      gap: 10px;
+    }
+    .notice-box {
+      max-width: 680px;
+      margin: 20px auto 0;
+      padding: 12px 16px;
+      border-radius: 11px;
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      background: rgba(245, 158, 11, 0.1);
+      color: #fde68a;
+      font-size: 13px;
+      text-align: left;
     }
 
-    .grid { display: grid; gap: 16px; }
-    .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-    .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    @media (max-width: 900px) { .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grid-3 { grid-template-columns: 1fr; } }
-    @media (max-width: 640px) { .grid-4, .grid-2 { grid-template-columns: 1fr; } }
+    /* Section Header */
+    .section { padding: 28px 0; }
+    .section-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .section-title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+    }
+    .section-sub {
+      margin: 3px 0 0;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
 
+    /* Surface Cards */
     .card {
-      background: var(--card);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 20px;
+    }
+
+    /* Stats Strip */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    .stat-card {
+      background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 22px;
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
+      padding: 16px 18px;
     }
-    .kpi { padding: 18px 20px; }
-    .kpi-label { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
-    .kpi-value { font-size: 26px; font-weight: 800; margin-top: 6px; letter-spacing: -0.02em; }
-    .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
-
-    .section { margin-top: 28px; }
-    .section-title {
+    .stat-label {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 500;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      flex-wrap: wrap;
-      margin-bottom: 14px;
     }
-    .section-title h2 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
-    .muted { color: var(--muted); font-size: 13px; }
-    code, .mono { font-family: var(--mono); }
+    .stat-value {
+      margin-top: 8px;
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+    }
+    .stat-sub {
+      margin-top: 3px;
+      font-size: 12px;
+      color: var(--faint);
+    }
 
-    .field { display: flex; flex-direction: column; gap: 6px; }
-    .field label { font-size: 12px; font-weight: 700; color: var(--muted); }
-    input, select {
-      background: rgba(5, 8, 16, 0.85);
+    /* 3-Model Bento Grid */
+    .models-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .model-card {
+      background: var(--surface);
       border: 1px solid var(--border);
-      color: var(--text);
-      border-radius: 11px;
-      padding: 11px 13px;
-      font-family: inherit;
-      font-size: 14px;
-      outline: none;
-      width: 100%;
+      border-radius: var(--radius-lg);
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      transition: border-color 0.2s, background 0.2s;
     }
-    input:focus, select:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(6, 182, 212, 0.16); }
-
-    .endpoint-row {
+    .model-card:hover {
+      border-color: var(--border-strong);
+      background: var(--surface-2);
+    }
+    .model-top {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      background: rgba(5, 8, 16, 0.72);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 10px 14px;
-      margin-bottom: 8px;
-      flex-wrap: wrap;
     }
-    .endpoint-row code { font-size: 12.5px; color: #67e8f9; word-break: break-all; }
-
-    .table-wrap { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { padding: 11px 10px; text-align: left; border-bottom: 1px solid var(--border); }
-    th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
-    .badge {
-      display: inline-flex; align-items: center; gap: 5px;
-      padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700;
-      background: rgba(16, 185, 129, 0.14); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.3);
-    }
-    .badge.warn { background: rgba(245, 158, 11, 0.14); color: #fcd34d; border-color: rgba(245, 158, 11, 0.3); }
-    .badge.err { background: rgba(244, 63, 94, 0.14); color: #fda4af; border-color: rgba(244, 63, 94, 0.3); }
-
-    .reveal-box {
-      border: 1px solid rgba(16, 185, 129, 0.55);
-      background: rgba(16, 185, 129, 0.1);
-      border-radius: 14px;
-      padding: 16px;
-      margin-bottom: 16px;
-    }
-    .reveal-key {
-      font-family: var(--mono);
-      font-size: 13px;
-      background: #050811;
-      border: 1px solid rgba(16, 185, 129, 0.4);
-      padding: 12px;
+    .model-icon {
+      width: 38px;
+      height: 38px;
       border-radius: 10px;
-      word-break: break-all;
-      color: #6ee7b7;
-      margin: 10px 0;
+      display: grid;
+      place-items: center;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--text);
     }
-
-    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
-    .tab-btn {
-      background: rgba(255,255,255,0.05);
-      border: 1px solid var(--border);
+    .model-icon.chat { color: #a5b4fc; border-color: rgba(99, 102, 241, 0.35); background: rgba(99, 102, 241, 0.12); }
+    .model-icon.image { color: #67e8f9; border-color: rgba(34, 211, 238, 0.35); background: rgba(34, 211, 238, 0.12); }
+    .model-icon.voice { color: #6ee7b7; border-color: rgba(16, 185, 129, 0.35); background: rgba(16, 185, 129, 0.12); }
+    .model-tag {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
       color: var(--muted);
-      border-radius: 10px;
-      padding: 8px 14px;
-      font-family: inherit;
+    }
+    .model-id {
+      font-family: var(--mono);
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+      margin: 0;
+    }
+    .model-desc {
+      margin: 0;
+      color: var(--muted);
+      font-size: 13.5px;
+      line-height: 1.55;
+      flex: 1;
+    }
+    .model-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--faint);
+    }
+
+    /* Voice Tester */
+    .voice-tester {
+      margin-top: 14px;
+      padding: 16px 20px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .voice-tester select,
+    .voice-tester input {
+      height: 38px;
+      border-radius: 9px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
       font-size: 13px;
-      font-weight: 700;
+      padding: 0 12px;
+      outline: none;
+    }
+    .voice-tester input { flex: 1; min-width: 200px; }
+    .voice-tester select:focus, .voice-tester input:focus { border-color: var(--accent); }
+
+    /* Endpoints & Quickstart */
+    .split-grid {
+      display: grid;
+      grid-template-columns: 1fr 1.15fr;
+      gap: 14px;
+      align-items: stretch;
+    }
+    .ep-list { display: flex; flex-direction: column; gap: 10px; }
+    .ep-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 11px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+    .ep-meta { min-width: 0; flex: 1; }
+    .ep-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--faint); }
+    .ep-url {
+      margin-top: 3px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      display: block;
+    }
+
+    .snippet-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .tab-btn {
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--muted);
+      font-family: var(--sans);
+      font-size: 12px;
+      font-weight: 500;
       cursor: pointer;
     }
+    .tab-btn:hover { color: var(--text); border-color: var(--border-strong); }
     .tab-btn.active {
-      background: rgba(6, 182, 212, 0.16);
-      border-color: rgba(6, 182, 212, 0.5);
-      color: #67e8f9;
+      background: var(--text);
+      color: var(--bg);
+      border-color: var(--text);
+      font-weight: 600;
     }
-    pre.code-block {
-      margin: 0;
-      background: #04070e;
+    .code-wrap {
+      position: relative;
+      background: var(--bg);
       border: 1px solid var(--border);
-      border-radius: 13px;
-      padding: 16px;
+      border-radius: 11px;
+      padding: 14px 16px;
       overflow-x: auto;
-      font-family: var(--mono);
-      font-size: 12.5px;
-      line-height: 1.55;
-      color: #e2e8f0;
+      min-height: 196px;
+    }
+    .code-wrap pre {
+      margin: 0;
+      font-size: 12px;
+      line-height: 1.65;
+      color: #e4e4e7;
     }
 
-    .hidden { display: none !important; }
+    /* Feature Strip */
+    .feat-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+    }
+    .feat-card {
+      padding: 18px;
+      border-radius: var(--radius);
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+    .feat-card h3 {
+      margin: 0 0 6px;
+      font-size: 14px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .feat-card p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+
+    /* Dashboard */
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1.3fr 1fr 1fr auto;
+      gap: 10px;
+      align-items: end;
+    }
+    .field label {
+      display: block;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .field input, .field select {
+      width: 100%;
+      height: 40px;
+      padding: 0 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13.5px;
+      outline: none;
+    }
+    .field input:focus, .field select:focus { border-color: var(--accent); }
+
+    .revealed-box {
+      margin-top: 16px;
+      padding: 16px;
+      border-radius: 12px;
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      background: rgba(16, 185, 129, 0.08);
+    }
+    .revealed-key {
+      display: block;
+      margin: 8px 0 12px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: var(--bg);
+      border: 1px solid var(--border-strong);
+      color: #6ee7b7;
+      font-size: 13px;
+      word-break: break-all;
+    }
+
+    .table-wrap { overflow-x: auto; margin-top: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td {
+      padding: 12px 10px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      white-space: nowrap;
+    }
+    th { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--faint); }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--emerald-soft);
+      color: #6ee7b7;
+      border: 1px solid rgba(16, 185, 129, 0.25);
+    }
+    .badge.warn { background: rgba(245, 158, 11, 0.14); color: #fcd34d; border-color: rgba(245, 158, 11, 0.3); }
+    .badge.err { background: var(--danger-soft); color: #fca5a5; border-color: rgba(239, 68, 68, 0.3); }
+
+    .rewards-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin-top: 14px;
+    }
+    .inline-form { display: flex; gap: 8px; }
+    .inline-form input {
+      flex: 1;
+      height: 38px;
+      padding: 0 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+    }
+    .tg-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 11px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      margin-top: 10px;
+    }
+
+    /* Modal */
     .modal-backdrop {
       position: fixed;
       inset: 0;
-      z-index: 100;
-      background: rgba(4, 7, 14, 0.78);
-      backdrop-filter: blur(8px);
+      z-index: 90;
       display: grid;
       place-items: center;
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(8px);
       padding: 20px;
     }
-    .modal {
+    .modal-card {
       width: 100%;
-      max-width: 460px;
-      background: var(--card-solid);
-      border: 1px solid var(--border);
-      border-radius: 20px;
+      max-width: 440px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-lg);
       padding: 24px;
-      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
     }
+    .modal-card h3 { margin: 0 0 6px; font-size: 18px; letter-spacing: -0.02em; }
+    .kv-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .kv-row span:first-child { color: var(--muted); }
+    .kv-row span:last-child { font-weight: 600; }
+
+    /* Toast */
     .toast {
       position: fixed;
       bottom: 22px;
-      right: 22px;
+      left: 50%;
+      transform: translateX(-50%);
       z-index: 120;
-      background: #10192c;
-      border: 1px solid rgba(16, 185, 129, 0.45);
+      padding: 10px 18px;
+      border-radius: 999px;
+      background: #18181b;
+      border: 1px solid var(--border-strong);
       color: var(--text);
-      padding: 12px 18px;
-      border-radius: 12px;
       font-size: 13px;
-      font-weight: 600;
-      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+      font-weight: 500;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
     }
-    .toast.err { border-color: rgba(244, 63, 94, 0.6); color: #fecdd3; }
+    .toast.err { border-color: rgba(239, 68, 68, 0.5); color: #fca5a5; }
+
+    /* Footer */
     footer {
-      margin-top: 48px;
-      padding-top: 24px;
+      margin-top: 56px;
       border-top: 1px solid var(--border);
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 14px;
-      flex-wrap: wrap;
+      padding: 28px 0 40px;
+      color: var(--faint);
       font-size: 13px;
-      color: var(--muted);
     }
-    .footer-links { display: flex; gap: 16px; flex-wrap: wrap; }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .footer-links { display: flex; flex-wrap: wrap; gap: 18px; }
     .footer-links a:hover { color: var(--text); }
+
+    /* Responsive */
+    @media (max-width: 960px) {
+      .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .models-grid, .feat-grid, .split-grid, .rewards-grid { grid-template-columns: 1fr; }
+      .form-grid { grid-template-columns: 1fr 1fr; }
+      .nav-links { display: none; }
+    }
+    @media (max-width: 560px) {
+      .hero { padding: 48px 0 32px; }
+      .form-grid { grid-template-columns: 1fr; }
+      .nav-user-name { display: none; }
+      .status-pill { padding: 0 9px; font-size: 11px; }
+    }
   </style>
 </head>
 <body>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-glow" aria-hidden="true"></div>
+
   <header class="navbar">
-    <div class="navbar-inner">
+    <div class="container nav-inner">
       <a class="brand" href="/">
-        <span class="brand-icon">A</span>
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+        </span>
         <span>Ai Api Hub</span>
       </a>
-      <div class="nav-links">
-        <button id="liveStatusBtn" class="status-pill" type="button" title="Click to re-ping server">
-          <span class="dot"></span>
-          <span id="liveStatusText">Checking server...</span>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a class="nav-link" href="#models">Models</a>
+        <a class="nav-link" href="#endpoints">API Docs</a>
+        <a class="nav-link" href="/download">Download APK</a>
+        <a class="nav-link" id="navSupportLink" href="https://t.me/STHelpDeskBot" target="_blank" rel="noopener">Support</a>
+      </nav>
+
+      <div class="nav-right">
+        <button id="liveStatusBtn" class="status-pill" type="button" title="Check API latency">
+          <span class="status-dot"></span>
+          <span id="liveStatusText">Online</span>
         </button>
-        <a class="btn btn-ghost btn-sm" href="/download">Download APK</a>
-        <a id="navSupportLink" class="btn btn-ghost btn-sm" href="https://t.me/STHelpDeskBot" target="_blank" rel="noopener">Support @STHelpDeskBot</a>
-        <button id="navSignInBtn" class="btn btn-primary btn-sm" type="button">Sign in with Google</button>
-        <div id="navUserWrap" class="hidden" style="display:flex;align-items:center;gap:8px;">
-          <span class="user-chip">
-            <img id="navUserAvatar" src="" alt="User" class="hidden" />
-            <span id="navUserName">User</span>
-          </span>
-          <button id="navSignOutBtn" class="btn btn-ghost btn-sm" type="button">Sign Out</button>
+        <button id="navSignInBtn" class="btn btn-primary btn-sm" type="button">Sign in</button>
+        <div id="navUserWrap" class="nav-user-wrap hidden">
+          <img id="navUserAvatar" class="nav-user-avatar hidden" alt="Avatar" />
+          <span id="navUserName" class="nav-user-name">Developer</span>
+          <button id="navSignOutBtn" class="btn btn-sm" type="button">Sign out</button>
         </div>
       </div>
     </div>
   </header>
 
   <main class="container">
+    <!-- Hero -->
     <section class="hero">
-      <div id="offerBanner" class="offer-pill">
-        <span>✨</span>
-        <span id="offerBannerText">Free Unlimited until Jan 1 — Chat &amp; Watermark-Free Images</span>
+      <div class="offer-pill">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z"/></svg>
+        <span id="offerBannerText">Chat, Watermark-Free Images &amp; Neural Voice API</span>
       </div>
-      <h1>One Unified <span class="grad">Ai Api Hub</span> for Chat &amp; Images</h1>
-      <p class="subtitle">
-        Sign in with Google directly on the web to create <code>aah-...</code> API keys for
-        <code>ai-api-hub</code> (chat) and <code>ai-api-hub-image</code> (watermark-free image generation),
-        monitor today's requests, redeem bonus tokens, and download the Android app.
+      <h1>One API Key.<br />Every AI Capability.</h1>
+      <p class="hero-sub">
+        Build faster with <strong>ai-api-hub</strong> chat, watermark-free <strong>ai-api-hub-image</strong> generation, and natural <strong>ai-api-hub-voice</strong> speech through one OpenAI-compatible endpoint.
       </p>
-      <div class="hero-cta">
-        <button id="heroSignInBtn" class="btn btn-primary" type="button">Sign in with Google &amp; Create Key</button>
-        <a class="btn btn-violet" href="/download">Download Android App</a>
-        <a id="heroSupportLink" class="btn btn-ghost" href="https://t.me/STHelpDeskBot" target="_blank" rel="noopener">Contact Support (@STHelpDeskBot)</a>
+      <div class="hero-actions">
+        <button id="heroSignInBtn" class="btn btn-primary btn-lg" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+          Continue with Google
+        </button>
+        <a class="btn btn-lg" href="/download">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Download Android App
+        </a>
+        <a class="btn btn-lg" id="heroSupportLink" href="https://t.me/STHelpDeskBot" target="_blank" rel="noopener">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          Support
+        </a>
       </div>
-      <div id="authNotice" class="muted hidden" style="margin-top:12px;color:#fcd34d;"></div>
+      <div id="authNotice" class="notice-box hidden"></div>
     </section>
 
-    <section class="grid grid-4">
-      <div class="card kpi">
-        <div class="kpi-label">Chat Model</div>
-        <div class="kpi-value mono" style="font-size:18px;color:#34d399;">ai-api-hub</div>
-        <div class="kpi-sub"><span id="statChatProviders">--</span> providers online</div>
+    <!-- Live Metrics -->
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-label">API Latency</div>
+        <div class="stat-value" id="statPing">--</div>
+        <div class="stat-sub" id="statPingSub">Checking server…</div>
       </div>
-      <div class="card kpi">
-        <div class="kpi-label">Image Model</div>
-        <div class="kpi-value mono" style="font-size:17px;color:#22d3ee;">ai-api-hub-image</div>
-        <div class="kpi-sub"><span id="statImgProviders">--</span> watermark-free ready</div>
+      <div class="stat-card">
+        <div class="stat-label">Available Models</div>
+        <div class="stat-value" id="statModels">3</div>
+        <div class="stat-sub">Chat • Image • Voice</div>
       </div>
-      <div class="card kpi">
-        <div class="kpi-label">Server Ping</div>
-        <div class="kpi-value" id="statPing">-- ms</div>
-        <div class="kpi-sub" id="statPingSub">Live health check</div>
+      <div class="stat-card">
+        <div class="stat-label">Studio Voices</div>
+        <div class="stat-value" id="statVoices">8</div>
+        <div class="stat-sub">Hindi &amp; English Neural</div>
       </div>
-      <div class="card kpi">
-        <div class="kpi-label">Android App</div>
-        <div class="kpi-value" id="statVersion">v2.1</div>
-        <div class="kpi-sub"><a href="/download" style="color:#a78bfa;font-weight:700;">Get APK at /download →</a></div>
+      <div class="stat-card">
+        <div class="stat-label">Android App</div>
+        <div class="stat-value" id="statVersion">v2.2.0</div>
+        <div class="stat-sub">Direct APK available</div>
       </div>
-    </section>
+    </div>
 
-    <!-- Signed-In Developer Dashboard -->
-    <section id="dashboardSection" class="section hidden">
-      <div class="section-title">
+    <!-- 3-Model Showcase -->
+    <section id="models" class="section">
+      <div class="section-head">
         <div>
-          <h2>Developer API Keys Dashboard</h2>
-          <div class="muted">Create OpenAI-compatible <code>aah-...</code> keys with custom expiry (max 2 years) and monthly limit.</div>
-        </div>
-        <button id="refreshDashBtn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
-      </div>
-
-      <div class="grid grid-4" style="margin-bottom:16px;">
-        <div class="card kpi">
-          <div class="kpi-label">Today's Requests</div>
-          <div class="kpi-value" id="kpiTodayReqs" style="color:#34d399;">0</div>
-          <div class="kpi-sub">Across all your keys</div>
-        </div>
-        <div class="card kpi">
-          <div class="kpi-label">This Month</div>
-          <div class="kpi-value" id="kpiMonthReqs" style="color:#22d3ee;">0</div>
-          <div class="kpi-sub">UTC calendar month</div>
-        </div>
-        <div class="card kpi">
-          <div class="kpi-label">Active Keys</div>
-          <div class="kpi-value" id="kpiActiveKeys">0</div>
-          <div class="kpi-sub">Max <span id="kpiMaxKeys">10</span> keys</div>
-        </div>
-        <div class="card kpi">
-          <div class="kpi-label">Token Wallet</div>
-          <div class="kpi-value" id="kpiTokens" style="color:#c4b5fd;">0</div>
-          <div class="kpi-sub" id="kpiOfferNote">Bonus balance</div>
+          <h2 class="section-title">Unified Models</h2>
+          <p class="section-sub">Drop-in compatible with any OpenAI SDK, cURL, Python, or Node.js app.</p>
         </div>
       </div>
+      <div class="models-grid">
+        <article class="model-card">
+          <div class="model-top">
+            <div class="model-icon chat" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+            </div>
+            <span class="model-tag">Chat</span>
+          </div>
+          <h3 class="model-id">ai-api-hub</h3>
+          <p class="model-desc">Fast, accurate everyday chat, coding, reasoning, and multilingual conversations with streaming support.</p>
+          <div class="model-meta">
+            <span>POST /v1/chat/completions</span>
+            <span>SSE</span>
+          </div>
+        </article>
 
-      <div id="revealedKeyBox" class="reveal-box hidden">
-        <div style="font-weight:800;color:#6ee7b7;">Your New API Key (shown only once!)</div>
-        <div id="revealedKeyText" class="reveal-key"></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-          <button id="copyNewKeyBtn" class="btn btn-primary btn-sm" type="button">Copy API Key</button>
-          <button id="dismissNewKeyBtn" class="btn btn-ghost btn-sm" type="button">I Saved It</button>
-          <span class="muted">Store this safely. For security it cannot be viewed again.</span>
+        <article class="model-card">
+          <div class="model-top">
+            <div class="model-icon image" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+            </div>
+            <span class="model-tag">Image</span>
+          </div>
+          <h3 class="model-id">ai-api-hub-image</h3>
+          <p class="model-desc">High-detail, watermark-free images with smart auto-crop protection in 1:1, 16:9, 9:16, 4:3, and 3:4 ratios.</p>
+          <div class="model-meta">
+            <span>POST /v1/images/generations</span>
+            <span>Clean</span>
+          </div>
+        </article>
+
+        <article class="model-card">
+          <div class="model-top">
+            <div class="model-icon voice" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+            </div>
+            <span class="model-tag">Voice</span>
+          </div>
+          <h3 class="model-id">ai-api-hub-voice</h3>
+          <p class="model-desc">Natural online Hindi, Indian English, US, and UK neural voices returned instantly as crisp MP3 audio.</p>
+          <div class="model-meta">
+            <span>POST /v1/audio/speech</span>
+            <span>MP3</span>
+          </div>
+        </article>
+      </div>
+
+      <!-- Interactive Voice Preview -->
+      <div class="voice-tester">
+        <span style="font-size:12.5px; font-weight:600; color:var(--text-secondary); white-space:nowrap;">Try Voice Live</span>
+        <select id="voicePreviewSelect" aria-label="Select voice">
+          <option value="aditi">Aditi (Hindi / Indian EN)</option>
+          <option value="raveena">Raveena (Indian English)</option>
+          <option value="hindi-hd">Aarohi HD (Hindi)</option>
+          <option value="en-in-hd">Ananya HD (Indian EN)</option>
+          <option value="joanna">Joanna (US Female)</option>
+          <option value="matthew">Matthew (US Male)</option>
+          <option value="amy">Amy (UK Female)</option>
+          <option value="brian">Brian (UK Male)</option>
+        </select>
+        <input id="voicePreviewInput" type="text" maxlength="200" value="Welcome to Ai Api Hub. Your unified API for chat, images, and neural voice." placeholder="Type text to preview voice…" />
+        <button id="voicePreviewBtn" class="btn btn-accent btn-sm" type="button">Play Preview</button>
+        <audio id="voicePreviewAudio" class="hidden"></audio>
+      </div>
+    </section>
+
+    <!-- Authenticated Developer Dashboard -->
+    <section id="dashboardSection" class="section hidden">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title">Developer Dashboard</h2>
+          <p class="section-sub">Manage your API keys, limits, usage metrics, and rewards.</p>
+        </div>
+        <button id="refreshDashBtn" class="btn btn-sm" type="button">Refresh</button>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">Requests Today</div>
+          <div class="stat-value" id="kpiTodayReqs">0</div>
+          <div class="stat-sub">Across all active keys</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Requests This Month</div>
+          <div class="stat-value" id="kpiMonthReqs">0</div>
+          <div class="stat-sub">Live monthly counter</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Active Keys</div>
+          <div class="stat-value"><span id="kpiActiveKeys">0</span><span style="font-size:15px; color:var(--faint); font-weight:500;"> / <span id="kpiMaxKeys">10</span></span></div>
+          <div class="stat-sub">Max 2 years validity</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Token Balance</div>
+          <div class="stat-value" id="kpiTokens">0</div>
+          <div class="stat-sub" id="kpiOfferNote">Standard account</div>
         </div>
       </div>
 
-      <div class="card" style="margin-bottom:16px;">
-        <h3 style="margin:0 0 14px;font-size:16px;">Create New API Key</h3>
-        <form id="createKeyForm" class="grid grid-4" style="align-items:end;">
+      <div class="card">
+        <h3 style="margin:0 0 14px; font-size:15px;">Create New API Key</h3>
+        <form id="createKeyForm" class="form-grid">
           <div class="field">
             <label for="keyLabelInput">Key Label</label>
-            <input id="keyLabelInput" type="text" maxlength="48" placeholder="My Web / Bot App" />
+            <input id="keyLabelInput" type="text" maxlength="48" placeholder="e.g. Production App" />
           </div>
           <div class="field">
-            <label for="keyExpirySelect">Expiry (Max 2 Years)</label>
+            <label for="keyExpirySelect">Validity (Max 2 Years)</label>
             <select id="keyExpirySelect">
-              <option value="7">7 Days</option>
               <option value="30">30 Days</option>
               <option value="90">90 Days</option>
-              <option value="365" selected>1 Year (365 days)</option>
-              <option value="730">2 Years (730 days max)</option>
+              <option value="180">6 Months</option>
+              <option value="365" selected>1 Year</option>
+              <option value="730">2 Years (Max)</option>
             </select>
           </div>
           <div class="field">
-            <label for="keyMonthlyInput">Monthly Request Limit (0 = Unlimited)</label>
+            <label for="keyMonthlyInput">Monthly Limit (0 = Unlimited)</label>
             <input id="keyMonthlyInput" type="number" min="0" max="1000000" value="10000" />
           </div>
-          <button class="btn btn-primary" type="submit">Create API Key</button>
+          <button class="btn btn-primary" type="submit">Create Key</button>
         </form>
+
+        <div id="revealedKeyBox" class="revealed-box hidden">
+          <div style="font-size:13px; font-weight:600; color:#6ee7b7;">Copy your API key now — it will not be shown again.</div>
+          <code id="revealedKeyText" class="revealed-key"></code>
+          <div style="display:flex; gap:8px;">
+            <button id="copyNewKeyBtn" class="btn btn-primary btn-sm" type="button">Copy Key</button>
+            <button id="dismissNewKeyBtn" class="btn btn-sm" type="button">Done</button>
+          </div>
+        </div>
       </div>
 
-      <div class="card" style="margin-bottom:16px;">
-        <h3 style="margin:0 0 12px;font-size:16px;">Your API Keys</h3>
+      <div class="card" style="margin-top:14px;">
+        <h3 style="margin:0 0 4px; font-size:15px;">Your API Keys</h3>
         <div class="table-wrap">
           <table>
             <thead>
@@ -546,145 +981,174 @@
               </tr>
             </thead>
             <tbody id="keysTbody">
-              <tr><td colspan="7" class="muted">Loading keys...</td></tr>
+              <tr><td colspan="7" style="color:var(--faint);">Loading keys…</td></tr>
             </tbody>
           </table>
         </div>
       </div>
 
-      <!-- Rewards Panel -->
-      <div class="grid grid-2">
+      <div class="rewards-grid">
         <div class="card">
-          <h3 style="margin:0 0 6px;font-size:16px;">Redeem &amp; Invite Bonus</h3>
-          <p class="muted" style="margin:0 0 12px;">Claim gift codes or share your invite code to earn bonus tokens.</p>
-          <div class="endpoint-row" style="margin-bottom:12px;">
-            <span class="muted">Your Invite Code:</span>
-            <code id="myInviteCode">------</code>
-            <button id="copyInviteBtn" class="btn btn-ghost btn-sm" type="button">Copy</button>
+          <h3 style="margin:0 0 8px; font-size:15px;">Redeem &amp; Invite</h3>
+          <div style="display:flex; align-items:center; justify-content:space-between; padding:10px 12px; border-radius:10px; background:var(--bg); border:1px solid var(--border); margin-bottom:12px;">
+            <div>
+              <div style="font-size:11px; color:var(--faint); text-transform:uppercase;">Your Invite Code</div>
+              <code id="myInviteCode" style="font-size:14px; font-weight:600; color:var(--text);">------</code>
+            </div>
+            <button id="copyInviteBtn" class="btn btn-sm" type="button">Copy</button>
           </div>
-          <form id="redeemForm" style="display:flex;gap:8px;margin-bottom:10px;">
-            <input id="redeemCodeInput" type="text" placeholder="Enter redeem code" maxlength="32" />
-            <button class="btn btn-primary btn-sm" type="submit" style="white-space:nowrap;">Redeem</button>
+          <form id="redeemForm" class="inline-form" style="margin-bottom:8px;">
+            <input id="redeemCodeInput" type="text" placeholder="Enter redeem code" />
+            <button class="btn btn-sm btn-primary" type="submit">Redeem</button>
           </form>
-          <form id="inviteForm" style="display:flex;gap:8px;">
-            <input id="inviteCodeInput" type="text" placeholder="Enter friend invite code" maxlength="24" />
-            <button class="btn btn-violet btn-sm" type="submit" style="white-space:nowrap;">Apply Invite</button>
+          <form id="inviteForm" class="inline-form">
+            <input id="inviteCodeInput" type="text" placeholder="Friend's invite code" />
+            <button class="btn btn-sm" type="submit">Apply</button>
           </form>
         </div>
 
         <div class="card">
-          <h3 style="margin:0 0 6px;font-size:16px;">Telegram Community Rewards (+300 Tokens)</h3>
-          <p class="muted" style="margin:0 0 14px;">Join our official group and channel for bonus tokens &amp; live updates.</p>
-          <div style="display:flex;flex-direction:column;gap:10px;">
-            <div class="endpoint-row" style="margin:0;">
-              <div>
-                <div style="font-weight:700;font-size:14px;">Telegram Group</div>
-                <div class="muted">+<span id="tgGroupBonus">150</span> tokens</div>
-              </div>
-              <div style="display:flex;gap:6px;">
-                <a id="tgGroupLink" class="btn btn-ghost btn-sm" href="https://t.me/+nD1tEjd_cio1NTI1" target="_blank" rel="noopener">Join</a>
-                <button id="claimTgGroupBtn" class="btn btn-primary btn-sm" type="button">Claim</button>
-              </div>
+          <h3 style="margin:0 0 4px; font-size:15px;">Community Rewards</h3>
+          <p style="margin:0 0 8px; font-size:12.5px; color:var(--muted);">Join Telegram to unlock free bonus tokens.</p>
+          <div class="tg-row">
+            <div>
+              <div style="font-size:13.5px; font-weight:600;">Telegram Group</div>
+              <div style="font-size:12px; color:var(--muted);">+<span id="tgGroupBonus">150</span> tokens</div>
             </div>
-            <div class="endpoint-row" style="margin:0;">
-              <div>
-                <div style="font-weight:700;font-size:14px;">Telegram Channel</div>
-                <div class="muted">+<span id="tgChannelBonus">150</span> tokens</div>
-              </div>
-              <div style="display:flex;gap:6px;">
-                <a id="tgChannelLink" class="btn btn-ghost btn-sm" href="https://t.me/AIAPIHUB_Official" target="_blank" rel="noopener">Join</a>
-                <button id="claimTgChannelBtn" class="btn btn-primary btn-sm" type="button">Claim</button>
-              </div>
+            <div style="display:flex; gap:6px;">
+              <a id="tgGroupLink" class="btn btn-sm" href="https://t.me/+nD1tEjd_cio1NTI1" target="_blank" rel="noopener">Join</a>
+              <button id="claimTgGroupBtn" class="btn btn-sm btn-primary" type="button">Claim</button>
+            </div>
+          </div>
+          <div class="tg-row">
+            <div>
+              <div style="font-size:13.5px; font-weight:600;">Telegram Channel</div>
+              <div style="font-size:12px; color:var(--muted);">+<span id="tgChannelBonus">150</span> tokens</div>
+            </div>
+            <div style="display:flex; gap:6px;">
+              <a id="tgChannelLink" class="btn btn-sm" href="https://t.me/AIAPIHUB_Official" target="_blank" rel="noopener">Join</a>
+              <button id="claimTgChannelBtn" class="btn btn-sm btn-primary" type="button">Claim</button>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Endpoints & Code Examples -->
-    <section class="section">
-      <div class="section-title">
+    <!-- Endpoints & Quickstart -->
+    <section id="endpoints" class="section">
+      <div class="section-head">
         <div>
-          <h2>API Endpoints &amp; Quickstart</h2>
-          <div class="muted">Drop-in OpenAI-compatible REST endpoints for any language or app.</div>
+          <h2 class="section-title">Endpoints &amp; Quickstart</h2>
+          <p class="section-sub">Copy your base URL and integrate in under 60 seconds.</p>
         </div>
       </div>
-      <div class="card">
-        <div class="endpoint-row">
-          <span class="muted">Base URL</span>
-          <code id="epBaseUrl">https://render-service-dzbh.onrender.com/v1</code>
-          <button class="btn btn-ghost btn-sm copy-btn" data-target="epBaseUrl" type="button">Copy</button>
-        </div>
-        <div class="endpoint-row">
-          <span class="muted">Chat Endpoint</span>
-          <code id="epChatUrl">https://render-service-dzbh.onrender.com/v1/chat/completions</code>
-          <button class="btn btn-ghost btn-sm copy-btn" data-target="epChatUrl" type="button">Copy</button>
-        </div>
-        <div class="endpoint-row" style="margin-bottom:16px;">
-          <span class="muted">Image Endpoint</span>
-          <code id="epImageUrl">https://render-service-dzbh.onrender.com/v1/images/generations</code>
-          <button class="btn btn-ghost btn-sm copy-btn" data-target="epImageUrl" type="button">Copy</button>
+
+      <div class="split-grid">
+        <div class="card ep-list">
+          <div class="ep-row">
+            <div class="ep-meta">
+              <div class="ep-label">Base URL</div>
+              <span id="epBaseUrl" class="ep-url">Loading…</span>
+            </div>
+            <button class="btn btn-sm copy-btn" data-target="epBaseUrl" type="button">Copy</button>
+          </div>
+          <div class="ep-row">
+            <div class="ep-meta">
+              <div class="ep-label">Chat (ai-api-hub)</div>
+              <span id="epChatUrl" class="ep-url">Loading…</span>
+            </div>
+            <button class="btn btn-sm copy-btn" data-target="epChatUrl" type="button">Copy</button>
+          </div>
+          <div class="ep-row">
+            <div class="ep-meta">
+              <div class="ep-label">Image (ai-api-hub-image)</div>
+              <span id="epImageUrl" class="ep-url">Loading…</span>
+            </div>
+            <button class="btn btn-sm copy-btn" data-target="epImageUrl" type="button">Copy</button>
+          </div>
+          <div class="ep-row">
+            <div class="ep-meta">
+              <div class="ep-label">Voice (ai-api-hub-voice)</div>
+              <span id="epVoiceUrl" class="ep-url">Loading…</span>
+            </div>
+            <button class="btn btn-sm copy-btn" data-target="epVoiceUrl" type="button">Copy</button>
+          </div>
         </div>
 
-        <div class="tabs">
-          <button class="tab-btn active" data-snippet="curl-chat" type="button">cURL Chat</button>
-          <button class="tab-btn" data-snippet="curl-img" type="button">cURL Image</button>
-          <button class="tab-btn" data-snippet="python" type="button">Python</button>
-          <button class="tab-btn" data-snippet="node" type="button">JavaScript</button>
-          <button id="copySnippetBtn" class="btn btn-ghost btn-sm" type="button" style="margin-left:auto;">Copy Snippet</button>
+        <div class="card" style="display:flex; flex-direction:column;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+            <div class="snippet-tabs">
+              <button class="tab-btn active" data-snippet="curl-chat" type="button">Chat</button>
+              <button class="tab-btn" data-snippet="curl-img" type="button">Image</button>
+              <button class="tab-btn" data-snippet="curl-voice" type="button">Voice</button>
+              <button class="tab-btn" data-snippet="python" type="button">Python</button>
+              <button class="tab-btn" data-snippet="node" type="button">Node.js</button>
+            </div>
+            <button id="copySnippetBtn" class="btn btn-sm" type="button">Copy Code</button>
+          </div>
+          <div class="code-wrap" style="flex:1;">
+            <pre id="snippetPre"></pre>
+          </div>
         </div>
-        <pre id="snippetPre" class="code-block"></pre>
+      </div>
+
+      <div class="feat-grid">
+        <div class="feat-card">
+          <h3>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#67e8f9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            Watermark-Free Images
+          </h3>
+          <p>Clean, crisp generated artwork delivered ready for production with automatic edge-cropping protection.</p>
+        </div>
+        <div class="feat-card">
+          <h3>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#a5b4fc" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            Granular Key Controls
+          </h3>
+          <p>Set custom expiry up to 2 years, configure monthly limits (or unlimited), track daily requests, and revoke anytime.</p>
+        </div>
+        <div class="feat-card">
+          <h3>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6ee7b7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            Direct Support Desk
+          </h3>
+          <p>Need help with your API key, quotas, or Android app? Reach us directly on <a id="cardSupportLink" href="https://t.me/STHelpDeskBot" target="_blank" rel="noopener" style="color:#a5b4fc; font-weight:600;">@STHelpDeskBot</a>.</p>
+        </div>
       </div>
     </section>
-
-    <!-- Features Grid -->
-    <section class="section grid grid-3">
-      <div class="card">
-        <h3 style="margin:0 0 8px;">Watermark-Free Images</h3>
-        <p class="muted" style="margin:0;">Multi-provider fallback pipeline prioritizes Cloudflare Flux, TraxDinosaur, and AI Horde SDXL with zero watermarks.</p>
-      </div>
-      <div class="card">
-        <h3 style="margin:0 0 8px;">Android App + Online HD Voices</h3>
-        <p class="muted" style="margin:0;">2 clean tabs (Chat &amp; API Keys), real-time online neural voices, live server ping, and instant APK download at <code>/download</code>.</p>
-      </div>
-      <div class="card">
-        <h3 style="margin:0 0 8px;">Direct Telegram Support</h3>
-        <p class="muted" style="margin:0 0 12px;">Need help with an API key, redeem code, or higher monthly quota? Message our support desk bot directly.</p>
-        <a id="cardSupportLink" class="btn btn-ghost btn-sm" href="https://t.me/STHelpDeskBot" target="_blank" rel="noopener">Open @STHelpDeskBot →</a>
-      </div>
-    </section>
-
-    <footer>
-      <div>© Ai Api Hub • Unified Chat &amp; Image API Platform</div>
-      <div class="footer-links">
-        <a href="/download">Download APK</a>
-        <a id="footerSupport" href="https://t.me/STHelpDeskBot" target="_blank" rel="noopener">@STHelpDeskBot Support</a>
-        <a id="footerGroup" href="https://t.me/+nD1tEjd_cio1NTI1" target="_blank" rel="noopener">Telegram Group</a>
-        <a id="footerChannel" href="https://t.me/AIAPIHUB_Official" target="_blank" rel="noopener">Telegram Channel</a>
-        <a href="/admin">Admin</a>
-      </div>
-    </footer>
   </main>
 
-  <!-- Confirm API Key Creation Modal -->
-  <div id="confirmKeyModal" class="modal-backdrop hidden">
-    <div class="modal">
-      <h3 style="margin:0 0 8px;font-size:19px;">Confirm API Key Settings</h3>
-      <p class="muted" style="margin:0 0 16px;">Please review your monthly limit and expiry before generating the key:</p>
-      <div class="endpoint-row"><span class="muted">Label</span><strong id="cfLabel">--</strong></div>
-      <div class="endpoint-row"><span class="muted">Validity</span><strong id="cfExpiry">--</strong></div>
-      <div class="endpoint-row"><span class="muted">Monthly Limit</span><strong id="cfMonthly">--</strong></div>
-      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;">
-        <button id="cancelConfirmKeyBtn" class="btn btn-ghost" type="button">Cancel</button>
-        <button id="confirmCreateKeyBtn" class="btn btn-primary" type="button">Confirm &amp; Generate</button>
+  <footer>
+    <div class="container footer-inner">
+      <div>© Ai Api Hub • Unified AI API Platform</div>
+      <div class="footer-links">
+        <a href="/download">Download APK</a>
+        <a id="footerGroup" href="https://t.me/+nD1tEjd_cio1NTI1" target="_blank" rel="noopener">Telegram Group</a>
+        <a id="footerChannel" href="https://t.me/AIAPIHUB_Official" target="_blank" rel="noopener">Channel</a>
+        <a id="footerSupport" href="https://t.me/STHelpDeskBot" target="_blank" rel="noopener">Support @STHelpDeskBot</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Key Confirmation Modal -->
+  <div id="confirmKeyModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirmKeyTitle">
+    <div class="modal-card">
+      <h3 id="confirmKeyTitle">Confirm API Key</h3>
+      <p style="margin:0 0 14px; font-size:13px; color:var(--muted);">Review your key settings before generating.</p>
+      <div class="kv-row"><span>Label</span><span id="cfLabel">-</span></div>
+      <div class="kv-row"><span>Validity</span><span id="cfExpiry">-</span></div>
+      <div class="kv-row" style="border-bottom:none;"><span>Monthly Limit</span><span id="cfMonthly">-</span></div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:18px;">
+        <button id="cancelConfirmKeyBtn" class="btn btn-sm" type="button">Cancel</button>
+        <button id="confirmCreateKeyBtn" class="btn btn-primary btn-sm" type="button">Generate Key</button>
       </div>
     </div>
   </div>
 
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status"></div>
 
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
-  <script src="/admin-assets/portal.js?v=1"></script>
+  <script src="/portal.js"></script>
 </body>
 </html>

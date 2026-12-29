@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -115,6 +116,7 @@ fun ApiHubTabScreen(
     val baseUrl = dashboard?.baseUrl?.takeIf { it.isNotBlank() } ?: "$siteUrl/v1"
     val chatEndpoint = dashboard?.chatEndpoint?.takeIf { it.isNotBlank() } ?: "$baseUrl/chat/completions"
     val imageEndpoint = dashboard?.imageEndpoint?.takeIf { it.isNotBlank() } ?: "$baseUrl/images/generations"
+    val voiceEndpoint = dashboard?.voiceEndpoint?.takeIf { it.isNotBlank() } ?: "$baseUrl/audio/speech"
 
     var pingState by remember { mutableStateOf<PingState>(PingState.Checking) }
     var newKeyLabel by remember { mutableStateOf("") }
@@ -176,10 +178,14 @@ fun ApiHubTabScreen(
         val limitDisplay = if (selectedMonthlyLimit <= 0) "Unlimited" else "$selectedMonthlyLimit reqs / month"
         AlertDialog(
             onDismissRequest = { showConfirmCreate = false },
-            title = { Text("Confirm API Key") },
+            title = { Text("Confirm API Key", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Review your key settings before generating:", style = MaterialTheme.typography.bodySmall)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Review your settings before generating:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     ConfirmRow("Label", labelDisplay)
                     ConfirmRow("Validity", "$selectedExpiryDays days")
                     ConfirmRow("Monthly Limit", limitDisplay)
@@ -194,7 +200,7 @@ fun ApiHubTabScreen(
                         newKeyLabel = ""
                     },
                     modifier = Modifier.testTag("api_tab_confirm_create_btn")
-                ) { Text("Generate Key", color = Color(0xFF041016), fontWeight = FontWeight.Bold) }
+                ) { Text("Generate", color = Color(0xFF041016), fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { showConfirmCreate = false }) { Text("Cancel") }
@@ -206,7 +212,7 @@ fun ApiHubTabScreen(
     if (revokeTarget != null) {
         AlertDialog(
             onDismissRequest = { keyToRevoke = null },
-            title = { Text("Revoke API Key?") },
+            title = { Text("Revoke API Key?", fontWeight = FontWeight.Bold) },
             text = { Text("This will permanently disable \"${revokeTarget.label}\" (${revokeTarget.keyMasked}).") },
             confirmButton = {
                 Button(
@@ -234,10 +240,10 @@ fun ApiHubTabScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 22.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header + Live Server Status Ping
+        // Header + Live Latency Pill
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -246,52 +252,58 @@ fun ApiHubTabScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "API Keys Hub",
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold)
+                        text = "API Keys",
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.5).sp
+                        )
                     )
                     Text(
-                        text = "ai-api-hub • ai-api-hub-image",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = HubEmerald
+                        text = "Chat · Image · Voice",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                val isOnline = pingState is PingState.Online
-                val isChecking = pingState is PingState.Checking
+
                 val statusColor = when (pingState) {
                     is PingState.Online -> HubEmerald
                     is PingState.Offline -> MaterialTheme.colorScheme.error
                     PingState.Checking -> HubCyan
                 }
                 val statusLabel = when (val ps = pingState) {
-                    is PingState.Online -> "Online • ${ps.latencyMs}ms"
-                    is PingState.Offline -> "Offline • Tap"
-                    PingState.Checking -> "Pinging..."
+                    is PingState.Online -> "${ps.latencyMs}ms"
+                    is PingState.Offline -> "Offline"
+                    PingState.Checking -> "Checking"
                 }
+
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = statusColor.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f)),
+                    color = statusColor.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.38f)),
                     onClick = { scope.launch { runPing() } },
-                    modifier = Modifier.testTag("api_tab_live_ping_button")
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("api_tab_live_ping_button")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(7.dp)
                                 .clip(CircleShape)
                                 .background(statusColor)
                         )
                         Text(
-                            text = if (isChecking) statusLabel else statusLabel,
+                            text = statusLabel,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = statusColor
                         )
                     }
                 }
+
                 IconButton(
                     onClick = {
                         onRefresh()
@@ -300,7 +312,11 @@ fun ApiHubTabScreen(
                     modifier = Modifier.testTag("api_tab_refresh_button")
                 ) {
                     if (isLoading) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = HubEmerald)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = HubEmerald
+                        )
                     } else {
                         Icon(Icons.Rounded.Refresh, contentDescription = "Refresh API keys")
                     }
@@ -308,43 +324,66 @@ fun ApiHubTabScreen(
             }
         }
 
-        // KPI Row
+        // KPI Bento Row
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                HubKpiCard(
-                    title = "Today Reqs",
-                    value = todayTotal.toString(),
-                    accent = HubEmerald,
-                    modifier = Modifier.weight(1f)
-                )
-                HubKpiCard(
-                    title = "This Month",
-                    value = monthTotal.toString(),
-                    accent = HubCyan,
-                    modifier = Modifier.weight(1f)
-                )
-                HubKpiCard(
-                    title = "Active Keys",
-                    value = activeKeysCount.toString(),
-                    accent = HubViolet,
-                    modifier = Modifier.weight(1f)
-                )
+                HubKpiCard("Today", todayTotal.toString(), "requests", HubEmerald, Modifier.weight(1f))
+                HubKpiCard("Month", monthTotal.toString(), "requests", HubCyan, Modifier.weight(1f))
+                HubKpiCard("Active", activeKeysCount.toString(), "keys", HubViolet, Modifier.weight(1f))
             }
         }
 
-        // Quick Hub Actions: Check Website + Download APK + Contact Support @STHelpDeskBot
+        // 3 Unified Models Showcase
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Unified Models",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+                    ModelRowCard(
+                        icon = AppIcons.AutoAwesome,
+                        modelId = HubModel.CHAT.id,
+                        subtitle = "Fast chat, reasoning & streaming",
+                        accent = HubEmerald
+                    )
+                    ModelRowCard(
+                        icon = AppIcons.Image,
+                        modelId = HubModel.IMAGE.id,
+                        subtitle = "Watermark-free images with auto-crop",
+                        accent = HubCyan
+                    )
+                    ModelRowCard(
+                        icon = AppIcons.RecordVoiceOver,
+                        modelId = HubModel.VOICE.id,
+                        subtitle = "Neural Hindi & English voice (MP3)",
+                        accent = HubViolet
+                    )
+                }
+            }
+        }
+
+        // Quick Actions: Website | Get APK | Support
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 HubActionPill(
                     icon = AppIcons.Public,
                     label = "Website",
-                    subLabel = "Check Portal",
+                    subLabel = "Web portal",
                     accent = HubCyan,
                     onClick = { openExternal(siteUrl) },
                     modifier = Modifier
@@ -354,7 +393,7 @@ fun ApiHubTabScreen(
                 HubActionPill(
                     icon = AppIcons.SaveAlt,
                     label = "Get APK",
-                    subLabel = "/download",
+                    subLabel = "v2.2.0",
                     accent = HubViolet,
                     onClick = { openExternal(downloadUrl) },
                     modifier = Modifier
@@ -364,7 +403,7 @@ fun ApiHubTabScreen(
                 HubActionPill(
                     icon = AppIcons.ChatBubble,
                     label = "Support",
-                    subLabel = "@STHelpDeskBot",
+                    subLabel = "Help desk",
                     accent = HubEmerald,
                     onClick = { openExternal(SUPPORT_BOT_URL) },
                     modifier = Modifier
@@ -374,7 +413,7 @@ fun ApiHubTabScreen(
             }
         }
 
-        // Rewards strip
+        // Rewards Strip
         item {
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -387,32 +426,41 @@ fun ApiHubTabScreen(
                     modifier = Modifier
                         .background(
                             Brush.horizontalGradient(
-                                listOf(Color(0xFF065F46), Color(0xFF0E7490), Color(0xFF5B21B6))
+                                listOf(Color(0xFF14532D), Color(0xFF0E7490), Color(0xFF4C1D95))
                             )
                         )
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(AppIcons.WorkspacePremium, contentDescription = null, tint = HubGold, modifier = Modifier.size(22.dp))
+                        Icon(
+                            AppIcons.WorkspacePremium,
+                            contentDescription = null,
+                            tint = HubGold,
+                            modifier = Modifier.size(22.dp)
+                        )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = dashboard?.offerLabel?.ifBlank { "Free Unlimited Offer" } ?: "Rewards & Redeem Hub",
+                                text = dashboard?.offerLabel?.ifBlank { "Rewards & Redeem" } ?: "Rewards & Redeem",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 color = Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Redeem codes • Invite friends • +300 Telegram",
+                                text = "Redeem codes · Invite · +300 Telegram",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.85f)
                             )
                         }
-                        Text("Open →", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold), color = HubGold)
+                        Text(
+                            "Open →",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = HubGold
+                        )
                     }
                 }
             }
@@ -423,20 +471,32 @@ fun ApiHubTabScreen(
             item {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = HubEmerald.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, HubEmerald.copy(alpha = 0.55f)),
+                    color = HubEmerald.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, HubEmerald.copy(alpha = 0.5f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                            Text("New API Key (Save Now!)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold), color = HubEmerald)
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "Save Your New API Key",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = HubEmerald
+                            )
                             IconButton(onClick = onDismissReveal) {
                                 Icon(Icons.Rounded.Close, contentDescription = "Dismiss key reveal")
                             }
                         }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surface,
+                            color = MaterialTheme.colorScheme.background,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
@@ -450,9 +510,17 @@ fun ApiHubTabScreen(
                         Button(
                             onClick = { copyText("API Key", newlyCreatedRawKey) },
                             colors = ButtonDefaults.buttonColors(containerColor = HubEmerald),
-                            modifier = Modifier.fillMaxWidth().testTag("api_tab_copy_new_key_btn")
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("api_tab_copy_new_key_btn")
                         ) {
-                            Icon(AppIcons.ContentCopy, contentDescription = null, tint = Color(0xFF041016), modifier = Modifier.size(16.dp))
+                            Icon(
+                                AppIcons.ContentCopy,
+                                contentDescription = null,
+                                tint = Color(0xFF041016),
+                                modifier = Modifier.size(16.dp)
+                            )
                             Spacer(Modifier.width(6.dp))
                             Text("Copy API Key", color = Color(0xFF041016), fontWeight = FontWeight.Bold)
                         }
@@ -472,7 +540,7 @@ fun ApiHubTabScreen(
                         text = errorMessage,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(12.dp)
+                        modifier = Modifier.padding(14.dp)
                     )
                 }
             }
@@ -486,17 +554,32 @@ fun ApiHubTabScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Create New API Key", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        "Create API Key",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    )
                     OutlinedTextField(
                         value = newKeyLabel,
                         onValueChange = { newKeyLabel = it.take(48) },
-                        label = { Text("Key label (e.g. My Bot / Website)") },
+                        label = { Text("Key label (e.g. Production App)") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("api_tab_key_label_input")
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("api_tab_key_label_input")
                     )
-                    Text("Validity (max 2 years)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Validity (max 2 years)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         HUB_EXPIRY_OPTIONS.forEach { (days, label) ->
                             SelectableChip(
                                 text = label,
@@ -506,8 +589,15 @@ fun ApiHubTabScreen(
                             )
                         }
                     }
-                    Text("Monthly Request Limit", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Monthly Request Limit",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         HUB_MONTHLY_OPTIONS.forEach { (limit, label) ->
                             SelectableChip(
                                 text = label,
@@ -521,15 +611,25 @@ fun ApiHubTabScreen(
                         onClick = { showConfirmCreate = true },
                         enabled = !isCreating,
                         colors = ButtonDefaults.buttonColors(containerColor = HubEmerald),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .height(50.dp)
                             .testTag("api_tab_create_key_btn")
                     ) {
                         if (isCreating) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFF041016))
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = Color(0xFF041016)
+                            )
                         } else {
-                            Icon(Icons.Rounded.Add, contentDescription = null, tint = Color(0xFF041016), modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Rounded.Add,
+                                contentDescription = null,
+                                tint = Color(0xFF041016),
+                                modifier = Modifier.size(18.dp)
+                            )
                             Spacer(Modifier.width(6.dp))
                             Text("Create API Key", color = Color(0xFF041016), fontWeight = FontWeight.Bold)
                         }
@@ -541,7 +641,7 @@ fun ApiHubTabScreen(
         // Active Keys Header
         item {
             Text(
-                text = "Your API Keys (${keys.size})",
+                text = "Your Keys (${keys.size})",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 modifier = Modifier.padding(top = 4.dp)
             )
@@ -550,55 +650,65 @@ fun ApiHubTabScreen(
         if (keys.isEmpty()) {
             item {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = if (isLoading) "Loading your API keys..." else "No API keys yet. Create your first key above or on the website!",
+                        text = if (isLoading) "Loading your API keys..." else "No API keys yet. Create your first key above.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp)
+                        modifier = Modifier.padding(18.dp)
                     )
                 }
             }
         } else {
             items(keys, key = { it.id }) { keyItem ->
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
+                        modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 14.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(keyItem.label, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                keyItem.label,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                            )
                             Text(
                                 text = keyItem.keyMasked,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.sp,
                                 color = HubCyan
                             )
-                            val limitLabel = if (keyItem.monthlyLimit <= 0) "Unlim" else keyItem.monthlyLimit.toString()
+                            val limitLabel = if (keyItem.monthlyLimit <= 0) "Unlimited" else keyItem.monthlyLimit.toString()
                             Text(
-                                text = "Today: ${keyItem.usedToday} • Month: ${keyItem.usedThisMonth}/$limitLabel • Exp: ${keyItem.expiresAt.take(10).ifBlank { "—" }}",
+                                text = "Today ${keyItem.usedToday} · Month ${keyItem.usedThisMonth}/$limitLabel · Exp ${keyItem.expiresAt.take(10).ifBlank { "—" }}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         IconButton(onClick = { keyToRevoke = keyItem }) {
-                            Icon(AppIcons.DeleteOutline, contentDescription = "Revoke API key", tint = MaterialTheme.colorScheme.error)
+                            Icon(
+                                AppIcons.DeleteOutline,
+                                contentDescription = "Revoke API key",
+                                tint = MaterialTheme.colorScheme.error
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Base URL & Endpoints
+        // Base URL & Quickstart Endpoints
         item {
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -606,69 +716,58 @@ fun ApiHubTabScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Base URL & Endpoints", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "Endpoints & Quickstart",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    )
                     EndpointCopyRow("Base URL", baseUrl) { copyText("Base URL", baseUrl) }
                     EndpointCopyRow("Chat (ai-api-hub)", chatEndpoint) { copyText("Chat Endpoint", chatEndpoint) }
                     EndpointCopyRow("Image (ai-api-hub-image)", imageEndpoint) { copyText("Image Endpoint", imageEndpoint) }
+                    EndpointCopyRow("Voice (ai-api-hub-voice)", voiceEndpoint) { copyText("Voice Endpoint", voiceEndpoint) }
+
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         SelectableChip("cURL", selectedSnippet == "curl", HubEmerald) { selectedSnippet = "curl" }
                         SelectableChip("Python", selectedSnippet == "python", HubEmerald) { selectedSnippet = "python" }
-                        Spacer(Modifier.weight(1f))
                         SelectableChip("Chat", selectedDocModel == HubModel.CHAT, HubCyan) { selectedDocModel = HubModel.CHAT }
-                        SelectableChip("Image", selectedDocModel == HubModel.IMAGE, HubViolet) { selectedDocModel = HubModel.IMAGE }
+                        SelectableChip("Image", selectedDocModel == HubModel.IMAGE, HubCyan) { selectedDocModel = HubModel.IMAGE }
+                        SelectableChip("Voice", selectedDocModel == HubModel.VOICE, HubViolet) { selectedDocModel = HubModel.VOICE }
                     }
-                    val snippet = remember(baseUrl, chatEndpoint, imageEndpoint, selectedSnippet, selectedDocModel) {
-                        if (selectedSnippet == "python") {
-                            if (selectedDocModel == HubModel.CHAT) {
-                                """from openai import OpenAI
-client = OpenAI(api_key="YOUR_AAH_KEY", base_url="$baseUrl")
-res = client.chat.completions.create(
-    model="ai-api-hub",
-    messages=[{"role": "user", "content": "Hello!"}]
-)
-print(res.choices[0].message.content)"""
-                            } else {
-                                """import requests
-r = requests.post(
-    "$imageEndpoint",
-    headers={"Authorization": "Bearer YOUR_AAH_KEY"},
-    json={"model": "ai-api-hub-image", "prompt": "neon cyberpunk city"}
-)
-print(r.json()["data"][0]["b64_json"][:40])"""
-                            }
-                        } else {
-                            if (selectedDocModel == HubModel.CHAT) {
-                                """curl $chatEndpoint \
-  -H "Authorization: Bearer YOUR_AAH_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"model":"ai-api-hub","messages":[{"role":"user","content":"Hi!"}]}'"""
-                            } else {
-                                """curl $imageEndpoint \
-  -H "Authorization: Bearer YOUR_AAH_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"model":"ai-api-hub-image","prompt":"glowing crystal lotus","size":"1024x1024"}'"""
-                            }
-                        }
+
+                    val snippet = remember(baseUrl, chatEndpoint, imageEndpoint, voiceEndpoint, selectedSnippet, selectedDocModel) {
+                        buildCodeSnippet(baseUrl, chatEndpoint, imageEndpoint, voiceEndpoint, selectedSnippet, selectedDocModel)
                     }
+
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFF060912),
+                        color = Color(0xFF09090B),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
+                        Column(modifier = Modifier.padding(14.dp)) {
                             Text(
                                 text = snippet,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.5.sp,
-                                color = Color(0xFFE2E8F0),
+                                lineHeight = 18.sp,
+                                color = Color(0xFFE4E4E7),
                                 modifier = Modifier.horizontalScroll(rememberScrollState())
                             )
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
                                 TextButton(onClick = { copyText("Snippet", snippet) }) {
                                     Icon(AppIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(4.dp))
+                                    Spacer(Modifier.width(5.dp))
                                     Text("Copy")
                                 }
                             }
@@ -680,17 +779,142 @@ print(r.json()["data"][0]["b64_json"][:40])"""
     }
 }
 
+private fun buildCodeSnippet(
+    baseUrl: String,
+    chatEndpoint: String,
+    imageEndpoint: String,
+    voiceEndpoint: String,
+    lang: String,
+    model: HubModel
+): String {
+    return if (lang == "python") {
+        when (model) {
+            HubModel.CHAT -> """from openai import OpenAI
+
+client = OpenAI(
+    api_key="YOUR_AAH_KEY",
+    base_url="$baseUrl"
+)
+res = client.chat.completions.create(
+    model="ai-api-hub",
+    messages=[{"role": "user", "content": "Hello!"}]
+)
+print(res.choices[0].message.content)"""
+            HubModel.IMAGE -> """import requests
+
+r = requests.post(
+    "$imageEndpoint",
+    headers={"Authorization": "Bearer YOUR_AAH_KEY"},
+    json={"model": "ai-api-hub-image", "prompt": "minimalist neon lotus", "size": "1024x1024"}
+)
+print(r.json()["data"][0]["b64_json"][:40])"""
+            HubModel.VOICE -> """import requests
+
+r = requests.post(
+    "$voiceEndpoint",
+    headers={"Authorization": "Bearer YOUR_AAH_KEY"},
+    json={"model": "ai-api-hub-voice", "voice": "aditi", "input": "Namaste from Ai Api Hub!"}
+)
+open("voice.mp3", "wb").write(r.content)"""
+        }
+    } else {
+        when (model) {
+            HubModel.CHAT -> """curl $chatEndpoint \
+  -H "Authorization: Bearer YOUR_AAH_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"ai-api-hub","messages":[{"role":"user","content":"Hi!"}]}'"""
+            HubModel.IMAGE -> """curl $imageEndpoint \
+  -H "Authorization: Bearer YOUR_AAH_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"ai-api-hub-image","prompt":"glowing crystal lotus","size":"1024x1024"}'"""
+            HubModel.VOICE -> """curl $voiceEndpoint \
+  -H "Authorization: Bearer YOUR_AAH_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"ai-api-hub-voice","voice":"aditi","input":"Namaste!"}' \
+  --output voice.mp3"""
+        }
+    }
+}
+
 @Composable
-private fun HubKpiCard(title: String, value: String, accent: Color, modifier: Modifier = Modifier) {
+private fun ModelRowCard(
+    icon: ImageVector,
+    modelId: String,
+    subtitle: String,
+    accent: Color
+) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.background,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(accent.copy(alpha = 0.14f))
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = modelId,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HubKpiCard(
+    title: String,
+    value: String,
+    unit: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Text(title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-            Text(value, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = accent)
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+            Text(
+                value,
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                color = accent
+            )
+            Text(
+                unit,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                maxLines = 1
+            )
         }
     }
 }
@@ -706,20 +930,29 @@ private fun HubActionPill(
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = accent.copy(alpha = 0.12f),
+        color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
         onClick = onClick,
-        modifier = modifier.height(62.dp)
+        modifier = modifier.defaultMinSize(minHeight = 64.dp)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(15.dp))
-                Text(label, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = accent, maxLines = 1)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(16.dp))
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = accent,
+                    maxLines = 1
+                )
             }
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = subLabel,
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
@@ -734,17 +967,31 @@ private fun HubActionPill(
 @Composable
 private fun EndpointCopyRow(label: String, url: String, onCopy: () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        modifier = Modifier.fillMaxWidth().clickable { onCopy() }
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.background,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCopy() }
     ) {
         Row(
-            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(url, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, color = HubCyan, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    url,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    color = HubCyan,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             IconButton(onClick = onCopy) {
                 Icon(AppIcons.ContentCopy, contentDescription = "Copy $label", modifier = Modifier.size(18.dp))
@@ -756,16 +1003,18 @@ private fun EndpointCopyRow(label: String, url: String, onCopy: () -> Unit) {
 @Composable
 private fun SelectableChip(text: String, selected: Boolean, accent: Color, onClick: () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = if (selected) accent.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, if (selected) accent else Color.Transparent),
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) accent.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+        border = BorderStroke(1.dp, if (selected) accent else MaterialTheme.colorScheme.outlineVariant),
         onClick = onClick,
-        modifier = Modifier.height(40.dp)
+        modifier = Modifier.defaultMinSize(minHeight = 48.dp, minWidth = 48.dp)
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Text(
                 text = text,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                ),
                 color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
