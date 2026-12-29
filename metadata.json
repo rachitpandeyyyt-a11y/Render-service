@@ -1,6 +1,6 @@
 {
-  "name": "Buildx",
-  "description": "Buildx — AI-powered HTML & Template to APK app builder with instant on-device Android packaging.",
+  "name": "Nova AI",
+  "description": "Nova AI — Fast, smart ChatGPT-style AI assistant with hands-free voice chat, speech-to-text, read aloud, and Coder mode.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

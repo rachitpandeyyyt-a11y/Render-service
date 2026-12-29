@@ -75,7 +75,7 @@ fun handleFirestoreError(exception: Throwable, operationType: OperationType, pat
 data class UserAccount(
     @DocumentId val id: String = "",
     val userId: String = "",
-    val displayName: String = "Buildx User",
+    val displayName: String = "Nova User",
     val email: String = "",
     val photoUrl: String = "",
     val chatDateKey: String = "",
@@ -212,9 +212,9 @@ class UserCloudRepository(
             val activeUid = requireUserId()
             check(activeUid == uid) { "Signed-in account changed." }
             val docRef = db.collection("users").document(uid)
-            val safeName = (user.displayName ?: user.email?.substringBefore("@") ?: "Buildx User")
+            val safeName = (user.displayName ?: user.email?.substringBefore("@") ?: "Nova User")
                 .trim()
-                .ifEmpty { "Buildx User" }
+                .ifEmpty { "Nova User" }
                 .take(80)
             val safeEmail = user.email.orEmpty().take(160)
             val safePhoto = user.photoUrl?.toString().orEmpty().take(500)
@@ -270,9 +270,9 @@ class UserCloudRepository(
             val activeUid = requireUserId()
             check(activeUid == uid) { "Signed-in account changed." }
             val docRef = db.collection("users").document(uid)
-            val safeName = (user.displayName ?: user.email?.substringBefore("@") ?: "Buildx User")
+            val safeName = (user.displayName ?: user.email?.substringBefore("@") ?: "Nova User")
                 .trim()
-                .ifEmpty { "Buildx User" }
+                .ifEmpty { "Nova User" }
                 .take(80)
 
             val charge = tokenCost.coerceIn(1, 25)

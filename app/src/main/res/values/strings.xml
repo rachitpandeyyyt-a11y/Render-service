@@ -1,7 +1,14 @@
 <resources>
-    <string name="app_name">Buildx</string>
-    <string name="app_tagline">AI App Builder Studio</string>
-    <string name="create_app_cta">Create an App</string>
-    <string name="templates_heading">App Templates</string>
-    <string name="your_app_heading">Your Projects</string>
+    <string name="app_name">Nova AI</string>
+    <string name="app_tagline">AI Chat &amp; Voice Assistant</string>
+    <string name="new_chat">New chat</string>
+    <string name="auto_voice">Auto Voice</string>
+    <string name="voice_mode">Voice Mode</string>
+    <string name="search_chats">Search chats</string>
+    <string name="message_hint">Message Nova AI...</string>
+    <string name="voice_settings">Voice &amp; Speech</string>
+    <string name="developer_api">Developer API</string>
+    <string name="listening">Listening…</string>
+    <string name="speaking">Speaking…</string>
+    <string name="thinking">Thinking…</string>
 </resources>

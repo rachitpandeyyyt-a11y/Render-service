@@ -323,9 +323,9 @@
 <body>
   <div id="loginView" class="login-wrap">
     <form id="loginForm" class="login-card">
-      <div class="brand-mark">BX</div>
-      <h1>Buildx AI Admin</h1>
-      <p class="muted">Enter your server ADMIN_PASSWORD to manage HTML templates, AI providers, API keys, limits, and users.</p>
+      <div class="brand-mark">NA</div>
+      <h1>Nova AI Admin</h1>
+      <p class="muted">Enter your server ADMIN_PASSWORD to manage Nova AI settings, AI providers, user API keys, limits, and users.</p>
       <div class="field" style="margin-top: 16px;">
         <label for="adminPasswordInput">Admin Password</label>
         <input id="adminPasswordInput" type="password" autocomplete="current-password" placeholder="Enter ADMIN_PASSWORD" required />
@@ -341,7 +341,7 @@
   <div id="appView" class="container hidden">
     <header class="header">
       <div>
-        <h1>Buildx AI Admin Console</h1>
+        <h1>Nova AI Admin Console</h1>
         <div id="headerSub" class="sub">Loading server status...</div>
       </div>
       <div class="header-actions">
@@ -353,10 +353,11 @@
 
     <nav class="tabs" role="tablist">
       <button class="tab-btn active" data-tab="overview" type="button">Overview &amp; Settings</button>
-      <button class="tab-btn" data-tab="templates" type="button">App Templates (.zip)</button>
+      <button class="tab-btn" data-tab="apikeys" type="button">User API Keys</button>
+      <button class="tab-btn" data-tab="templates" type="button">Legacy Templates</button>
       <button class="tab-btn" data-tab="providers" type="button">AI Providers</button>
       <button class="tab-btn" data-tab="notifications" type="button">Notifications</button>
-      <button class="tab-btn" data-tab="users" type="button">Users &amp; App Quota</button>
+      <button class="tab-btn" data-tab="users" type="button">Users &amp; Quota</button>
       <button class="tab-btn" data-tab="reports" type="button">Reports &amp; Logs</button>
     </nav>
 
@@ -367,7 +368,7 @@
         <div class="row-between">
           <div>
             <h2>Global AI Settings</h2>
-            <div class="muted">Changes apply immediately to all Buildx app users without releasing a new APK.</div>
+            <div class="muted">Changes apply immediately to all Nova AI users and API keys without redeploying.</div>
           </div>
           <span id="serverBadge" class="badge">UTC</span>
         </div>
@@ -382,8 +383,12 @@
               <input id="maxCharsInput" type="number" min="100" max="8000" required />
             </div>
             <div class="field">
-              <label for="maxAppsInput">Max Projects per User</label>
-              <input id="maxAppsInput" type="number" min="1" max="20" required />
+              <label for="apiKeyDailyLimitInput">Default API Key Daily Limit (req/day)</label>
+              <input id="apiKeyDailyLimitInput" type="number" min="10" max="50000" required />
+            </div>
+            <div class="field">
+              <label for="maxApiKeysInput">Max API Keys per User</label>
+              <input id="maxApiKeysInput" type="number" min="1" max="20" required />
             </div>
           </div>
           <div class="checkbox-row">
@@ -399,7 +404,7 @@
             <label for="autoSmartRoutingInput" style="color: var(--text); font-size: 14px;">Auto Smart-Routing (ignore manual Priority; server auto-picks fastest &amp; most reliable provider)</label>
           </div>
           <div class="field">
-            <label for="systemPromptInput">System Prompt (Buildx AI Identity)</label>
+            <label for="systemPromptInput">System Prompt (Nova AI Identity)</label>
             <textarea id="systemPromptInput" maxlength="2000" required></textarea>
           </div>
           <div class="form-grid">
@@ -414,6 +419,35 @@
           </div>
           <button type="submit" class="btn btn-primary">Save Settings</button>
         </form>
+      </div>
+    </section>
+
+    <section id="tab-apikeys" class="hidden">
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <h2>Nova AI Developer API Keys</h2>
+            <div class="muted">Users can create OpenAI-compatible API keys directly inside the Nova AI app and call your Render backend with any SDK or cURL.</div>
+          </div>
+          <button id="refreshApiKeysBtn" class="btn btn-outline btn-sm" type="button">Refresh</button>
+        </div>
+        <div id="apiBaseUrlHint" class="muted" style="margin-top: 8px; font-family: monospace;">Base URL: loading...</div>
+        <div class="table-wrap" style="margin-top: 12px;">
+          <table>
+            <thead>
+              <tr>
+                <th>Label</th>
+                <th>Key</th>
+                <th>Owner</th>
+                <th>Today</th>
+                <th>Total</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="apiKeysTbody"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 

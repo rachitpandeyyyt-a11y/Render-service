@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="black">#FF000000</color>
-    <color name="white">#FFFFFFFF</color>
-    <color name="launch_bg_light">#FFF8FAFC</color>
-    <color name="launch_bg_dark">#FF0B1120</color>
-    <color name="launch_brand_blue">#FF2563EB</color>
+    <color name="launch_bg_light">#13181E</color>
+    <color name="launch_bg_dark">#13181E</color>
 </resources>

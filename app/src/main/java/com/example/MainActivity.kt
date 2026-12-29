@@ -21,7 +21,7 @@ class MainActivity : ComponentActivity() {
         val systemNight = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
         window.decorView.setBackgroundColor(
-            if (systemNight) AndroidColor.parseColor("#0B0F19") else AndroidColor.parseColor("#F4F7FC")
+            if (systemNight) AndroidColor.parseColor("#0D0F12") else AndroidColor.parseColor("#F7F8FA")
         )
         enableEdgeToEdge(
             statusBarStyle = if (systemNight) SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
             val lastAppliedDark = remember { booleanArrayOf(systemNight) }
             LaunchedEffect(isDarkTheme) {
                 window.decorView.setBackgroundColor(
-                    if (isDarkTheme) AndroidColor.parseColor("#0B0F19") else AndroidColor.parseColor("#F4F7FC")
+                    if (isDarkTheme) AndroidColor.parseColor("#0D0F12") else AndroidColor.parseColor("#F7F8FA")
                 )
                 if (isDarkTheme != lastAppliedDark[0]) {
                     lastAppliedDark[0] = isDarkTheme

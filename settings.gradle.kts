@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Buildx"
+rootProject.name = "Nova AI"
 
 include(":app")

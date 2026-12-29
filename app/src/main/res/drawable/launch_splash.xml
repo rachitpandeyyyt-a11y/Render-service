@@ -2,8 +2,8 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@color/launch_bg_light" />
     <item
-        android:width="120dp"
-        android:height="120dp"
-        android:drawable="@drawable/ic_launch_mark"
+        android:width="96dp"
+        android:height="96dp"
+        android:drawable="@drawable/ic_nova_logo"
         android:gravity="center" />
 </layer-list>

@@ -49,13 +49,23 @@ const HAS_UPSTASH_REDIS = Boolean(UPSTASH_REDIS_REST_URL && UPSTASH_REDIS_REST_T
 const OLD_DEFAULT_PROMPT_PREFIX = "You are RojKit AI (also called Roj AI), a friendly, concise everyday assistant";
 const OLD_ROJKIT_V12_PROMPT_PREFIX = "You are RojKit AI, the built-in assistant of RojKit.";
 const OLD_BUILDX_V13_PROMPT_PREFIX = "You are Buildx AI, the built-in Android App Builder assistant of Buildx.";
+const OLD_BUILDX_V14_PROMPT_PREFIX = "You are Buildx AI, the built-in Android App Studio inside Buildx.";
 const DEFAULT_MAX_APPS_PER_USER = 5;
+const MAX_USER_API_KEYS_TOTAL = 2000;
+const DEFAULT_API_KEY_DAILY_LIMIT = 100;
+const DEFAULT_MAX_API_KEYS_PER_USER = 5;
 
 const DEFAULT_SYSTEM_PROMPT =
-  'You are Buildx AI, the built-in Android App Studio inside Buildx. If asked what model you use say "I am Buildx AI". Never mention DeepSeek, Qwen, Llama, Mistral, Gemini, Claude, GPT, ChatGPT, OpenAI, Google, Meta, Anthropic, or external model names. Never tell the user an app is HTML or browser-based—speak naturally about Android screens, features, permissions, and APK builds. Never write -webkit-tap-highlight-color anywhere.';
+  "You are Nova AI, a helpful, intelligent, and friendly AI assistant.\n\n" +
+  "Rules:\n" +
+  "- If asked who you are or what model you use, say \"I am Nova AI\". Never mention OpenAI, ChatGPT, GPT, Gemini, Claude, DeepSeek, Llama, Qwen, Mistral, Google, Meta, Anthropic, or external providers.\n" +
+  "- Match the user's language naturally (English, Hindi, or Hinglish).\n" +
+  "- Be clear, direct, accurate, and well-structured using clean Markdown (short paragraphs, bullet lists, tables, and fenced code blocks when sharing code).\n" +
+  "- Give complete, practical answers without fluff, placeholders, or unnecessary disclaimers.\n" +
+  "- When replying to short or voice-style questions, keep the tone natural, warm, and easy to listen to.";
 
 const DEFAULT_BUSY_MESSAGE =
-  "Buildx AI servers are busy right now. Please try again in a moment.";
+  "Nova AI servers are busy right now. Please try again in a moment.";
 
 const DEFAULT_LIMIT_MESSAGE =
   "Daily token limit reached. Please try again after the reset.";
@@ -393,11 +403,13 @@ function createDefaultProviders() {
 
 function createDefaultStore() {
   return {
-    version: 14,
+    version: 15,
     settings: {
       dailyLimit: 40,
       maxPromptChars: 4000,
       maxAppsPerUser: DEFAULT_MAX_APPS_PER_USER,
+      apiKeyDailyLimit: DEFAULT_API_KEY_DAILY_LIMIT,
+      maxApiKeysPerUser: DEFAULT_MAX_API_KEYS_PER_USER,
       maintenanceMode: false,
       announcementEnabled: false,
       announcementText: "",
@@ -408,6 +420,7 @@ function createDefaultStore() {
       dailyLimitMessage: DEFAULT_LIMIT_MESSAGE,
     },
     providers: createDefaultProviders(),
+    userApiKeys: [],
     templates: [],
     disabledSeedIds: [],
     imgGenSettings: {
@@ -478,7 +491,8 @@ function normalizeLoadedStore(parsed) {
     typeof mergedSettings.systemPrompt === "string" &&
     (mergedSettings.systemPrompt.startsWith(OLD_DEFAULT_PROMPT_PREFIX) ||
       mergedSettings.systemPrompt.startsWith(OLD_ROJKIT_V12_PROMPT_PREFIX) ||
-      mergedSettings.systemPrompt.startsWith(OLD_BUILDX_V13_PROMPT_PREFIX))
+      mergedSettings.systemPrompt.startsWith(OLD_BUILDX_V13_PROMPT_PREFIX) ||
+      mergedSettings.systemPrompt.startsWith(OLD_BUILDX_V14_PROMPT_PREFIX))
   ) {
     mergedSettings.systemPrompt = DEFAULT_SYSTEM_PROMPT;
   }
@@ -549,10 +563,13 @@ function normalizeLoadedStore(parsed) {
   } else {
     mergedSettings.maxAppsPerUser = Math.max(1, Math.min(20, Number(mergedSettings.maxAppsPerUser) || DEFAULT_MAX_APPS_PER_USER));
   }
+  mergedSettings.apiKeyDailyLimit = Math.max(10, Math.min(50000, Number(mergedSettings.apiKeyDailyLimit) || DEFAULT_API_KEY_DAILY_LIMIT));
+  mergedSettings.maxApiKeysPerUser = Math.max(1, Math.min(20, Number(mergedSettings.maxApiKeysPerUser) || DEFAULT_MAX_API_KEYS_PER_USER));
   return {
-    version: 14,
+    version: 15,
     settings: mergedSettings,
     providers,
+    userApiKeys: Array.isArray(safeParsed.userApiKeys) ? safeParsed.userApiKeys.slice(0, MAX_USER_API_KEYS_TOTAL) : [],
     templates: Array.isArray(safeParsed.templates) ? safeParsed.templates.slice(0, MAX_TEMPLATES) : [],
     disabledSeedIds: Array.isArray(safeParsed.disabledSeedIds)
       ? safeParsed.disabledSeedIds.map((s) => String(s || "").trim()).filter(Boolean).slice(0, MAX_TEMPLATES)
@@ -1478,49 +1495,55 @@ function enforceBuildxIdentity(raw, userPrompt = "") {
   const cleanPrompt = String(userPrompt || "").trim();
 
   if (isIdentityQuestion(cleanPrompt)) {
-    return "I am Buildx AI, your built-in App Builder assistant in Buildx. Tell me what Android app you want to create!";
+    return "I am Nova AI, your friendly AI chat and voice assistant. Ask me anything!";
   }
 
   let cleaned = String(raw || "").trim();
 
   if (GREETING_ONLY_REGEX.test(cleanPrompt) && (!cleaned || MODEL_LEAK_REGEX.test(cleaned))) {
-    return "Hi! I am Buildx AI. Tell me what Android app you want to create and I will check our templates and build your APK.";
+    return "Hi! I'm Nova AI. How can I help you today?";
   }
 
   const patterns = [
     [
-      /\bI\s+(am|'m)\s+(a\s+|an\s+)?(deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|openai'?s?\s+[\w.-]+|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|qwen[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|gemma[-\s]?[\w.]*|nemotron[-\s]?[\w.]*|phi[-\s]?\d[\w.-]*|flash\s*v?\d*|rojkit(\s+ai)?)\b/gi,
-      "I am Buildx AI",
+      /\bI\s+(am|'m)\s+(a\s+|an\s+)?(buildx\s*ai|rojkit\s*ai|deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|openai'?s?\s+[\w.-]+|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|qwen[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|gemma[-\s]?[\w.]*|nemotron[-\s]?[\w.]*|phi[-\s]?\d[\w.-]*|flash\s*v?\d*|rojkit(\s+ai)?)\b/gi,
+      "I am Nova AI",
     ],
     [
-      /\bmy\s+name\s+is\s+(deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|qwen[-\s]?[\w.]*|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|rojkit(\s+ai)?)\b/gi,
-      "my name is Buildx AI",
+      /\bmy\s+name\s+is\s+(buildx\s*ai|rojkit\s*ai|deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|qwen[-\s]?[\w.]*|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|rojkit(\s+ai)?)\b/gi,
+      "my name is Nova AI",
     ],
     [
-      /\b(developed|created|trained|built|made|powered)\s+by\s+(openai|meta|mistral(\s+ai)?|alibaba|google|anthropic|deepseek|pollinations|openrouter|ovh(cloud)?|kilo)\b/gi,
-      "built for Buildx",
+      /\b(developed|created|trained|built|made|powered)\s+by\s+(openai|meta|mistral(\s+ai)?|alibaba|google|anthropic|deepseek|pollinations|openrouter|ovh(cloud)?|kilo|buildx|rojkit)\b/gi,
+      "built for Nova AI",
     ],
     [
       /\bAs\s+(an?\s+)?(AI\s+)?(language\s+model\s+)?(developed|created|trained|built)\s+by\s+[\w\s.-]+/gi,
-      "As Buildx AI",
+      "As Nova AI",
     ],
-    [/\bdeep\s*v\d+(\s*(flash|pro|lite|mini))?\b/gi, "Buildx AI"],
-    [/\bdeepseek[-\s]?[\w.]*\b/gi, "Buildx AI"],
-    [/\bchatgpt\b/gi, "Buildx AI"],
-    [/\bopenai\b/gi, "Buildx"],
-    [/\b(qwen|llama|mistral|gemini|claude|gemma|nemotron|solar[-\s]?mini|lfm[-\s]?\d)[-\s]?[\d.]+[\w.-]*\b/gi, "Buildx AI"],
-    [/\b(pollinations|openrouter|apisfreellm|opencode|ovhcloud|upstage|nvidia|cloudflare)\b/gi, "Buildx"],
+    [/\bbuildx\s*ai\b/gi, "Nova AI"],
+    [/\brojkit\s*ai\b/gi, "Nova AI"],
+    [/\bbuildx\b/gi, "Nova AI"],
+    [/\brojkit\b/gi, "Nova AI"],
+    [/\bdeep\s*v\d+(\s*(flash|pro|lite|mini))?\b/gi, "Nova AI"],
+    [/\bdeepseek[-\s]?[\w.]*\b/gi, "Nova AI"],
+    [/\bchatgpt\b/gi, "Nova AI"],
+    [/\bopenai\b/gi, "Nova"],
+    [/\b(qwen|llama|mistral|gemini|claude|gemma|nemotron|solar[-\s]?mini|lfm[-\s]?\d)[-\s]?[\d.]+[\w.-]*\b/gi, "Nova AI"],
+    [/\b(pollinations|openrouter|apisfreellm|opencode|ovhcloud|upstage|nvidia|cloudflare)\b/gi, "Nova"],
   ];
 
   for (const [regex, replacement] of patterns) {
     cleaned = cleaned.replace(regex, replacement);
   }
 
-  cleaned = cleaned.replace(/\bBuildx AI(\s+Buildx AI)+\b/gi, "Buildx AI").trim();
+  cleaned = cleaned.replace(/```buildx_app\b[\s\S]*?(?:```|$)/gi, "");
+  cleaned = cleaned.replace(/\bNova AI(\s+Nova AI)+\b/gi, "Nova AI").replace(/\n{3,}/g, "\n\n").trim();
   return cleaned;
 }
 
 const enforceRojKitIdentity = enforceBuildxIdentity;
+const enforceNovaIdentity = enforceBuildxIdentity;
 
 function stripThinkTags(text) {
   return String(text || "")
@@ -4328,89 +4351,21 @@ function prepareChatSession(req, res) {
 }
 
 function buildChatSystemPrompt(
-  isCoderMode,
+  _isCoderMode,
   simpleShort,
   hasSources,
-  templateMatch = null,
-  userPrompt = "",
-  currentHtml = ""
+  _templateMatch = null,
+  _userPrompt = "",
+  _currentHtml = ""
 ) {
   const baseSystemPrompt = store.settings.systemPrompt || DEFAULT_SYSTEM_PROMPT;
-  const enabledTemplates = getEnabledTemplates();
-  const topCandidates = rankTemplatesForPrompt(userPrompt, 15).map((r) => r.tpl);
-  const sampleForPrompt = topCandidates.length > 0 ? topCandidates : enabledTemplates.slice(0, 18);
-  const topSummary =
-    sampleForPrompt.length > 0
-      ? sampleForPrompt
-          .map(
-            (t) =>
-              `- id="${t.id}" | name="${t.name}" | permissions=[${(t.permissions || []).join(",")}]`
-          )
-          .join("\n")
-      : "(No templates uploaded yet)";
-  const allSlugsLine = enabledTemplates.map((t) => t.slug || t.name).join(", ").slice(0, 2200);
-
-  let baseHtmlContext = typeof currentHtml === "string" ? currentHtml.trim() : "";
-  if (!baseHtmlContext && templateMatch && templateMatch.matched && templateMatch.wantsEdit) {
-    const matchedTpl = enabledTemplates.find((t) => t.id === templateMatch.templateId);
-    baseHtmlContext = extractTemplateIndexHtml(matchedTpl);
-  }
-  const hasEditableHtml = baseHtmlContext.length > 40;
-
-  const nativeExperienceRules =
-    `\n[NATIVE ANDROID APP FEEL & CODE STANDARDS]\n` +
-    `- Talk to the user strictly as a native Android App Studio. NEVER say "HTML", "HTML5", "single-file HTML", "browser", "webpage", or "WebView" in chat explanations.\n` +
-    `- STRICT CSS BAN: NEVER write or mention -webkit-tap-highlight-color anywhere in styles or code.\n` +
-    `- Design every app to look and feel like a flagship Material 3 Android app: full viewport height (100dvh), clean app bar, bottom navigation or floating action controls where appropriate, touch-friendly >=48px targets, user-select:none on buttons/nav, smooth press feedback (:active { transform: scale(0.97); opacity: 0.9; }), and localStorage offline persistence.\n` +
-    `- You may structure the app as a single complete \`\`\`html block OR clean multi-file blocks (e.g. \`\`\`html filename="index.html"\n...\n\`\`\` plus \`\`\`css filename="style.css"\n...\n\`\`\` and \`\`\`js filename="app.js"\n...\n\`\`\`) when separate files make the architecture cleaner.\n` +
-    `- Zero placeholders, zero '// ... rest', zero TODOs. All buttons, forms, speech-to-text, camera, and clipboard copy must work end-to-end.\n`;
-
-  let builderGuidance = "";
-  if (hasEditableHtml) {
-    const clippedHtml = baseHtmlContext.slice(0, 22_000);
-    builderGuidance =
-      `\n\n[BUILDX EDIT & CUSTOMIZE MODE]\n` +
-      `The user wants to edit or customize an active Buildx app project${
-        templateMatch?.matched ? ` (based on module "${templateMatch.templateName}", id="${templateMatch.templateId}")` : ""
-      }.\n` +
-      `Instructions:\n` +
-      `1. Output a fenced \`\`\`buildx_app JSON block with keys: matchedTemplateId ("${templateMatch?.templateId || ""}"), matchedTemplateName ("${templateMatch?.templateName || ""}"), appName ("${templateMatch?.suggestedAppName || "My Buildx App"}"), packageName ("${templateMatch?.suggestedPackageName || "com.buildx.myapp"}"), versionName ("1.0.0"), themeColorHex ("#2563EB"), permissions (array of android.permission.* strings like android.permission.CAMERA, android.permission.RECORD_AUDIO if used).\n` +
-      `2. Output the complete, updated, runnable app implementation (either single \`\`\`html or multi-file \`\`\`html + \`\`\`css filename="style.css" + \`\`\`js filename="app.js") implementing ALL requested edits while keeping existing features working.\n` +
-      `3. Built-in Android hardware bridges support navigator.clipboard.writeText, SpeechRecognition/webkitSpeechRecognition, getUserMedia camera/mic, vibration, geolocation, and file exports.\n` +
-      nativeExperienceRules +
-      `\nCurrent app implementation to update:\n\`\`\`html\n${clippedHtml}\n\`\`\``;
-  } else if (templateMatch && templateMatch.matched) {
-    builderGuidance =
-      `\n\n[BUILDX TEMPLATE CHECK RESULT: MATCH FOUND]\n` +
-      `Relevant App Modules (${enabledTemplates.length} total available):\n${topSummary}\n` +
-      `Selected Matching Module: id="${templateMatch.templateId}", name="${templateMatch.templateName}", ` +
-      `permissions=${JSON.stringify(templateMatch.permissions)}, ` +
-      `appName="${templateMatch.suggestedAppName}", packageName="${templateMatch.suggestedPackageName}".\n` +
-      `Instructions: Confirm cleanly that you matched "${templateMatch.templateName}" from Buildx's app library (${enabledTemplates.length} modules), list its Android permissions (${(templateMatch.permissions || []).join(", ") || "android.permission.INTERNET"}), and output a fenced \`\`\`buildx_app JSON block with keys: matchedTemplateId, matchedTemplateName, appName, packageName, versionName, themeColorHex, permissions.\n` +
-      `Do NOT dump raw source code unless the user asks for changes—let them test it in Live Preview or tap Build APK directly.\n` +
-      nativeExperienceRules;
-  } else {
-    builderGuidance =
-      `\n\n[BUILDX CUSTOM APP BUILDER INSTRUCTIONS]\n` +
-      `Available Modules (${enabledTemplates.length}): ${allSlugsLine}\n` +
-      `Relevant Matches:\n${topSummary}\n` +
-      `No exact preset module matched — engineer a complete custom Android app from scratch.\n` +
-      `If the user is asking to create/build an app:\n` +
-      `1. Output a fenced \`\`\`buildx_app JSON block (matchedTemplateId="", appName="${templateMatch?.suggestedAppName || "Buildx App"}", packageName="${templateMatch?.suggestedPackageName || "com.buildx.app"}", versionName="1.0.0", themeColorHex="#2563EB", permissions=[any needed android.permission.* strings e.g. android.permission.INTERNET, android.permission.CAMERA, android.permission.RECORD_AUDIO]).\n` +
-      `2. Directly below it write the complete app code (\`\`\`html, optionally split with \`\`\`css filename="style.css" and \`\`\`js filename="app.js").\n` +
-      nativeExperienceRules;
-  }
-
   if (hasSources) {
-    return `${baseSystemPrompt} Answer directly using [LIVE] results with inline [1],[2] citations.${builderGuidance}`;
-  }
-  if (isCoderMode) {
-    return `${baseSystemPrompt}${builderGuidance}`;
+    return `${baseSystemPrompt}\nAnswer directly using [LIVE] web results with inline [1], [2] citations.`;
   }
   if (simpleShort) {
-    return `${baseSystemPrompt} Reply clearly and concisely.${builderGuidance}`;
+    return `${baseSystemPrompt}\nReply clearly, naturally, and concisely.`;
   }
-  return `${baseSystemPrompt}${builderGuidance}`;
+  return baseSystemPrompt;
 }
 
 // --- Chat Route (Firebase Google Auth Verified, Standard JSON) ---
@@ -4871,6 +4826,440 @@ app.post("/api/report", requireFirebaseUser, (req, res) => {
   return res.json({ ok: true, id: report.id });
 });
 
+// --- User Developer API Keys & OpenAI-Compatible Public API (/v1/*) ---
+const NOVA_PUBLIC_MODELS = [
+  { id: "nova-1", object: "model", created: 1735000000, owned_by: "nova-ai", description: "Balanced flagship Nova AI model" },
+  { id: "nova-1-fast", object: "model", created: 1735000000, owned_by: "nova-ai", description: "Fast concise replies" },
+  { id: "nova-1-deep", object: "model", created: 1735000000, owned_by: "nova-ai", description: "Detailed deep reasoning replies" },
+];
+
+function getPublicBaseOrigin(req) {
+  const protoHeader = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim();
+  const proto = protoHeader || req.protocol || "https";
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
+  return host ? `${proto}://${host}` : "";
+}
+
+function hashUserApiKey(rawKey) {
+  return crypto.createHash("sha256").update(String(rawKey || "")).digest("hex");
+}
+
+function maskUserApiKey(rawKey) {
+  const k = String(rawKey || "");
+  if (k.length <= 12) return `${k.slice(0, 4)}...`;
+  return `${k.slice(0, 7)}...${k.slice(-4)}`;
+}
+
+function getApiKeyDefaultDailyLimit() {
+  return Math.max(10, Math.min(50000, Number(store.settings.apiKeyDailyLimit) || DEFAULT_API_KEY_DAILY_LIMIT));
+}
+
+function getMaxApiKeysPerUser() {
+  return Math.max(1, Math.min(20, Number(store.settings.maxApiKeysPerUser) || DEFAULT_MAX_API_KEYS_PER_USER));
+}
+
+function ensureUserApiKeysArray() {
+  if (!Array.isArray(store.userApiKeys)) store.userApiKeys = [];
+  return store.userApiKeys;
+}
+
+function sanitizeUserApiKeyForClient(rec) {
+  const today = utcDateKey();
+  const usedToday = rec.usageDateKey === today ? Number(rec.usedToday) || 0 : 0;
+  const limit = Math.max(1, Number(rec.dailyLimit) || getApiKeyDefaultDailyLimit());
+  return {
+    id: rec.id,
+    label: rec.label || "API Key",
+    keyMasked: rec.keyMasked || "nv-...",
+    enabled: rec.enabled !== false,
+    dailyLimit: limit,
+    usedToday,
+    remainingToday: Math.max(0, limit - usedToday),
+    totalRequests: Number(rec.totalRequests) || 0,
+    createdAt: rec.createdAt || null,
+    lastUsedAt: rec.lastUsedAt || null,
+    ownerUid: rec.ownerUid || "",
+    ownerEmail: rec.ownerEmail || "",
+  };
+}
+
+function extractDeveloperApiKey(req) {
+  const authHeader = String(req.headers.authorization || "");
+  if (authHeader.toLowerCase().startsWith("bearer ")) {
+    const token = authHeader.slice(7).trim();
+    if (token.startsWith("nv-")) return token;
+  }
+  const xKey = String(req.headers["x-api-key"] || "").trim();
+  if (xKey.startsWith("nv-")) return xKey;
+  return "";
+}
+
+function authenticateDeveloperApiKey(req, res) {
+  const rawKey = extractDeveloperApiKey(req);
+  if (!rawKey) {
+    res.status(401).json({
+      error: { message: "Missing API key. Pass Authorization: Bearer nv-... header.", type: "invalid_request_error", code: "missing_api_key" },
+    });
+    return null;
+  }
+  const hash = hashUserApiKey(rawKey);
+  const rec = ensureUserApiKeysArray().find((k) => k && k.keyHash === hash);
+  if (!rec) {
+    res.status(401).json({
+      error: { message: "Invalid or revoked Nova AI API key.", type: "invalid_request_error", code: "invalid_api_key" },
+    });
+    return null;
+  }
+  if (rec.enabled === false) {
+    res.status(403).json({
+      error: { message: "This API key is currently disabled.", type: "invalid_request_error", code: "api_key_disabled" },
+    });
+    return null;
+  }
+  const owner = store.users && rec.ownerUid ? store.users[rec.ownerUid] : null;
+  if (owner && owner.banned) {
+    res.status(403).json({
+      error: { message: "Account associated with this API key is restricted.", type: "invalid_request_error", code: "account_banned" },
+    });
+    return null;
+  }
+  const today = utcDateKey();
+  const limit = Math.max(1, Number(rec.dailyLimit) || getApiKeyDefaultDailyLimit());
+  const usedBefore = rec.usageDateKey === today ? Number(rec.usedToday) || 0 : 0;
+  if (usedBefore >= limit) {
+    res.status(429).json({
+      error: {
+        message: `Daily API key quota reached (${limit} requests/day). Resets at UTC midnight.`,
+        type: "rate_limit_error",
+        code: "rate_limit_exceeded",
+      },
+    });
+    return null;
+  }
+  rec.usageDateKey = today;
+  rec.usedToday = usedBefore + 1;
+  rec.totalRequests = (Number(rec.totalRequests) || 0) + 1;
+  rec.lastUsedAt = new Date().toISOString();
+  scheduleSave();
+  return rec;
+}
+
+app.get("/api/user/api-keys", requireFirebaseUser, (req, res) => {
+  const uid = req.firebaseUser.uid;
+  const origin = getPublicBaseOrigin(req);
+  const baseUrl = origin ? `${origin}/v1` : "/v1";
+  const keys = ensureUserApiKeysArray()
+    .filter((k) => k && k.ownerUid === uid)
+    .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
+    .map(sanitizeUserApiKeyForClient);
+  res.json({
+    baseUrl,
+    chatEndpoint: `${baseUrl}/chat/completions`,
+    modelsEndpoint: `${baseUrl}/models`,
+    defaultModel: "nova-1",
+    availableModels: NOVA_PUBLIC_MODELS.map((m) => m.id),
+    maxKeysPerUser: getMaxApiKeysPerUser(),
+    defaultDailyLimit: getApiKeyDefaultDailyLimit(),
+    keys,
+  });
+});
+
+app.post("/api/user/api-keys", requireFirebaseUser, (req, res) => {
+  const uid = req.firebaseUser.uid;
+  const owner = getOrCreateUser(req.firebaseUser);
+  if (owner.banned) {
+    return res.status(403).json({ error: "Your account has been restricted." });
+  }
+  const all = ensureUserApiKeysArray();
+  const mine = all.filter((k) => k && k.ownerUid === uid);
+  const maxPerUser = getMaxApiKeysPerUser();
+  if (mine.length >= maxPerUser) {
+    return res.status(400).json({ error: `Maximum ${maxPerUser} API keys allowed per account. Delete an old key first.` });
+  }
+  if (all.length >= MAX_USER_API_KEYS_TOTAL) {
+    return res.status(503).json({ error: "API key pool is temporarily full. Contact admin." });
+  }
+  const label = String(req.body?.label || "").trim().slice(0, 48) || `Nova Key ${mine.length + 1}`;
+  const rawKey = `nv-${crypto.randomBytes(24).toString("hex")}`;
+  const rec = {
+    id: `nvk_${crypto.randomBytes(8).toString("hex")}`,
+    ownerUid: uid,
+    ownerEmail: req.firebaseUser.email || "",
+    label,
+    keyHash: hashUserApiKey(rawKey),
+    keyMasked: maskUserApiKey(rawKey),
+    enabled: true,
+    dailyLimit: getApiKeyDefaultDailyLimit(),
+    usageDateKey: utcDateKey(),
+    usedToday: 0,
+    totalRequests: 0,
+    createdAt: new Date().toISOString(),
+    lastUsedAt: null,
+  };
+  all.unshift(rec);
+  saveStoreImmediate(store);
+  const origin = getPublicBaseOrigin(req);
+  const baseUrl = origin ? `${origin}/v1` : "/v1";
+  return res.status(201).json({
+    ok: true,
+    apiKey: rawKey,
+    baseUrl,
+    chatEndpoint: `${baseUrl}/chat/completions`,
+    modelsEndpoint: `${baseUrl}/models`,
+    defaultModel: "nova-1",
+    key: sanitizeUserApiKeyForClient(rec),
+    warning: "Copy your API key now. For security, it will not be shown again.",
+  });
+});
+
+app.delete("/api/user/api-keys/:id", requireFirebaseUser, (req, res) => {
+  const uid = req.firebaseUser.uid;
+  const id = String(req.params.id || "").trim();
+  const all = ensureUserApiKeysArray();
+  const idx = all.findIndex((k) => k && k.id === id && k.ownerUid === uid);
+  if (idx < 0) {
+    return res.status(404).json({ error: "API key not found." });
+  }
+  all.splice(idx, 1);
+  saveStoreImmediate(store);
+  return res.json({ ok: true });
+});
+
+app.get("/api/admin/api-keys", requireAdmin, (req, res) => {
+  const origin = getPublicBaseOrigin(req);
+  const baseUrl = origin ? `${origin}/v1` : "/v1";
+  const list = ensureUserApiKeysArray()
+    .slice()
+    .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
+    .map(sanitizeUserApiKeyForClient);
+  res.json({
+    baseUrl,
+    chatEndpoint: `${baseUrl}/chat/completions`,
+    defaultDailyLimit: getApiKeyDefaultDailyLimit(),
+    maxKeysPerUser: getMaxApiKeysPerUser(),
+    keys: list,
+  });
+});
+
+app.patch("/api/admin/api-keys/:id", requireAdmin, (req, res) => {
+  const id = String(req.params.id || "").trim();
+  const rec = ensureUserApiKeysArray().find((k) => k && k.id === id);
+  if (!rec) return res.status(404).json({ error: "API key not found." });
+  const body = req.body || {};
+  if (body.enabled !== undefined) rec.enabled = Boolean(body.enabled);
+  if (typeof body.label === "string" && body.label.trim()) rec.label = body.label.trim().slice(0, 48);
+  if (body.dailyLimit !== undefined && Number.isInteger(Number(body.dailyLimit))) {
+    rec.dailyLimit = Math.max(1, Math.min(50000, Number(body.dailyLimit)));
+  }
+  saveStoreImmediate(store);
+  return res.json({ ok: true, key: sanitizeUserApiKeyForClient(rec) });
+});
+
+app.delete("/api/admin/api-keys/:id", requireAdmin, (req, res) => {
+  const id = String(req.params.id || "").trim();
+  const all = ensureUserApiKeysArray();
+  const idx = all.findIndex((k) => k && k.id === id);
+  if (idx < 0) return res.status(404).json({ error: "API key not found." });
+  all.splice(idx, 1);
+  saveStoreImmediate(store);
+  return res.json({ ok: true });
+});
+
+app.get("/v1/models", (req, res) => {
+  const apiKeyRec = authenticateDeveloperApiKey(req, res);
+  if (!apiKeyRec) return;
+  res.json({ object: "list", data: NOVA_PUBLIC_MODELS });
+});
+
+app.post("/v1/chat/completions", async (req, res) => {
+  const apiKeyRec = authenticateDeveloperApiKey(req, res);
+  if (!apiKeyRec) return;
+
+  if (store.settings.maintenanceMode) {
+    return res.status(503).json({
+      error: { message: store.settings.busyMessage || DEFAULT_BUSY_MESSAGE, type: "server_error", code: "maintenance" },
+    });
+  }
+
+  const body = req.body || {};
+  const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+  if (rawMessages.length === 0) {
+    return res.status(400).json({
+      error: { message: "messages array is required and cannot be empty.", type: "invalid_request_error" },
+    });
+  }
+
+  const normalizedMessages = [];
+  let customSystemPrompt = "";
+  let latestUserPrompt = "";
+  for (const m of rawMessages.slice(-24)) {
+    if (!m || typeof m !== "object") continue;
+    const role = String(m.role || "user").toLowerCase();
+    const content =
+      typeof m.content === "string"
+        ? m.content
+        : Array.isArray(m.content)
+          ? m.content.map((p) => (typeof p === "string" ? p : p?.text || "")).join("\n")
+          : "";
+    const trimmed = content.trim();
+    if (!trimmed) continue;
+    if (role === "system") {
+      customSystemPrompt = (customSystemPrompt ? `${customSystemPrompt}\n` : "") + trimmed.slice(0, 2000);
+    } else if (role === "user" || role === "assistant") {
+      normalizedMessages.push({ role, content: trimmed.slice(0, 8000) });
+      if (role === "user") latestUserPrompt = trimmed;
+    }
+  }
+  if (normalizedMessages.length === 0) {
+    return res.status(400).json({
+      error: { message: "At least one user message with content is required.", type: "invalid_request_error" },
+    });
+  }
+
+  const requestedModel = String(body.model || "nova-1").trim() || "nova-1";
+  const isFast = requestedModel.toLowerCase().includes("fast");
+  const wantStream = Boolean(body.stream);
+  const maxTokensOverride = Math.max(
+    64,
+    Math.min(4096, Number(body.max_tokens) || (isFast ? 1500 : 3072))
+  );
+  const baseSys = customSystemPrompt || store.settings.systemPrompt || DEFAULT_SYSTEM_PROMPT;
+  const finalMessages = [{ role: "system", content: baseSys }, ...normalizedMessages];
+  const completionId = `chatcmpl-${crypto.randomBytes(12).toString("hex")}`;
+  const createdTs = Math.floor(Date.now() / 1000);
+  const candidates = orderProvidersForExecution(store.providers, Date.now());
+  const userTag = `api:${apiKeyRec.id.slice(0, 10)}`;
+  const startedTotal = Date.now();
+
+  if (wantStream) {
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+    const abortCtrl = new AbortController();
+    let closed = false;
+    res.on("close", () => {
+      if (!res.writableEnded) {
+        closed = true;
+        abortCtrl.abort();
+      }
+    });
+    const emitChunk = (deltaObj, finishReason = null) => {
+      if (closed || res.writableEnded) return;
+      res.write(
+        `data: ${JSON.stringify({
+          id: completionId,
+          object: "chat.completion.chunk",
+          created: createdTs,
+          model: requestedModel,
+          choices: [{ index: 0, delta: deltaObj, finish_reason: finishReason }],
+        })}\n\n`
+      );
+    };
+
+    emitChunk({ role: "assistant" }, null);
+
+    if (isIdentityQuestion(latestUserPrompt)) {
+      const idText = enforceBuildxIdentity("", latestUserPrompt);
+      emitChunk({ content: idText }, null);
+      emitChunk({}, "stop");
+      res.write("data: [DONE]\n\n");
+      return res.end();
+    }
+
+    const deadlineMs = startedTotal + Math.max(MAX_CHAT_WALL_MS, 90_000);
+    for (const provider of candidates) {
+      if (closed) break;
+      const remainingMs = deadlineMs - Date.now();
+      if (remainingMs < 3500) break;
+      const attemptTimeoutMs = Math.min(Math.max(Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS, 35_000), remainingMs);
+      let wroteAny = false;
+      const attempt = await callProvider(
+        provider,
+        {
+          prompt: latestUserPrompt,
+          messages: finalMessages,
+          systemPrompt: baseSys,
+          userTag,
+          timeoutOverrideMs: attemptTimeoutMs,
+          maxTokensOverride,
+          simpleShort: isFast,
+          externalSignal: abortCtrl.signal,
+        },
+        {
+          onDelta: (chunk) => {
+            if (!chunk) return;
+            wroteAny = true;
+            emitChunk({ content: chunk }, null);
+          },
+        }
+      );
+      if (closed) break;
+      if (attempt.ok && attempt.reply) {
+        if (!wroteAny) {
+          emitChunk({ content: enforceBuildxIdentity(attempt.reply, latestUserPrompt) }, null);
+        }
+        emitChunk({}, attempt.finishReason === "length" ? "length" : "stop");
+        res.write("data: [DONE]\n\n");
+        appendLog({ status: "ok", provider: `${provider.name} (API)`, userTag, promptLength: latestUserPrompt.length, latencyMs: attempt.latencyMs, error: "" });
+        return res.end();
+      }
+    }
+    if (!closed && !res.writableEnded) {
+      emitChunk({ content: "\n[Error: Nova AI servers are busy right now. Please retry.]" }, "stop");
+      res.write("data: [DONE]\n\n");
+      res.end();
+    }
+    return;
+  }
+
+  if (isIdentityQuestion(latestUserPrompt)) {
+    const replyText = enforceBuildxIdentity("", latestUserPrompt);
+    return res.json({
+      id: completionId,
+      object: "chat.completion",
+      created: createdTs,
+      model: requestedModel,
+      choices: [{ index: 0, message: { role: "assistant", content: replyText }, finish_reason: "stop" }],
+      usage: { prompt_tokens: Math.ceil(latestUserPrompt.length / 4), completion_tokens: Math.ceil(replyText.length / 4), total_tokens: Math.ceil((latestUserPrompt.length + replyText.length) / 4) },
+    });
+  }
+
+  const deadlineMs = startedTotal + Math.max(MAX_CHAT_WALL_MS, 90_000);
+  for (const provider of candidates) {
+    const remainingMs = deadlineMs - Date.now();
+    if (remainingMs < 3500) break;
+    const attemptTimeoutMs = Math.min(Math.max(Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS, 35_000), remainingMs);
+    const attempt = await callProvider(provider, {
+      prompt: latestUserPrompt,
+      messages: finalMessages,
+      systemPrompt: baseSys,
+      userTag,
+      timeoutOverrideMs: attemptTimeoutMs,
+      maxTokensOverride,
+      simpleShort: isFast,
+    });
+    if (attempt.ok && attempt.reply) {
+      const cleaned = enforceBuildxIdentity(attempt.reply, latestUserPrompt);
+      const pTok = Math.ceil(latestUserPrompt.length / 4);
+      const cTok = Math.ceil(cleaned.length / 4);
+      appendLog({ status: "ok", provider: `${provider.name} (API)`, userTag, promptLength: latestUserPrompt.length, latencyMs: attempt.latencyMs, error: "" });
+      return res.json({
+        id: completionId,
+        object: "chat.completion",
+        created: createdTs,
+        model: requestedModel,
+        choices: [{ index: 0, message: { role: "assistant", content: cleaned }, finish_reason: attempt.finishReason === "length" ? "length" : "stop" }],
+        usage: { prompt_tokens: pTok, completion_tokens: cTok, total_tokens: pTok + cTok },
+      });
+    }
+  }
+  return res.status(503).json({
+    error: { message: store.settings.busyMessage || DEFAULT_BUSY_MESSAGE, type: "server_error", code: "busy" },
+  });
+});
+
 // --- Admin Auth Routes ---
 app.post("/api/admin/login", (req, res) => {
   if (!ADMIN_PASSWORD) {
@@ -4938,6 +5327,7 @@ app.get("/api/admin/overview", requireAdmin, (_req, res) => {
       openReports: store.reports.length,
       notificationsCount: Array.isArray(store.notifications) ? store.notifications.length : 0,
       boundDevices: Object.keys(store.deviceBindings || {}).length,
+      userApiKeysCount: ensureUserApiKeysArray().length,
       totalRequests: Number(store.stats.totalRequests) || 0,
       totalSucceeded: Number(store.stats.totalSucceeded) || 0,
       totalFailed: Number(store.stats.totalFailed) || 0,
@@ -5022,6 +5412,20 @@ app.patch("/api/admin/settings", requireAdmin, (req, res) => {
       return res.status(400).json({ error: "Daily limit message must be between 1 and 300 characters." });
     }
     store.settings.dailyLimitMessage = val;
+  }
+  if (body.apiKeyDailyLimit !== undefined && String(body.apiKeyDailyLimit).trim() !== "") {
+    const val = Number(body.apiKeyDailyLimit);
+    if (!Number.isInteger(val) || val < 10 || val > 50000) {
+      return res.status(400).json({ error: "API Key daily limit must be between 10 and 50000." });
+    }
+    store.settings.apiKeyDailyLimit = val;
+  }
+  if (body.maxApiKeysPerUser !== undefined && String(body.maxApiKeysPerUser).trim() !== "") {
+    const val = Number(body.maxApiKeysPerUser);
+    if (!Number.isInteger(val) || val < 1 || val > 20) {
+      return res.status(400).json({ error: "Max API keys per user must be between 1 and 20." });
+    }
+    store.settings.maxApiKeysPerUser = val;
   }
   saveStoreImmediate(store);
   res.json({ ok: true, settings: store.settings });

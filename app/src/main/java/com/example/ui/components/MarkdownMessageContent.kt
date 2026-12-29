@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
@@ -22,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,10 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import android.content.ClipData
-import android.content.ClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -53,13 +51,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.AiChatHelpers
 import com.example.ui.theme.AppIcons
-import com.example.ui.theme.BuildxBlue
 import com.example.ui.theme.BuildxBlueSoft
-import com.example.ui.theme.BuildxEmerald
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.NovaEmerald
+import com.example.ui.theme.NovaMint
 import com.example.ui.theme.softTint
-import org.json.JSONObject
 
 private sealed interface MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock
@@ -78,24 +75,25 @@ fun MarkdownMessageContent(
     textColor: Color,
     modifier: Modifier = Modifier
 ) {
-    val blocks = remember(markdown) { parseMarkdownBlocks(markdown) }
+    val cleanMarkdown = remember(markdown) { AiChatHelpers.stripBuildxAppBlocks(markdown) }
+    val blocks = remember(cleanMarkdown) { parseMarkdownBlocks(cleanMarkdown) }
     val isDark = LocalIsDarkTheme.current
-    val inlineCodeBg = if (isDark) Color(0xFF1E293B) else Color(0xFFE0ECFF)
-    val inlineCodeFg = if (isDark) Color(0xFF93C5FD) else Color(0xFF1E40AF)
-    val linkColor = if (isDark) Color(0xFF93C5FD) else BuildxBlue
+    val inlineCodeBg = if (isDark) Color(0xFF1F242D) else Color(0xFFE9EDF3)
+    val inlineCodeFg = if (isDark) NovaMint else Color(0xFF0B6B53)
+    val linkColor = if (isDark) NovaMint else NovaEmerald
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         blocks.forEach { block ->
             when (block) {
                 is MdBlock.Heading -> {
                     val headingStyle = when (block.level) {
-                        1 -> MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, lineHeight = 26.sp)
-                        2 -> MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, lineHeight = 23.sp)
-                        3 -> MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, lineHeight = 21.sp)
-                        else -> MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold, lineHeight = 20.sp)
+                        1 -> MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, lineHeight = 27.sp)
+                        2 -> MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, lineHeight = 24.sp)
+                        3 -> MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, lineHeight = 22.sp)
+                        else -> MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold, lineHeight = 21.sp)
                     }
                     MdRichText(
                         raw = block.text,
@@ -110,7 +108,7 @@ fun MarkdownMessageContent(
                 is MdBlock.Paragraph -> {
                     MdRichText(
                         raw = block.text,
-                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 23.sp),
                         textColor = textColor,
                         inlineCodeBg = inlineCodeBg,
                         inlineCodeFg = inlineCodeFg,
@@ -119,7 +117,7 @@ fun MarkdownMessageContent(
                 }
 
                 is MdBlock.BulletList -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         block.items.forEach { item ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -127,13 +125,13 @@ fun MarkdownMessageContent(
                             ) {
                                 Text(
                                     text = "•",
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = BuildxBlue,
-                                    modifier = Modifier.padding(start = 2.dp, end = 8.dp)
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = NovaEmerald,
+                                    modifier = Modifier.padding(start = 2.dp, end = 9.dp)
                                 )
                                 MdRichText(
                                     raw = item,
-                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp),
                                     textColor = textColor,
                                     inlineCodeBg = inlineCodeBg,
                                     inlineCodeFg = inlineCodeFg,
@@ -146,7 +144,7 @@ fun MarkdownMessageContent(
                 }
 
                 is MdBlock.OrderedList -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         block.items.forEach { (num, item) ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -154,13 +152,13 @@ fun MarkdownMessageContent(
                             ) {
                                 Text(
                                     text = "$num.",
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = BuildxBlue,
-                                    modifier = Modifier.padding(end = 8.dp)
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = NovaEmerald,
+                                    modifier = Modifier.padding(end = 9.dp)
                                 )
                                 MdRichText(
                                     raw = item,
-                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp),
                                     textColor = textColor,
                                     inlineCodeBg = inlineCodeBg,
                                     inlineCodeFg = inlineCodeFg,
@@ -173,24 +171,13 @@ fun MarkdownMessageContent(
                 }
 
                 is MdBlock.CodeBlock -> {
-                    if (block.language.equals("buildx_app", ignoreCase = true)) {
-                        BuildxSpecCompactBanner(rawJson = block.code)
-                    } else {
-                        val siblingAssets = remember(markdown) {
-                            AiChatHelpers.parseBuildxAppSpec(markdown)?.toExtraAssetsMap().orEmpty()
-                        }
-                        MarkdownCodeCard(
-                            language = block.language,
-                            code = block.code,
-                            extraAssets = siblingAssets
-                        )
-                    }
+                    MarkdownCodeCard(language = block.language, code = block.code)
                 }
 
                 is MdBlock.Quote -> {
                     Surface(
                         shape = RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp, topStart = 4.dp, bottomStart = 4.dp),
-                        color = softTint(BuildxBlue, BuildxBlueSoft),
+                        color = softTint(NovaEmerald, BuildxBlueSoft),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -200,15 +187,15 @@ fun MarkdownMessageContent(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .width(4.dp)
+                                    .width(3.5.dp)
                                     .fillMaxHeight()
-                                    .background(BuildxBlue)
+                                    .background(NovaEmerald)
                             )
                             MdRichText(
                                 raw = block.text,
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontStyle = FontStyle.Italic,
-                                    lineHeight = 20.sp
+                                    lineHeight = 21.sp
                                 ),
                                 textColor = textColor,
                                 inlineCodeBg = inlineCodeBg,
@@ -216,7 +203,7 @@ fun MarkdownMessageContent(
                                 linkColor = linkColor,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
                             )
                         }
                     }
@@ -239,74 +226,17 @@ fun MarkdownMessageContent(
 }
 
 @Composable
-private fun BuildxSpecCompactBanner(rawJson: String) {
-    val parsed = remember(rawJson) {
-        runCatching {
-            val obj = JSONObject(rawJson.trim())
-            val name = obj.optString("appName", "").trim()
-            val pkg = obj.optString("packageName", "").trim()
-            name to pkg
-        }.getOrDefault("" to "")
-    }
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = softTint(BuildxEmerald, Color(0xFFE6FAF3)),
-        border = BorderStroke(1.dp, BuildxEmerald.copy(alpha = 0.35f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = AppIcons.AndroidApk,
-                contentDescription = "Buildx package spec",
-                tint = BuildxEmerald,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = if (parsed.first.isNotBlank()) {
-                    "App Manifest Configured: ${parsed.first}" + if (parsed.second.isNotBlank()) " (${parsed.second})" else ""
-                } else {
-                    "Preparing Buildx App Manifest..."
-                },
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = BuildxEmerald
-            )
-        }
-    }
-}
-
-@Composable
 private fun MarkdownCodeCard(
     language: String,
-    code: String,
-    extraAssets: Map<String, ByteArray> = emptyMap()
+    code: String
 ) {
     val context = LocalContext.current
     var copied by remember(code) { mutableStateOf(false) }
-    var showHtmlPreview by remember(code) { mutableStateOf(false) }
-    val isPreviewableHtml = remember(language, code) {
-        AiChatHelpers.isHtmlPreviewable(language, code)
-    }
-
-    if (showHtmlPreview) {
-        HtmlPreviewDialog(
-            htmlCode = code,
-            extraAssets = extraAssets,
-            onDismiss = { showHtmlPreview = false }
-        )
-    }
 
     val codeBg = Color(0xFF0D1117)
     val headerBg = Color(0xFF161B22)
     val lineCount = remember(code) { if (code.isEmpty()) 0 else code.count { it == '\n' } + 1 }
-    val langLabel = when {
-        isPreviewableHtml -> "APP UI"
-        language.isNotBlank() -> language.uppercase()
-        else -> "MODULE"
-    }
+    val langLabel = language.ifBlank { "code" }.uppercase()
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -319,7 +249,7 @@ private fun MarkdownCodeCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(headerBg)
-                    .padding(horizontal = 10.dp, vertical = 2.dp),
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -330,44 +260,12 @@ private fun MarkdownCodeCard(
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = 0.3.sp
                     ),
-                    color = Color(0xFF9CA3AF),
-                    modifier = Modifier.padding(start = 2.dp)
+                    color = Color(0xFF9CA3AF)
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (isPreviewableHtml) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = Color(0xFF0E7C5B),
-                            onClick = { showHtmlPreview = true },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("code_preview_html_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = "Run app preview",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(Modifier.width(3.dp))
-                                Text(
-                                    text = "Preview",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = Color.White
-                                )
-                            }
-                        }
-                    }
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = Color(0xFF21262D),
@@ -386,12 +284,12 @@ private fun MarkdownCodeCard(
                             text = "Share",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                             color = Color(0xFFE2E8F0),
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = if (copied) Color(0xFF193C2B) else Color(0xFF1E293B),
+                        color = if (copied) Color(0xFF0E3E30) else Color(0xFF21262D),
                         onClick = {
                             context.getSystemService(ClipboardManager::class.java)
                                 ?.setPrimaryClip(ClipData.newPlainText("Code", code))
@@ -400,20 +298,20 @@ private fun MarkdownCodeCard(
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = if (copied) Icons.Rounded.Check else AppIcons.ContentCopy,
                                 contentDescription = "Copy code",
-                                tint = if (copied) Color(0xFF4ADE80) else Color(0xFFE2E8F0),
+                                tint = if (copied) NovaMint else Color(0xFFE2E8F0),
                                 modifier = Modifier.size(13.dp)
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 text = if (copied) "Copied" else "Copy",
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                color = if (copied) Color(0xFF4ADE80) else Color(0xFFE2E8F0)
+                                color = if (copied) NovaMint else Color(0xFFE2E8F0)
                             )
                         }
                     }
@@ -429,8 +327,8 @@ private fun MarkdownCodeCard(
                     text = code,
                     style = TextStyle(
                         fontFamily = JetBrainsMonoFamily,
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
+                        fontSize = 12.5.sp,
+                        lineHeight = 19.sp,
                         color = Color(0xFFF1F5F9)
                     )
                 )
@@ -459,14 +357,14 @@ private fun MarkdownTableCard(
         ) {
             Row(
                 modifier = Modifier
-                    .background(softTint(BuildxBlue, BuildxBlueSoft))
+                    .background(softTint(NovaEmerald, BuildxBlueSoft))
                     .padding(horizontal = 10.dp, vertical = 7.dp)
             ) {
                 for (i in 0 until colCount) {
                     Text(
                         text = headers.getOrElse(i) { "" },
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = BuildxBlue,
+                        color = NovaEmerald,
                         modifier = Modifier
                             .width(105.dp)
                             .padding(end = 8.dp)
@@ -552,9 +450,7 @@ private fun parseInlineMarkdown(
     return buildAnnotatedString {
         var idx = 0
         for (match in inlineRegex.findAll(text)) {
-            if (match.range.first > idx) {
-                append(text.substring(idx, match.range.first))
-            }
+            if (match.range.first > idx) append(text.substring(idx, match.range.first))
             val token = match.value
             when {
                 token.startsWith("`") && token.endsWith("`") && token.length >= 2 -> {
@@ -605,17 +501,13 @@ private fun parseInlineMarkdown(
                             append(label)
                         }
                         pop()
-                    } else {
-                        append(token)
-                    }
+                    } else append(token)
                 }
                 else -> append(token)
             }
             idx = match.range.last + 1
         }
-        if (idx < text.length) {
-            append(text.substring(idx))
-        }
+        if (idx < text.length) append(text.substring(idx))
     }
 }
 
@@ -623,16 +515,9 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
     val lines = raw.replace("\r\n", "\n").split("\n")
     val out = mutableListOf<MdBlock>()
     var i = 0
-
     while (i < lines.size) {
-        val line = lines[i]
-        val trimmed = line.trim()
-
-        if (trimmed.isEmpty()) {
-            i++
-            continue
-        }
-
+        val trimmed = lines[i].trim()
+        if (trimmed.isEmpty()) { i++; continue }
         if (trimmed.startsWith("```")) {
             val lang = trimmed.removePrefix("```").trim()
             val codeLines = mutableListOf<String>()
@@ -641,26 +526,21 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
                 codeLines.add(lines[i])
                 i++
             }
-            if (i < lines.size && lines[i].trim().startsWith("```")) {
-                i++
-            }
+            if (i < lines.size && lines[i].trim().startsWith("```")) i++
             out.add(MdBlock.CodeBlock(language = lang, code = codeLines.joinToString("\n")))
             continue
         }
-
         if (trimmed == "---" || trimmed == "***" || trimmed == "___") {
             out.add(MdBlock.Divider)
             i++
             continue
         }
-
         val headingMatch = Regex("""^(#{1,4})\s+(.+)$""").matchEntire(trimmed)
         if (headingMatch != null) {
             out.add(MdBlock.Heading(headingMatch.groupValues[1].length, headingMatch.groupValues[2].trim()))
             i++
             continue
         }
-
         if (trimmed.startsWith("|") && i + 1 < lines.size && isTableSeparatorLine(lines[i + 1])) {
             val headers = splitTableRow(trimmed)
             i += 2
@@ -672,7 +552,6 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
             out.add(MdBlock.Table(headers = headers, rows = tableRows))
             continue
         }
-
         if (trimmed.startsWith(">")) {
             val qLines = mutableListOf<String>()
             while (i < lines.size && lines[i].trim().startsWith(">")) {
@@ -682,7 +561,6 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
             out.add(MdBlock.Quote(qLines.joinToString("\n")))
             continue
         }
-
         if (trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("• ")) {
             val items = mutableListOf<String>()
             while (i < lines.size) {
@@ -698,7 +576,6 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
             out.add(MdBlock.BulletList(items))
             continue
         }
-
         val orderedMatch = Regex("""^(\d+)\.\s+(.+)$""").matchEntire(trimmed)
         if (orderedMatch != null) {
             val items = mutableListOf<Pair<Int, String>>()
@@ -710,7 +587,6 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
             out.add(MdBlock.OrderedList(items))
             continue
         }
-
         val para = mutableListOf<String>()
         while (i < lines.size) {
             val cur = lines[i]
@@ -726,19 +602,12 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
                 t == "***" ||
                 Regex("""^\d+\.\s+.+$""").matches(t) ||
                 (t.startsWith("|") && i + 1 < lines.size && isTableSeparatorLine(lines[i + 1]))
-            ) {
-                break
-            }
+            ) break
             para.add(cur.trimEnd())
             i++
         }
-        if (para.isNotEmpty()) {
-            out.add(MdBlock.Paragraph(para.joinToString("\n")))
-        } else {
-            i++
-        }
+        if (para.isNotEmpty()) out.add(MdBlock.Paragraph(para.joinToString("\n"))) else i++
     }
-
     return out
 }
 
@@ -748,8 +617,4 @@ private fun isTableSeparatorLine(line: String): Boolean {
 }
 
 private fun splitTableRow(line: String): List<String> =
-    line.trim()
-        .removePrefix("|")
-        .removeSuffix("|")
-        .split("|")
-        .map { it.trim() }
+    line.trim().removePrefix("|").removeSuffix("|").split("|").map { it.trim() }

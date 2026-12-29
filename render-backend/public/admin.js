@@ -106,6 +106,7 @@
     try {
       await Promise.all([
         loadOverview(),
+        loadApiKeys(),
         loadTemplates(),
         loadProviders(),
         loadNotifications(),
@@ -147,8 +148,7 @@
     grid.replaceChildren();
     const maxApps = cfg.maxAppsPerUser ?? s.maxAppsPerUser ?? 5;
     const cards = [
-      ["App Templates", `${s.enabledTemplates ?? 0} / ${s.totalTemplates ?? 0}`],
-      [`Projects Built (${maxApps}/user)`, s.totalBuiltApps ?? 0],
+      ["User API Keys", s.userApiKeysCount ?? 0],
       ["Tokens Used Today", s.messagesToday ?? 0],
       ["Active Users Today", s.activeToday ?? 0],
       ["Total Users", s.totalUsers ?? 0],
@@ -166,6 +166,12 @@
 
     $("dailyLimitInput").value = cfg.dailyLimit ?? 40;
     $("maxCharsInput").value = cfg.maxPromptChars ?? 4000;
+    if ($("apiKeyDailyLimitInput")) {
+      $("apiKeyDailyLimitInput").value = cfg.apiKeyDailyLimit ?? 100;
+    }
+    if ($("maxApiKeysInput")) {
+      $("maxApiKeysInput").value = cfg.maxApiKeysPerUser ?? 5;
+    }
     if ($("maxAppsInput")) {
       $("maxAppsInput").value = maxApps;
     }
@@ -966,12 +972,83 @@
       document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       const target = btn.getAttribute("data-tab");
-      ["overview", "templates", "providers", "notifications", "users", "reports"].forEach((name) => {
+      ["overview", "apikeys", "templates", "providers", "notifications", "users", "reports"].forEach((name) => {
         const sec = $(`tab-${name}`);
         if (sec) sec.classList.toggle("hidden", name !== target);
       });
     });
   });
+
+  async function loadApiKeys() {
+    const tbody = $("apiKeysTbody");
+    const hint = $("apiBaseUrlHint");
+    if (!tbody) return;
+    try {
+      const data = await apiFetch("/api/admin/api-keys");
+      if (hint) {
+        hint.textContent = `Base URL: ${data.baseUrl}  |  Chat: ${data.chatEndpoint}  |  Default limit: ${data.defaultDailyLimit}/day`;
+      }
+      tbody.replaceChildren();
+      const keys = Array.isArray(data.keys) ? data.keys : [];
+      if (keys.length === 0) {
+        const tr = document.createElement("tr");
+        const td = makeEl("td", "muted", "No user API keys created yet.");
+        td.colSpan = 7;
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+      for (const k of keys) {
+        const tr = document.createElement("tr");
+        tr.appendChild(makeEl("td", "", k.label || "API Key"));
+        const keyTd = makeEl("td", "", k.keyMasked || "nv-...");
+        keyTd.style.fontFamily = "monospace";
+        tr.appendChild(keyTd);
+        tr.appendChild(makeEl("td", "muted", k.ownerEmail || k.ownerUid || "—"));
+        tr.appendChild(makeEl("td", "", `${k.usedToday} / ${k.dailyLimit}`));
+        tr.appendChild(makeEl("td", "", String(k.totalRequests || 0)));
+        const stTd = document.createElement("td");
+        stTd.appendChild(makeEl("span", `badge ${k.enabled ? "badge-ok" : "badge-warn"}`, k.enabled ? "Active" : "Disabled"));
+        tr.appendChild(stTd);
+        const actTd = document.createElement("td");
+        const actions = makeEl("div", "actions");
+        const toggleBtn = makeEl("button", "btn btn-outline btn-sm", k.enabled ? "Disable" : "Enable");
+        toggleBtn.type = "button";
+        toggleBtn.addEventListener("click", async () => {
+          try {
+            await apiFetch(`/api/admin/api-keys/${encodeURIComponent(k.id)}`, {
+              method: "PATCH",
+              body: JSON.stringify({ enabled: !k.enabled }),
+            });
+            showToast(k.enabled ? "API key disabled." : "API key enabled.", "ok");
+            await Promise.all([loadApiKeys(), loadOverview()]);
+          } catch (err) {
+            showToast(err.message, "err");
+          }
+        });
+        const delBtn = makeEl("button", "btn btn-danger btn-sm", "Revoke");
+        delBtn.type = "button";
+        delBtn.addEventListener("click", async () => {
+          if (!window.confirm(`Revoke API key "${k.label}" (${k.keyMasked})?`)) return;
+          try {
+            await apiFetch(`/api/admin/api-keys/${encodeURIComponent(k.id)}`, { method: "DELETE" });
+            showToast("API key revoked.", "ok");
+            await Promise.all([loadApiKeys(), loadOverview()]);
+          } catch (err) {
+            showToast(err.message, "err");
+          }
+        });
+        actions.append(toggleBtn, delBtn);
+        actTd.appendChild(actions);
+        tr.appendChild(actTd);
+        tbody.appendChild(tr);
+      }
+    } catch (err) {
+      if (hint) hint.textContent = `Could not load API keys: ${err.message}`;
+    }
+  }
+
+  $("refreshApiKeysBtn")?.addEventListener("click", loadApiKeys);
 
   $("tplZipInput")?.addEventListener("change", () => {
     const f = $("tplZipInput").files && $("tplZipInput").files[0];
@@ -1103,9 +1180,13 @@
       const dailyRaw = $("dailyLimitInput").value.trim();
       const maxRaw = $("maxCharsInput").value.trim();
       const maxAppsRaw = $("maxAppsInput") ? $("maxAppsInput").value.trim() : "";
+      const apiDailyRaw = $("apiKeyDailyLimitInput") ? $("apiKeyDailyLimitInput").value.trim() : "";
+      const maxApiKeysRaw = $("maxApiKeysInput") ? $("maxApiKeysInput").value.trim() : "";
       if (dailyRaw !== "") payload.dailyLimit = Number(dailyRaw);
       if (maxRaw !== "") payload.maxPromptChars = Number(maxRaw);
       if (maxAppsRaw !== "") payload.maxAppsPerUser = Number(maxAppsRaw);
+      if (apiDailyRaw !== "") payload.apiKeyDailyLimit = Number(apiDailyRaw);
+      if (maxApiKeysRaw !== "") payload.maxApiKeysPerUser = Number(maxApiKeysRaw);
       await apiFetch("/api/admin/settings", {
         method: "PATCH",
         body: JSON.stringify(payload),

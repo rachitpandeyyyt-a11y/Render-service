@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -25,8 +26,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -47,29 +46,28 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import com.example.R
 import com.example.data.onGoogleSignInClicked
 import com.example.ui.theme.AppIcons
-import com.example.ui.theme.BuildxBlue
 import com.example.ui.theme.BuildxBlueSoft
-import com.example.ui.theme.BuildxCyan
-import com.example.ui.theme.BuildxIndigo
-import com.example.ui.theme.CatGreenFg
 import com.example.ui.theme.CatRedBg
 import com.example.ui.theme.CatRedFg
+import com.example.ui.theme.NovaEmerald
 import com.example.ui.theme.softTint
 import com.google.firebase.auth.FirebaseUser
 
 private val GoogleBadgeBrush = Brush.linearGradient(
     listOf(Color(0xFF4285F4), Color(0xFF34A853), Color(0xFFFBBC05), Color(0xFFEA4335))
 )
-private val BuildxEmblemBrush = Brush.linearGradient(listOf(BuildxBlue, BuildxIndigo, BuildxCyan))
 
 @Composable
 fun GoogleSignInButton(
@@ -91,7 +89,7 @@ fun GoogleSignInButton(
         label = "google_btn_scale"
     )
     val lipHeight by animateDpAsState(
-        targetValue = if (!isLoading && isPressed) 0.5.dp else 3.dp,
+        targetValue = if (!isLoading && isPressed) 0.5.dp else 2.5.dp,
         animationSpec = spring(dampingRatio = 0.7f, stiffness = 620f),
         label = "google_btn_lip"
     )
@@ -100,10 +98,7 @@ fun GoogleSignInButton(
         modifier = modifier
             .fillMaxWidth()
             .height(55.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            },
+            .graphicsLayer { scaleX = scale; scaleY = scale },
         contentAlignment = Alignment.BottomCenter
     ) {
         Box(
@@ -113,10 +108,10 @@ fun GoogleSignInButton(
                 .shadow(
                     elevation = if (isPressed) 2.dp else 8.dp,
                     shape = RoundedCornerShape(50),
-                    ambientColor = BuildxBlue.copy(alpha = 0.22f),
-                    spotColor = BuildxBlue.copy(alpha = 0.22f)
+                    ambientColor = NovaEmerald.copy(alpha = 0.22f),
+                    spotColor = NovaEmerald.copy(alpha = 0.22f)
                 )
-                .background(Color(0xFFC8D7EE), RoundedCornerShape(50))
+                .background(Color(0xFFCDE3DC), RoundedCornerShape(50))
         )
         Surface(
             modifier = Modifier
@@ -126,7 +121,7 @@ fun GoogleSignInButton(
                 .testTag("google_sign_in_button"),
             shape = RoundedCornerShape(50),
             color = Color.White,
-            border = BorderStroke(1.dp, Color(0xFFDCE5F2)),
+            border = BorderStroke(1.dp, Color(0xFFD8E5E0)),
             enabled = !isLoading,
             interactionSource = interactionSource,
             onClick = {
@@ -136,17 +131,9 @@ fun GoogleSignInButton(
                     context = context,
                     credentialManager = credentialManager,
                     scope = scope,
-                    onAuthSuccess = { user ->
-                        isLoading = false
-                        onAuthSuccess(user)
-                    },
-                    onAuthError = { msg ->
-                        isLoading = false
-                        onAuthError(msg)
-                    },
-                    onAuthCancelled = {
-                        isLoading = false
-                    }
+                    onAuthSuccess = { user -> isLoading = false; onAuthSuccess(user) },
+                    onAuthError = { msg -> isLoading = false; onAuthError(msg) },
+                    onAuthCancelled = { isLoading = false }
                 )
             }
         ) {
@@ -158,7 +145,7 @@ fun GoogleSignInButton(
                 if (isLoading) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(22.dp),
-                        color = BuildxBlue,
+                        color = NovaEmerald,
                         strokeWidth = 2.5.dp
                     )
                 } else {
@@ -179,7 +166,7 @@ fun GoogleSignInButton(
                     Text(
                         text = text,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color(0xFF0F172A)
+                        color = Color(0xFF0D0F12)
                     )
                 }
             }
@@ -208,7 +195,7 @@ fun BuildxAuthGateScreen(
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 520.dp)
+                .widthIn(max = 500.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 20.dp),
@@ -216,45 +203,39 @@ fun BuildxAuthGateScreen(
         ) {
             Spacer(Modifier.weight(1f))
 
-            Box(
+            Image(
+                painter = painterResource(id = R.drawable.ic_nova_logo),
+                contentDescription = "Nova AI logo",
+                contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(92.dp)
                     .shadow(
                         elevation = 16.dp,
-                        shape = RoundedCornerShape(28.dp),
-                        spotColor = BuildxBlue.copy(alpha = 0.35f)
+                        shape = RoundedCornerShape(26.dp),
+                        spotColor = NovaEmerald.copy(alpha = 0.35f)
                     )
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(BuildxEmblemBrush),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = AppIcons.AndroidApk,
-                    contentDescription = "Buildx Studio",
-                    tint = Color.White,
-                    modifier = Modifier.size(46.dp)
-                )
-            }
+                    .clip(RoundedCornerShape(26.dp))
+            )
 
             Spacer(Modifier.height(22.dp))
 
             Surface(
                 shape = RoundedCornerShape(50),
-                color = softTint(BuildxBlue, BuildxBlueSoft),
-                border = BorderStroke(1.dp, BuildxBlue.copy(alpha = 0.25f))
+                color = softTint(NovaEmerald, BuildxBlueSoft),
+                border = BorderStroke(1.dp, NovaEmerald.copy(alpha = 0.28f))
             ) {
                 Text(
-                    text = "BUILDX STUDIO • v1.0",
+                    text = "NOVA AI • VOICE & CHAT",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = BuildxBlue,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    color = NovaEmerald,
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 5.dp)
                 )
             }
 
             Spacer(Modifier.height(14.dp))
 
             Text(
-                text = "Build Android APKs\nwith AI & Templates",
+                text = "Your smart AI\nchat & voice companion",
                 style = MaterialTheme.typography.headlineLarge,
                 color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center
@@ -263,38 +244,43 @@ fun BuildxAuthGateScreen(
             Spacer(Modifier.height(8.dp))
 
             Text(
-                text = "Sign in with Google to access the AI App Builder, match ready-made templates, and package real signed APKs right on your phone.",
+                text = "Ask anything, write code, or tap the voice orb for natural hands-free conversations in English or Hinglish.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 6.dp)
+                modifier = Modifier.padding(horizontal = 8.dp)
             )
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(26.dp))
 
-            BuildxCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 22.dp) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
                 Column(
                     modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(13.dp)
                 ) {
                     AuthFeatureRow(
-                        icon = Icons.Rounded.CheckCircle,
-                        text = "1 complete Android app slot included per account"
+                        icon = AppIcons.GraphicEq,
+                        text = "Hands-free Voice Mode, mic dictation & Auto Voice"
                     )
                     AuthFeatureRow(
-                        icon = AppIcons.AutoAwesome,
-                        text = "Template matching + instant on-device APK signing"
+                        icon = AppIcons.Code,
+                        text = "Clean ChatGPT-style chat, code help & personal API keys"
+                    )
+                    AuthFeatureRow(
+                        icon = AppIcons.History,
+                        text = "Multiple saved chats organized in your drawer"
                     )
                     AuthFeatureRow(
                         icon = AppIcons.VerifiedUser,
-                        text = "$dailyChatLimit daily AI builder tokens synced to your profile"
-                    )
-                    AuthFeatureRow(
-                        icon = AppIcons.Security,
                         text = if (boundEmailMasked.isNotBlank()) {
-                            "1 Google account per phone • Linked to $boundEmailMasked"
+                            "$dailyChatLimit daily tokens • Linked to $boundEmailMasked"
                         } else {
-                            "1 Google account per device • Protected studio access"
+                            "$dailyChatLimit daily tokens synced to your Google account"
                         }
                     )
                 }
@@ -309,10 +295,10 @@ fun BuildxAuthGateScreen(
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
-                        color = BuildxBlue
+                        color = NovaEmerald
                     )
                     Text(
-                        text = "Verifying device & studio workspace...",
+                        text = "Signing you in...",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -339,10 +325,10 @@ fun BuildxAuthGateScreen(
                 }
             }
 
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(24.dp))
 
             GoogleSignInButton(
-                text = "Sign in with Google to Start",
+                text = "Continue with Google",
                 onAuthSuccess = { user ->
                     localError = null
                     onSignedIn(user)
@@ -361,14 +347,14 @@ private fun AuthFeatureRow(icon: ImageVector, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             modifier = Modifier
-                .size(28.dp)
+                .size(30.dp)
                 .clip(CircleShape)
-                .background(softTint(BuildxBlue, BuildxBlueSoft)),
+                .background(softTint(NovaEmerald, BuildxBlueSoft)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = null, tint = CatGreenFg, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = null, tint = NovaEmerald, modifier = Modifier.size(16.dp))
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(12.dp))
         Text(
             text = text,
             style = MaterialTheme.typography.bodyMedium,

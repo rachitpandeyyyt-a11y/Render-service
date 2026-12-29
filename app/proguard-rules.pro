@@ -16,6 +16,12 @@
 -keep class androidx.credentials.** { *; }
 -keep class com.google.android.libraries.identity.googleid.** { *; }
 
+# JavascriptInterface bridge for Live Preview
+-keepattributes JavascriptInterface
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
 # OkHttp optional platform classes
 -dontwarn okhttp3.**
 -dontwarn okio.**

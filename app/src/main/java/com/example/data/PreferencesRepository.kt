@@ -21,7 +21,10 @@ private val Context.buildxDataStore: DataStore<Preferences> by preferencesDataSt
 
 data class UserPreferences(
     val darkTheme: Boolean = false,
-    val displayName: String = "Builder",
+    val autoVoiceEnabled: Boolean = false,
+    val selectedVoiceId: String = "auto",
+    val speechRate: Float = 1.03f,
+    val displayName: String = "User",
     val chatDateKey: String = "",
     val chatCountToday: Int = 0,
     val chatUserId: String = "",
@@ -32,14 +35,15 @@ data class UserPreferences(
     val boundUid: String = "",
     val boundEmailMasked: String = "",
     val proxyChatDateKey: String = "",
-    val proxyChatUsedToday: Int = 0,
-    val builtAppJson: String = "",
-    val builtAppsJson: String = ""
+    val proxyChatUsedToday: Int = 0
 )
 
 class PreferencesRepository(private val context: Context) {
     private object Keys {
         val DARK_THEME = booleanPreferencesKey("dark_theme")
+        val AUTO_VOICE_ENABLED = booleanPreferencesKey("auto_voice_enabled")
+        val SELECTED_VOICE_ID = stringPreferencesKey("tts_voice_id")
+        val SPEECH_RATE = stringPreferencesKey("tts_speech_rate")
         val DISPLAY_NAME = stringPreferencesKey("display_name")
         val CHAT_DATE_KEY = stringPreferencesKey("chat_date_key")
         val CHAT_COUNT_TODAY = intPreferencesKey("chat_count_today")
@@ -52,14 +56,15 @@ class PreferencesRepository(private val context: Context) {
         val BOUND_EMAIL_MASKED = stringPreferencesKey("bound_email_masked")
         val PROXY_CHAT_DATE_KEY = stringPreferencesKey("proxy_chat_date_key")
         val PROXY_CHAT_USED_TODAY = intPreferencesKey("proxy_chat_used_today")
-        val BUILT_APP_JSON = stringPreferencesKey("built_app_json")
-        val BUILT_APPS_JSON = stringPreferencesKey("built_apps_json")
     }
 
     val preferences: Flow<UserPreferences> = context.buildxDataStore.data.map { prefs ->
         UserPreferences(
             darkTheme = prefs[Keys.DARK_THEME] ?: false,
-            displayName = prefs[Keys.DISPLAY_NAME] ?: "Builder",
+            autoVoiceEnabled = prefs[Keys.AUTO_VOICE_ENABLED] ?: false,
+            selectedVoiceId = prefs[Keys.SELECTED_VOICE_ID] ?: "auto",
+            speechRate = (prefs[Keys.SPEECH_RATE]?.toFloatOrNull() ?: 1.03f).coerceIn(0.75f, 1.5f),
+            displayName = prefs[Keys.DISPLAY_NAME] ?: "User",
             chatDateKey = prefs[Keys.CHAT_DATE_KEY] ?: "",
             chatCountToday = prefs[Keys.CHAT_COUNT_TODAY] ?: 0,
             chatUserId = prefs[Keys.CHAT_USER_ID] ?: "",
@@ -75,9 +80,7 @@ class PreferencesRepository(private val context: Context) {
             boundUid = prefs[Keys.BOUND_UID] ?: "",
             boundEmailMasked = prefs[Keys.BOUND_EMAIL_MASKED] ?: "",
             proxyChatDateKey = prefs[Keys.PROXY_CHAT_DATE_KEY] ?: "",
-            proxyChatUsedToday = prefs[Keys.PROXY_CHAT_USED_TODAY] ?: 0,
-            builtAppJson = prefs[Keys.BUILT_APP_JSON] ?: "",
-            builtAppsJson = prefs[Keys.BUILT_APPS_JSON] ?: ""
+            proxyChatUsedToday = prefs[Keys.PROXY_CHAT_USED_TODAY] ?: 0
         )
     }
 
@@ -85,8 +88,20 @@ class PreferencesRepository(private val context: Context) {
         context.buildxDataStore.edit { it[Keys.DARK_THEME] = enabled }
     }
 
+    suspend fun setAutoVoiceEnabled(enabled: Boolean) {
+        context.buildxDataStore.edit { it[Keys.AUTO_VOICE_ENABLED] = enabled }
+    }
+
+    suspend fun setSelectedVoiceId(voiceId: String) {
+        context.buildxDataStore.edit { it[Keys.SELECTED_VOICE_ID] = voiceId.trim().ifEmpty { "auto" } }
+    }
+
+    suspend fun setSpeechRate(rate: Float) {
+        context.buildxDataStore.edit { it[Keys.SPEECH_RATE] = rate.coerceIn(0.75f, 1.5f).toString() }
+    }
+
     suspend fun setDisplayName(name: String) {
-        context.buildxDataStore.edit { it[Keys.DISPLAY_NAME] = name.trim().ifEmpty { "Builder" } }
+        context.buildxDataStore.edit { it[Keys.DISPLAY_NAME] = name.trim().ifEmpty { "User" } }
     }
 
     suspend fun setChatUserId(userId: String) {
@@ -123,9 +138,6 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    /**
-     * Permanently binds this local app installation to the first verified Google UID.
-     */
     suspend fun bindDeviceAccount(uid: String, emailMasked: String) {
         val cleanUid = uid.trim()
         if (cleanUid.isBlank()) return
@@ -134,26 +146,6 @@ class PreferencesRepository(private val context: Context) {
             if ((prefs[Keys.BOUND_UID] ?: "").isBlank()) {
                 prefs[Keys.BOUND_UID] = cleanUid
                 prefs[Keys.BOUND_EMAIL_MASKED] = cleanEmail
-            }
-        }
-    }
-
-    suspend fun saveBuiltAppCache(json: String) {
-        context.buildxDataStore.edit { prefs ->
-            if (json.isBlank()) {
-                prefs.remove(Keys.BUILT_APP_JSON)
-            } else {
-                prefs[Keys.BUILT_APP_JSON] = json
-            }
-        }
-    }
-
-    suspend fun saveBuiltAppsCache(json: String) {
-        context.buildxDataStore.edit { prefs ->
-            if (json.isBlank()) {
-                prefs.remove(Keys.BUILT_APPS_JSON)
-            } else {
-                prefs[Keys.BUILT_APPS_JSON] = json
             }
         }
     }
@@ -173,9 +165,7 @@ class PreferencesRepository(private val context: Context) {
                 0L
             }
             val driftTooSmall = estimatedNow > 0L && kotlin.math.abs(estimatedNow - serverEpochMs) < 60_000L
-            if (!dateRolled && driftTooSmall) {
-                return@edit
-            }
+            if (!dateRolled && driftTooSmall) return@edit
             if (dateRolled) {
                 prefs[Keys.CHAT_DATE_KEY] = serverDateKey
                 prefs[Keys.CHAT_COUNT_TODAY] = 0
@@ -239,7 +229,7 @@ class PreferencesRepository(private val context: Context) {
         if (dateKey.isBlank() || usedToday < 0) return
         context.buildxDataStore.edit { prefs ->
             val prevDate = prefs[Keys.PROXY_CHAT_DATE_KEY] ?: ""
-            if (dateKey > prevDate || dateKey == prevDate) {
+            if (dateKey >= prevDate) {
                 prefs[Keys.PROXY_CHAT_DATE_KEY] = dateKey
                 prefs[Keys.PROXY_CHAT_USED_TODAY] = usedToday
             }
