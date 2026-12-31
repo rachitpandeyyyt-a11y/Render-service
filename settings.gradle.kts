@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Ai Api Hub"
+rootProject.name = "Anaya"
 
 include(":app")

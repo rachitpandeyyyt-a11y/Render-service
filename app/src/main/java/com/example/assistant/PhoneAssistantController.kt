@@ -430,14 +430,14 @@ object PhoneAssistantController {
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val apps = runCatching { pm.queryIntentActivities(launcherIntent, 0) }.getOrDefault(emptyList())
         val match = apps.firstOrNull { ri ->
-            val label = ri.loadLabel(pm)?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            val label = ri.loadLabel(pm).toString().trim().lowercase(Locale.ROOT)
             label == needle || label.contains(needle) || needle.contains(label)
         } ?: return AssistantActionResult.NotAnAction
 
         val launch = pm.getLaunchIntentForPackage(match.activityInfo.packageName)
             ?: return AssistantActionResult.NotAnAction
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val displayLabel = match.loadLabel(pm)?.toString().orEmpty().ifBlank { rawName }
+        val displayLabel = match.loadLabel(pm).toString().ifBlank { rawName }
         return runCatching {
             context.startActivity(launch)
             AssistantActionResult.Handled("$displayLabel khol diya hai jaan!")

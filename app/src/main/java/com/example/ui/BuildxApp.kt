@@ -1,6 +1,11 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,21 +38,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.assistant.AnayaBackgroundService
 import com.example.assistant.HubAccessibilityService
 import com.example.assistant.PhoneAssistantController
 import com.example.ui.components.BuildxAuthGateScreen
+import com.example.ui.components.ExternalAiProvidersDialog
 import com.example.ui.components.RewardsDialog
 import com.example.ui.components.VoiceChatOverlay
 import com.example.ui.components.VoiceSettingsDialog
 import com.example.ui.screens.NovaChatScreen
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.HubEmerald
+import com.example.ui.theme.HubLavender
 import com.example.ui.theme.HubRose
 
 @Composable
@@ -72,6 +83,7 @@ fun BuildxApp(vm: BuildxViewModel) {
     val selectedVoiceId by vm.selectedVoiceId.collectAsStateWithLifecycle()
     val speechRate by vm.speechRate.collectAsStateWithLifecycle()
     val rewardsState by vm.rewardsState.collectAsStateWithLifecycle()
+    val providersState by vm.externalProvidersState.collectAsStateWithLifecycle()
 
     val notifications by vm.notifications.collectAsStateWithLifecycle()
     val unreadCount by vm.unreadNotificationCount.collectAsStateWithLifecycle()
@@ -79,14 +91,60 @@ fun BuildxApp(vm: BuildxViewModel) {
 
     var showVoiceSettings by remember { mutableStateOf(false) }
     var showRewards by remember { mutableStateOf(false) }
+    var showProvidersDialog by remember { mutableStateOf(false) }
     var showScreenControlDialog by remember { mutableStateOf(false) }
-    var screenControlEnabled by remember { mutableStateOf(HubAccessibilityService.isEnabled(context)) }
 
-    // Refresh live Accessibility status whenever user returns from Android Settings
+    var screenControlEnabled by remember { mutableStateOf(HubAccessibilityService.isEnabled(context)) }
+    val bgServiceRunning by AnayaBackgroundService.isRunning.collectAsStateWithLifecycle()
+    var bgEnabled by remember(bgServiceRunning) {
+        mutableStateOf(bgServiceRunning || AnayaBackgroundService.isPrefEnabled(context))
+    }
+    val bubbleFlowEnabled by HubAccessibilityService.bubbleEnabledFlow.collectAsStateWithLifecycle()
+    var bubbleEnabled by remember(bubbleFlowEnabled) {
+        mutableStateOf(HubAccessibilityService.isFloatingBubbleEnabled(context))
+    }
+
+    val notificationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            AnayaBackgroundService.start(context)
+            bgEnabled = true
+            Toast.makeText(context, "Anaya Background Mode ON", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, "Notification permission helps keep Anaya active in background", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun toggleBackgroundMode(turnOn: Boolean) {
+        if (turnOn) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) {
+                    notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    return
+                }
+            }
+            AnayaBackgroundService.start(context)
+            bgEnabled = true
+            Toast.makeText(context, "Anaya Background Mode ON", Toast.LENGTH_SHORT).show()
+        } else {
+            AnayaBackgroundService.stop(context)
+            bgEnabled = false
+            Toast.makeText(context, "Background Mode stopped", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Refresh live Accessibility & bubble status whenever user returns from Android Settings
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 screenControlEnabled = HubAccessibilityService.isEnabled(context)
+                bubbleEnabled = HubAccessibilityService.isFloatingBubbleEnabled(context)
+                bgEnabled = AnayaBackgroundService.isRunning.value || AnayaBackgroundService.isPrefEnabled(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -102,7 +160,7 @@ fun BuildxApp(vm: BuildxViewModel) {
     }
 
     val activeVoiceLabel = remember(availableVoices, selectedVoiceId) {
-        availableVoices.firstOrNull { it.id == selectedVoiceId }?.label ?: "Aditi • Indian HD"
+        availableVoices.firstOrNull { it.id == selectedVoiceId }?.label ?: "Anaya Hindi • Built-in Offline"
     }
 
     val signedInUser = currentUser
@@ -118,7 +176,7 @@ fun BuildxApp(vm: BuildxViewModel) {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Single-tab full-height experience: Anaya Chat + Watermark-Free Image Studio + HD Voice + Screen Control
+        // Single-tab full-height experience: Anaya Chat + Watermark-Free Image Studio + Offline/HD Voice + Background Control + AI Providers
         NovaChatScreen(
             user = signedInUser,
             chatState = chatState,
@@ -127,6 +185,7 @@ fun BuildxApp(vm: BuildxViewModel) {
             isDarkTheme = isDarkTheme,
             autoVoiceEnabled = autoVoiceEnabled,
             activeVoiceLabel = activeVoiceLabel,
+            activeProviderName = providersState.activeProvider.name.substringBefore(" ("),
             isDictating = isDictating,
             isSpeaking = isSpeaking,
             speakingMessageId = speakingMessageId,
@@ -138,8 +197,10 @@ fun BuildxApp(vm: BuildxViewModel) {
             onToggleDarkTheme = { vm.toggleDarkTheme() },
             onToggleAutoVoice = { vm.toggleAutoVoice() },
             onOpenVoiceSettings = { showVoiceSettings = true },
+            onOpenProviders = { showProvidersDialog = true },
             onOpenScreenControl = {
                 screenControlEnabled = HubAccessibilityService.isEnabled(context)
+                bubbleEnabled = HubAccessibilityService.isFloatingBubbleEnabled(context)
                 showScreenControlDialog = true
             },
             onOpenRewards = {
@@ -202,6 +263,30 @@ fun BuildxApp(vm: BuildxViewModel) {
             )
         }
 
+        if (showProvidersDialog) {
+            ExternalAiProvidersDialog(
+                state = providersState,
+                onSelectProvider = { id ->
+                    vm.selectExternalProvider(id)
+                    val chosen = providersState.providers.firstOrNull { it.id == id }?.name ?: "Provider"
+                    Toast.makeText(context, "Switched to $chosen", Toast.LENGTH_SHORT).show()
+                },
+                onSaveGeminiConfig = { key, model ->
+                    vm.saveGeminiProviderConfig(key, model)
+                    Toast.makeText(context, "Gemini settings saved", Toast.LENGTH_SHORT).show()
+                },
+                onAddCustomProvider = { name, url, model, key ->
+                    vm.addCustomProvider(name, url, model, key)
+                    Toast.makeText(context, "Added $name", Toast.LENGTH_SHORT).show()
+                },
+                onDeleteCustomProvider = { id ->
+                    vm.deleteCustomProvider(id)
+                    Toast.makeText(context, "Provider removed", Toast.LENGTH_SHORT).show()
+                },
+                onDismiss = { showProvidersDialog = false }
+            )
+        }
+
         if (showRewards) {
             RewardsDialog(
                 state = rewardsState,
@@ -217,6 +302,23 @@ fun BuildxApp(vm: BuildxViewModel) {
         if (showScreenControlDialog) {
             ScreenControlSetupDialog(
                 enabled = screenControlEnabled,
+                bgModeEnabled = bgEnabled,
+                floatingBubbleEnabled = bubbleEnabled,
+                onToggleBgMode = { toggleBackgroundMode(it) },
+                onToggleFloatingBubble = { enable ->
+                    if (enable && !screenControlEnabled) {
+                        Toast.makeText(context, "Enable Anaya Screen Assistant first for floating bubble", Toast.LENGTH_SHORT).show()
+                        PhoneAssistantController.openAccessibilitySettings(context)
+                    } else {
+                        HubAccessibilityService.setFloatingBubbleEnabled(context, enable)
+                        bubbleEnabled = enable
+                        Toast.makeText(
+                            context,
+                            if (enable) "Floating Anaya bubble ON" else "Floating bubble hidden",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                },
                 onOpenAccessibility = {
                     PhoneAssistantController.openAccessibilitySettings(context)
                 },
@@ -232,6 +334,10 @@ fun BuildxApp(vm: BuildxViewModel) {
 @Composable
 private fun ScreenControlSetupDialog(
     enabled: Boolean,
+    bgModeEnabled: Boolean,
+    floatingBubbleEnabled: Boolean,
+    onToggleBgMode: (Boolean) -> Unit,
+    onToggleFloatingBubble: (Boolean) -> Unit,
     onOpenAccessibility: () -> Unit,
     onOpenAssistantPicker: () -> Unit,
     onDismiss: () -> Unit
@@ -249,7 +355,7 @@ private fun ScreenControlSetupDialog(
                     tint = if (enabled) HubEmerald else HubRose,
                     modifier = Modifier.size(22.dp)
                 )
-                Text("Anaya Screen Control", fontWeight = FontWeight.Bold)
+                Text("Anaya Background & Screen", fontWeight = FontWeight.Bold)
             }
         },
         text = {
@@ -261,22 +367,79 @@ private fun ScreenControlSetupDialog(
                 ) {
                     Text(
                         text = if (enabled) {
-                            "Active — Anaya can control your screen on command."
+                            "Accessibility Active — Anaya can control any screen on command."
                         } else {
-                            "Optional — Enable \"Ai Api Hub Assistant\" in Accessibility Settings for screen actions."
+                            "Enable \"Anaya Screen Assistant\" in Accessibility Settings for full phone control."
                         },
                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                         color = if (enabled) HubEmerald else HubRose,
                         modifier = Modifier.padding(12.dp)
                     )
                 }
+
+                // Background Mode switch
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Run in Background",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = "Persistent notification for instant open & bubble toggle",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = bgModeEnabled,
+                            onCheckedChange = onToggleBgMode,
+                            modifier = Modifier.testTag("bg_mode_switch")
+                        )
+                    }
+                }
+
+                // Floating Heart Bubble switch
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Floating Quick Bubble",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = HubLavender
+                            )
+                            Text(
+                                text = "Draggable ♥ button over any app (Back, Home, Shot, Scroll)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = floatingBubbleEnabled,
+                            onCheckedChange = onToggleFloatingBubble,
+                            modifier = Modifier.testTag("floating_bubble_switch")
+                        )
+                    }
+                }
+
                 Text(
-                    text = "Works right now (no setup needed):\n• Open any app (\"YouTube kholo\")\n• Torch ON / OFF\n• Volume up/down/mute & music control\n• Timers, alarms & dialer\n• YouTube / Google search & settings",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "Unlocked with Accessibility Service:\n• Back, Home, Recents, Notifications\n• Quick Settings, Screenshot & Lock Screen\n• Scroll up/down & Tap visible buttons\n\nNo background reading or tracking — actions run only when you ask.",
+                    text = "Works right now: Open apps, Torch ON/OFF, Volume, Timers, Alarms & Search.\nWith Accessibility: Back, Home, Recents, Notifications, Screenshot, Lock, Scroll, Swipe & Tap visible buttons.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

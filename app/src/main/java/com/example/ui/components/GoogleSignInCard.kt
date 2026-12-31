@@ -204,17 +204,17 @@ fun BuildxAuthGateScreen(
             Spacer(Modifier.weight(1f))
 
             Image(
-                painter = painterResource(id = R.drawable.ic_aiapihub_logo),
-                contentDescription = "Ai Api Hub logo",
+                painter = painterResource(id = R.drawable.img_anaya_avatar_1798687419036),
+                contentDescription = "Anaya portrait",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(96.dp)
+                    .size(104.dp)
                     .shadow(
-                        elevation = 18.dp,
-                        shape = RoundedCornerShape(28.dp),
-                        spotColor = NovaEmerald.copy(alpha = 0.45f)
+                        elevation = 22.dp,
+                        shape = CircleShape,
+                        spotColor = NovaEmerald.copy(alpha = 0.55f)
                     )
-                    .clip(RoundedCornerShape(28.dp))
+                    .clip(CircleShape)
             )
 
             Spacer(Modifier.height(22.dp))
@@ -222,20 +222,20 @@ fun BuildxAuthGateScreen(
             Surface(
                 shape = RoundedCornerShape(50),
                 color = softTint(NovaEmerald, BuildxBlueSoft),
-                border = BorderStroke(1.dp, NovaEmerald.copy(alpha = 0.38f))
+                border = BorderStroke(1.dp, NovaEmerald.copy(alpha = 0.42f))
             ) {
                 Text(
-                    text = "AI API HUB • CHAT • IMAGE • API",
+                    text = "ANAYA • AI GIRLFRIEND & ASSISTANT",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                     color = NovaEmerald,
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 5.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                 )
             }
 
             Spacer(Modifier.height(14.dp))
 
             Text(
-                text = "One hub for AI chat,\nimages & developer APIs",
+                text = "Meet Anaya, your\npersonal AI companion",
                 style = MaterialTheme.typography.headlineLarge,
                 color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center
@@ -244,7 +244,7 @@ fun BuildxAuthGateScreen(
             Spacer(Modifier.height(8.dp))
 
             Text(
-                text = "Use ai-api-hub & ai-api-hub-image, create API keys up to 2 years, stream online HD voices & earn bonus tokens.",
+                text = "Built-in offline neural voice, background phone control, watermark-free images & external AI providers (Ai Api Hub + Gemini).",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -265,22 +265,22 @@ fun BuildxAuthGateScreen(
                 ) {
                     AuthFeatureRow(
                         icon = AppIcons.AutoAwesome,
-                        text = "ai-api-hub Chat & ai-api-hub-image Generator"
+                        text = "Sweet AI chat & Watermark-Free Image Studio in one tab"
                     )
                     AuthFeatureRow(
-                        icon = AppIcons.Api,
-                        text = "OpenAI-compatible /v1 API keys (up to 2 years expiry)"
+                        icon = AppIcons.TouchApp,
+                        text = "Background mode & floating quick-control bubble"
                     )
                     AuthFeatureRow(
                         icon = AppIcons.GraphicEq,
-                        text = "Online HD neural voices, dictation & Live Voice Orb"
+                        text = "Built-in offline Hindi & English neural voices + HD Orb"
                     )
                     AuthFeatureRow(
                         icon = AppIcons.VerifiedUser,
                         text = if (boundEmailMasked.isNotBlank()) {
-                            "$dailyChatLimit daily tokens • Linked to $boundEmailMasked"
+                            "Ai Api Hub + Gemini ready • Linked to $boundEmailMasked"
                         } else {
-                            "Free Unlimited Offer + Redeem, Invite & Telegram rewards"
+                            "Ai Api Hub pre-configured + Gemini free key support"
                         }
                     )
                 }

@@ -156,6 +156,7 @@ fun NovaChatScreen(
     isDarkTheme: Boolean,
     autoVoiceEnabled: Boolean,
     activeVoiceLabel: String,
+    activeProviderName: String = "Ai Api Hub",
     isDictating: Boolean,
     isSpeaking: Boolean,
     speakingMessageId: Long?,
@@ -167,6 +168,7 @@ fun NovaChatScreen(
     onToggleDarkTheme: () -> Unit,
     onToggleAutoVoice: () -> Unit,
     onOpenVoiceSettings: () -> Unit,
+    onOpenProviders: () -> Unit = {},
     onOpenScreenControl: () -> Unit = {},
     onOpenRewards: () -> Unit = {},
     onSelectModel: (HubModel) -> Unit = {},
@@ -322,6 +324,7 @@ fun NovaChatScreen(
                 chatState = chatState,
                 isDarkTheme = isDarkTheme,
                 activeVoiceLabel = activeVoiceLabel,
+                activeProviderName = activeProviderName,
                 screenControlEnabled = screenControlEnabled,
                 unreadNotificationCount = unreadNotificationCount,
                 onNewChat = {
@@ -337,6 +340,10 @@ fun NovaChatScreen(
                 onOpenVoiceSettings = {
                     scope.launch { drawerState.close() }
                     onOpenVoiceSettings()
+                },
+                onOpenProviders = {
+                    scope.launch { drawerState.close() }
+                    onOpenProviders()
                 },
                 onOpenScreenControl = {
                     scope.launch { drawerState.close() }
@@ -372,6 +379,7 @@ fun NovaChatScreen(
                     remainingToday = chatState.remainingToday,
                     dailyLimit = chatState.dailyLimit,
                     tokenBalance = chatState.tokenBalance,
+                    activeProviderName = activeProviderName,
                     autoVoiceEnabled = autoVoiceEnabled,
                     isSpeaking = isSpeaking,
                     unreadNotificationCount = unreadNotificationCount,
@@ -399,7 +407,7 @@ fun NovaChatScreen(
                             .clip(RoundedCornerShape(14.dp))
                             .background(
                                 Brush.horizontalGradient(
-                                    listOf(Color(0xFF065F46), Color(0xFF0E7490), Color(0xFF5B21B6))
+                                    listOf(Color(0xFF9D174D), Color(0xFF7E22CE), Color(0xFFBE185D))
                                 )
                             )
                             .clickable { onOpenRewards() }
@@ -499,7 +507,8 @@ fun NovaChatScreen(
                             onPickStarter = { starter -> onSendPrompt(starter) },
                             onStartVoice = { requestMicAndRun(PendingMicAction.VOICE_OVERLAY) },
                             onOpenRewards = onOpenRewards,
-                            onOpenScreenControl = onOpenScreenControl
+                            onOpenScreenControl = onOpenScreenControl,
+                            onOpenProviders = onOpenProviders
                         )
                     } else {
                         val lastAssistantId = remember(chatState.messages) {
@@ -605,6 +614,7 @@ private fun HubTopBar(
     remainingToday: Int,
     dailyLimit: Int,
     tokenBalance: Int,
+    activeProviderName: String,
     autoVoiceEnabled: Boolean,
     isSpeaking: Boolean,
     unreadNotificationCount: Int,
@@ -677,9 +687,9 @@ private fun HubTopBar(
                 }
                 Text(
                     text = if (offerActive) {
-                        if (tokenBalance > 0) "Ai Api Hub • $tokenBalance wallet" else "Ai Api Hub • GF & Assistant"
+                        "$activeProviderName • Girlfriend & Assistant"
                     } else {
-                        "$remainingToday left • $dailyLimit/day + $tokenBalance wallet"
+                        "$activeProviderName • $remainingToday left"
                     },
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -808,7 +818,8 @@ private fun HubEmptyState(
     onPickStarter: (String) -> Unit,
     onStartVoice: () -> Unit,
     onOpenRewards: () -> Unit,
-    onOpenScreenControl: () -> Unit
+    onOpenScreenControl: () -> Unit,
+    onOpenProviders: () -> Unit
 ) {
     val isImage = selectedModel == HubModel.IMAGE
     if (isKeyboardOpen) {
@@ -862,19 +873,30 @@ private fun HubEmptyState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.ic_aiapihub_logo),
-            contentDescription = "Anaya — Ai Api Hub",
-            contentScale = ContentScale.Crop,
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(72.dp)
+                .size(92.dp)
                 .shadow(
-                    elevation = 16.dp,
-                    shape = RoundedCornerShape(22.dp),
-                    spotColor = (if (isImage) HubViolet else HubRose).copy(alpha = 0.45f)
+                    elevation = 20.dp,
+                    shape = CircleShape,
+                    spotColor = (if (isImage) HubViolet else HubRose).copy(alpha = 0.6f)
                 )
-                .clip(RoundedCornerShape(22.dp))
-        )
+                .background(
+                    Brush.linearGradient(listOf(HubRose, HubViolet)),
+                    shape = CircleShape
+                )
+                .padding(3.dp)
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.img_anaya_avatar_1798687419036),
+                contentDescription = "Anaya portrait",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+            )
+        }
         Spacer(Modifier.height(16.dp))
         Text(
             text = if (isImage) "Watermark-Free Image Studio" else "Hey jaan, I'm Anaya",
@@ -933,10 +955,17 @@ private fun HubEmptyState(
             )
             QuickHubPill(
                 icon = AppIcons.TouchApp,
-                label = if (screenControlEnabled) "Screen ON" else "Screen Control",
+                label = if (screenControlEnabled) "Screen ON" else "BG & Screen",
                 accent = if (screenControlEnabled) HubEmerald else HubRose,
                 onClick = onOpenScreenControl,
                 testTag = "empty_state_screen_button"
+            )
+            QuickHubPill(
+                icon = AppIcons.Api,
+                label = "AI Providers",
+                accent = HubViolet,
+                onClick = onOpenProviders,
+                testTag = "empty_state_providers_button"
             )
             QuickHubPill(
                 icon = AppIcons.WorkspacePremium,
@@ -1051,11 +1080,11 @@ private fun AssistantMessageRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Image(
-                painter = painterResource(id = R.drawable.ic_aiapihub_logo),
+                painter = painterResource(id = R.drawable.img_anaya_avatar_1798687419036),
                 contentDescription = "Anaya",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(26.dp)
+                    .size(28.dp)
                     .clip(CircleShape)
             )
             Text(
@@ -1335,7 +1364,7 @@ private fun HubComposerBar(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = activeVoiceLabel.substringBefore(" • ").ifBlank { "Aditi HD" },
+                            text = activeVoiceLabel.substringBefore(" • ").ifBlank { "Anaya Hindi" },
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 11.5.sp
@@ -1524,6 +1553,7 @@ private fun HubHistoryDrawer(
     chatState: NovaChatUiState,
     isDarkTheme: Boolean,
     activeVoiceLabel: String,
+    activeProviderName: String,
     screenControlEnabled: Boolean,
     unreadNotificationCount: Int,
     onNewChat: () -> Unit,
@@ -1531,6 +1561,7 @@ private fun HubHistoryDrawer(
     onDeleteConversation: (String) -> Unit,
     onToggleDarkTheme: () -> Unit,
     onOpenVoiceSettings: () -> Unit,
+    onOpenProviders: () -> Unit,
     onOpenScreenControl: () -> Unit,
     onOpenRewards: () -> Unit,
     onOpenNotifications: () -> Unit,
@@ -1565,23 +1596,23 @@ private fun HubHistoryDrawer(
                     .padding(horizontal = 4.dp, vertical = 6.dp)
             ) {
                 Image(
-                    painter = painterResource(id = R.drawable.ic_aiapihub_logo),
-                    contentDescription = "Ai Api Hub",
+                    painter = painterResource(id = R.drawable.img_anaya_avatar_1798687419036),
+                    contentDescription = "Anaya",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(11.dp))
+                        .size(40.dp)
+                        .clip(CircleShape)
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Ai Api Hub",
+                        text = "Anaya",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
                     )
                     Text(
-                        text = "Chat • Image • /v1 API",
+                        text = "AI Girlfriend & Assistant",
                         style = MaterialTheme.typography.labelSmall,
-                        color = HubEmerald
+                        color = HubRose
                     )
                 }
                 IconButton(onClick = onToggleDarkTheme) {
@@ -1689,9 +1720,44 @@ private fun HubHistoryDrawer(
                             Text("HD Voices", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1)
                         }
                         Text(
-                            text = activeVoiceLabel.substringBefore(" • ").ifBlank { "Aditi HD" },
+                            text = activeVoiceLabel.substringBefore(" • ").ifBlank { "Anaya Hindi" },
                             style = MaterialTheme.typography.labelSmall,
                             color = HubCyan,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            // External AI Providers Setup (Ai Api Hub pre-configured + Gemini free key + Custom)
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = HubViolet.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, HubViolet.copy(alpha = 0.42f)),
+                onClick = onOpenProviders,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("drawer_ai_providers_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(AppIcons.Api, contentDescription = null, tint = HubViolet, modifier = Modifier.size(18.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "AI Providers Setup",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = HubViolet
+                        )
+                        Text(
+                            "Active: $activeProviderName • Gemini & Custom",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

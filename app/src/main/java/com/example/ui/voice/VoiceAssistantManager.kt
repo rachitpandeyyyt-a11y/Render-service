@@ -62,8 +62,11 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
     private var mediaPlayer: MediaPlayer? = null
     private var fetchJob: Job? = null
     private var activeTempFile: File? = null
+    private val offlineNeuralEngine by lazy(LazyThreadSafetyMode.NONE) {
+        OfflineSherpaTtsEngine(appContext)
+    }
 
-    // Emergency offline-only fallback
+    // Emergency last-resort fallback only if Sherpa-ONNX fails
     private var fallbackTts: TextToSpeech? = null
     private var fallbackReady = false
     private var currentDoneCallback: (() -> Unit)? = null
@@ -97,7 +100,7 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
     private val _availableVoices = MutableStateFlow(ONLINE_VOICES)
     val availableVoices: StateFlow<List<NovaVoiceOption>> = _availableVoices.asStateFlow()
 
-    private val _selectedVoiceId = MutableStateFlow("aditi")
+    private val _selectedVoiceId = MutableStateFlow(OfflineSherpaTtsEngine.VOICE_OFFLINE_PRIYAMVADA)
     val selectedVoiceId: StateFlow<String> = _selectedVoiceId.asStateFlow()
 
     private val _speechRate = MutableStateFlow(1.0f)
@@ -150,10 +153,15 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
     fun previewVoice(voiceId: String, rate: Float) {
         applyVoiceSettings(voiceId, rate)
         val option = findOption(voiceId)
-        val sample = if (option.localeTag.startsWith("hi", ignoreCase = true) || option.id == "aditi") {
-            "Namaste! Main Ai Api Hub hoon. Aap online HD voice sun rahe hain."
-        } else {
-            "Hi! I'm Ai Api Hub. You're listening to my online studio voice."
+        val sample = when {
+            option.id == OfflineSherpaTtsEngine.VOICE_OFFLINE_PRIYAMVADA ->
+                "Namaste jaan! Main Anaya hoon, aapki apni AI companion. Ab main bina internet ke bhi bol sakti hoon."
+            option.id == OfflineSherpaTtsEngine.VOICE_OFFLINE_AMY ->
+                "Hey! I'm Anaya, your personal AI companion. You're hearing my built-in offline neural voice."
+            option.localeTag.startsWith("hi", ignoreCase = true) || option.id == "aditi" ->
+                "Namaste! Main Anaya hoon. Aap online HD voice sun rahe hain."
+            else ->
+                "Hi! I'm Anaya. You're listening to my online studio voice."
         }
         speak(sample, messageId = null, onDone = null)
     }
@@ -322,12 +330,27 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
             _rmsLevel.value = 0.25f
 
             fetchJob = scope.launch {
-                val mp3File = fetchOnlineVoiceMp3(speakable, voiceOption)
+                val audioFile = if (!voiceOption.isOnline) {
+                    offlineNeuralEngine.synthesizeToWav(
+                        text = speakable,
+                        voiceId = voiceOption.id,
+                        speed = rate
+                    )
+                } else {
+                    fetchOnlineVoiceMp3(speakable, voiceOption)
+                        ?: offlineNeuralEngine.synthesizeToWav(
+                            text = speakable,
+                            voiceId = voiceOption.id,
+                            speed = rate
+                        )
+                }
                 withContext(Dispatchers.Main) {
-                    if (mp3File != null && mp3File.exists() && mp3File.length() > 200L) {
-                        playMp3File(mp3File, rate, messageId, onDone)
+                    if (audioFile != null && audioFile.exists() && audioFile.length() > 200L) {
+                        // Offline WAV already has speed baked in; pass 1.0f for WAV or user rate for MP3
+                        val playbackRate = if (audioFile.extension.equals("wav", ignoreCase = true)) 1.0f else rate
+                        playMp3File(audioFile, playbackRate, messageId, onDone)
                     } else {
-                        // Graceful offline fallback only
+                        // Last-resort Android system TTS fallback only if bundled engine fails
                         speakOfflineFallback(speakable, voiceOption, rate, messageId, onDone)
                     }
                 }
@@ -487,6 +510,7 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
             fallbackTts = null
             fallbackReady = false
         }
+        offlineNeuralEngine.release()
     }
 
     private fun destroyRecognizerLocked() {
@@ -498,8 +522,24 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
     companion object {
         val ONLINE_VOICES = listOf(
             NovaVoiceOption(
+                id = OfflineSherpaTtsEngine.VOICE_OFFLINE_PRIYAMVADA,
+                label = "Anaya Hindi • Built-in Offline",
+                subtitle = "Bundled neural female voice (~18MB in APK) • Zero internet",
+                localeTag = "hi-IN",
+                isOnline = false,
+                genderTag = "Female"
+            ),
+            NovaVoiceOption(
+                id = OfflineSherpaTtsEngine.VOICE_OFFLINE_AMY,
+                label = "Anaya English • Built-in Offline",
+                subtitle = "Bundled warm neural voice (~18MB in APK) • Zero internet",
+                localeTag = "en-US",
+                isOnline = false,
+                genderTag = "Female"
+            ),
+            NovaVoiceOption(
                 id = "aditi",
-                label = "Aditi • Indian HD",
+                label = "Aditi • Online HD",
                 subtitle = "Natural Hindi & Indian English studio voice",
                 localeTag = "en-IN",
                 isOnline = true,

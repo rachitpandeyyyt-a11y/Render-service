@@ -1,6 +1,6 @@
 {
-  "name": "Ai Api Hub",
-  "description": "Ai Api Hub — Chat (ai-api-hub) & Image Generator (ai-api-hub-image) with OpenAI-compatible API keys, expiry & monthly limits, online neural voices, redeem codes, invites, and Telegram rewards.",
+  "name": "Anaya",
+  "description": "Anaya — Your AI girlfriend & hands-free Android assistant with offline bundled neural voices, background screen control, watermark-free image studio, Gemini & custom AI providers.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

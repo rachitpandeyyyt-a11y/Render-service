@@ -17,7 +17,11 @@ import com.example.data.ChatResult
 import com.example.data.CloudDeviceLockResult
 import com.example.data.DeveloperApiDashboard
 import com.example.data.DeveloperApiRepository
+import com.example.data.AiProviderType
 import com.example.data.DeviceBindResult
+import com.example.data.ExternalAiProvider
+import com.example.data.ExternalAiProvidersStore
+import com.example.data.ExternalProvidersState
 import com.example.data.KeylessMultiProviderChatRepository
 import com.example.data.LiveChatProgress
 import com.example.data.PreferencesRepository
@@ -103,6 +107,7 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
     private val developerApiRepo = DeveloperApiRepository()
     private val rewardsRepo = RewardsRepository(appContext)
     private val aiRepo: AiChatRepository = KeylessMultiProviderChatRepository(appContext)
+    private val externalProvidersStore = ExternalAiProvidersStore(appContext)
     private val voiceManager = VoiceAssistantManager(appContext)
 
     val preferences: StateFlow<UserPreferences> = prefsRepo.preferences
@@ -152,6 +157,9 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _rewardsState = MutableStateFlow(RewardsUiState())
     val rewardsState: StateFlow<RewardsUiState> = _rewardsState.asStateFlow()
+
+    private val _externalProvidersState = MutableStateFlow(externalProvidersStore.load())
+    val externalProvidersState: StateFlow<ExternalProvidersState> = _externalProvidersState.asStateFlow()
 
     val isDictating: StateFlow<Boolean> = voiceManager.isListening
     val isSpeaking: StateFlow<Boolean> = voiceManager.isSpeaking
@@ -734,12 +742,62 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
         persistActiveConversation()
     }
 
+    fun selectExternalProvider(providerId: String) {
+        val current = _externalProvidersState.value
+        if (current.providers.none { it.id == providerId }) return
+        val updated = current.copy(activeProviderId = providerId)
+        _externalProvidersState.value = updated
+        externalProvidersStore.save(updated)
+    }
+
+    fun saveGeminiProviderConfig(apiKey: String, model: String) {
+        val current = _externalProvidersState.value
+        val updatedList = current.providers.map { p ->
+            if (p.id == ExternalAiProvidersStore.ID_GEMINI) {
+                p.copy(apiKey = apiKey.trim(), model = model.trim().ifBlank { "gemini-2.5-flash" })
+            } else p
+        }
+        val updated = current.copy(providers = updatedList)
+        _externalProvidersState.value = updated
+        externalProvidersStore.save(updated)
+    }
+
+    fun addCustomProvider(name: String, baseUrl: String, model: String, apiKey: String) {
+        val current = _externalProvidersState.value
+        val newProvider = ExternalAiProvider(
+            id = "custom_${UUID.randomUUID().toString().take(8)}",
+            name = name.trim(),
+            type = AiProviderType.OPENAI_COMPATIBLE,
+            baseUrl = baseUrl.trim(),
+            apiKey = apiKey.trim(),
+            model = model.trim().ifBlank { "gpt-4o-mini" },
+            isBuiltIn = false
+        )
+        val updated = current.copy(
+            providers = current.providers + newProvider,
+            activeProviderId = newProvider.id
+        )
+        _externalProvidersState.value = updated
+        externalProvidersStore.save(updated)
+    }
+
+    fun deleteCustomProvider(providerId: String) {
+        val current = _externalProvidersState.value
+        val updatedList = current.providers.filterNot { !it.isBuiltIn && it.id == providerId }
+        val nextActive = if (current.activeProviderId == providerId) {
+            ExternalAiProvidersStore.ID_AI_API_HUB
+        } else current.activeProviderId
+        val updated = ExternalProvidersState(providers = updatedList, activeProviderId = nextActive)
+        _externalProvidersState.value = updated
+        externalProvidersStore.save(updated)
+    }
+
     fun sendChatMessage(rawPrompt: String, fromVoice: Boolean = false) {
         val state = _chatUiState.value
         val prompt = rawPrompt.trim().take(state.maxPromptChars)
         if (prompt.isEmpty() || state.isSending) return
-        if (_maintenanceMode.value) {
-            _chatUiState.update { it.copy(errorMessage = "Ai Api Hub is under brief maintenance. Please try again shortly.") }
+        if (_maintenanceMode.value && _externalProvidersState.value.activeProvider.type == AiProviderType.AI_API_HUB) {
+            _chatUiState.update { it.copy(errorMessage = "Anaya hub is under brief maintenance. You can switch to Gemini in AI Providers.") }
             return
         }
 
@@ -834,6 +892,71 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
 
         activeChatJob?.cancel()
         activeChatJob = viewModelScope.launch {
+            val activeProvider = _externalProvidersState.value.activeProvider
+            if (activeProvider.type != AiProviderType.AI_API_HUB) {
+                try {
+                    val historyPairs = historySnapshot.dropLast(1).map {
+                        (if (it.isUser) "user" else "assistant") to it.text
+                    }
+                    val extResult = externalProvidersStore.sendMessage(activeProvider, prompt, historyPairs)
+                    extResult.fold(
+                        onSuccess = { rawReply ->
+                            val (cleanReply, needsScreenSetup) = PhoneAssistantController.executeInlineTags(appContext, rawReply)
+                            _chatUiState.update { cur ->
+                                cur.copy(
+                                    isSending = false,
+                                    liveProgress = LiveChatProgress(),
+                                    promptScreenControlSetup = needsScreenSetup,
+                                    messages = cur.messages.map { m ->
+                                        if (m.id == assistantMsgId) {
+                                            m.copy(text = cleanReply, isStreaming = false, quotaCost = 0)
+                                        } else m
+                                    }
+                                )
+                            }
+                            persistActiveConversation()
+                            val shouldSpeak = (fromVoice && _voiceOverlay.value.isOpen) || _autoVoiceEnabled.value
+                            if (shouldSpeak) {
+                                val speakSnippet = AiChatHelpers.stripMarkdownForSpeech(cleanReply).take(220)
+                                if (_voiceOverlay.value.isOpen) {
+                                    _voiceOverlay.update { it.copy(phase = VoiceOrbPhase.SPEAKING, liveAssistantText = speakSnippet) }
+                                }
+                                voiceManager.speak(
+                                    rawText = cleanReply,
+                                    messageId = assistantMsgId,
+                                    onDone = {
+                                        if (fromVoice && _voiceOverlay.value.isOpen) startVoiceOverlayListening()
+                                    }
+                                )
+                            } else if (fromVoice && _voiceOverlay.value.isOpen) {
+                                _voiceOverlay.update {
+                                    it.copy(
+                                        phase = VoiceOrbPhase.READY,
+                                        liveAssistantText = AiChatHelpers.stripMarkdownForSpeech(cleanReply).take(220)
+                                    )
+                                }
+                            }
+                        },
+                        onFailure = { err ->
+                            _chatUiState.update { cur ->
+                                cur.copy(
+                                    isSending = false,
+                                    liveProgress = LiveChatProgress(),
+                                    errorMessage = err.message ?: "${activeProvider.name} request failed.",
+                                    messages = cur.messages.filterNot { it.id == assistantMsgId && it.text.isBlank() }
+                                )
+                            }
+                            if (fromVoice && _voiceOverlay.value.isOpen) {
+                                _voiceOverlay.update { it.copy(phase = VoiceOrbPhase.READY, errorMessage = err.message ?: "Provider error") }
+                            }
+                        }
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                }
+                return@launch
+            }
+
             val deviceId = getOrCreateDeviceId()
             val userId = _currentUser.value?.uid.orEmpty()
             val dateKey = PreferencesRepository.utcDateKeyFor(System.currentTimeMillis())

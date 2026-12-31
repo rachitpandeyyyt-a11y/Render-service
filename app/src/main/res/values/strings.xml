@@ -1,18 +1,19 @@
 <resources>
-    <string name="app_name">Ai Api Hub</string>
-    <string name="app_tagline">Anaya • AI Companion &amp; Assistant</string>
+    <string name="app_name">Anaya</string>
+    <string name="app_tagline">Anaya • AI Girlfriend &amp; Smart Assistant</string>
     <string name="new_chat">New chat</string>
     <string name="auto_voice">Auto Voice</string>
     <string name="voice_mode">Voice Mode</string>
     <string name="search_chats">Search chats</string>
-    <string name="message_hint">Ask Anaya anything or control your phone...</string>
-    <string name="image_hint">Describe an image to generate...</string>
-    <string name="voice_settings">Online Voices</string>
+    <string name="message_hint">Talk to Anaya or give a phone command...</string>
+    <string name="image_hint">Describe a watermark-free image...</string>
+    <string name="voice_settings">Voices &amp; Offline AI</string>
     <string name="screen_control">Screen Control</string>
+    <string name="ai_providers">AI Providers</string>
     <string name="rewards">Rewards</string>
     <string name="listening">Listening…</string>
     <string name="speaking">Speaking…</string>
     <string name="thinking">Thinking…</string>
-    <string name="accessibility_service_label">Ai Api Hub Assistant</string>
-    <string name="accessibility_service_description">Optional hands-free screen control for Anaya (Back, Home, Recents, Notifications, Quick Settings, Screenshot, Lock, Scroll, and Tap visible buttons) triggered only by your command.</string>
+    <string name="accessibility_service_label">Anaya Screen Assistant</string>
+    <string name="accessibility_service_description">Optional hands-free screen control &amp; floating bubble for Anaya (Back, Home, Recents, Notifications, Quick Settings, Screenshot, Lock, Scroll, and Tap visible buttons) triggered only by your command.</string>
 </resources>

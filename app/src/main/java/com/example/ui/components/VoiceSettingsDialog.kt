@@ -111,12 +111,12 @@ fun VoiceSettingsDialog(
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Online HD Voices",
+                            text = "Anaya Voices",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Streamed studio neural voices — Hindi, Indian & Global",
+                            text = "Built-in offline neural (~37MB in APK) + Online HD voices",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -227,21 +227,19 @@ fun VoiceSettingsDialog(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        if (option.isOnline) {
-                                            Surface(
-                                                shape = RoundedCornerShape(50),
-                                                color = HubCyan.copy(alpha = 0.16f)
-                                            ) {
-                                                Text(
-                                                    text = "ONLINE HD",
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontSize = 9.sp,
-                                                        fontWeight = FontWeight.ExtraBold
-                                                    ),
-                                                    color = HubCyan,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                            }
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = (if (!option.isOnline) HubEmerald else HubCyan).copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = if (!option.isOnline) "OFFLINE APK" else "ONLINE HD",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                ),
+                                                color = if (!option.isOnline) HubEmerald else HubCyan,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
                                         }
                                     }
                                     Text(

@@ -110,7 +110,7 @@ fun VoiceChatOverlay(
         VoiceOrbPhase.READY -> HubRose
     }
     val statusLabel = when {
-        isLoadingVoice -> "Streaming HD voice…"
+        isLoadingVoice -> "Preparing Anaya's voice…"
         phase == VoiceOrbPhase.LISTENING -> "Anaya is listening…"
         phase == VoiceOrbPhase.THINKING -> "Anaya is thinking…"
         phase == VoiceOrbPhase.SPEAKING -> "Anaya speaking"
@@ -122,7 +122,7 @@ fun VoiceChatOverlay(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF0A0D12), Color(0xFF0D1117), Color(0xFF090C10))
+                    colors = listOf(Color(0xFF1A0920), Color(0xFF130716), Color(0xFF0E0510))
                 )
             )
             .statusBarsPadding()
@@ -336,7 +336,7 @@ fun VoiceChatOverlay(
                             micActive -> AppIcons.Mic
                             else -> AppIcons.MicOff
                         },
-                        contentDescription = if (speaking) "Interrupt Ai Api Hub" else if (micActive) "Stop listening" else "Start listening",
+                        contentDescription = if (speaking) "Interrupt Anaya" else if (micActive) "Stop listening" else "Start listening",
                         tint = Color.White,
                         modifier = Modifier.size(30.dp)
                     )
