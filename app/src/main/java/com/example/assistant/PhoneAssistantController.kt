@@ -173,7 +173,7 @@ object PhoneAssistantController {
             return openSettings(context, Settings.ACTION_DISPLAY_SETTINGS, "Display & brightness settings khol di hain!")
         }
         if (matchesAny(lower, "accessibility settings", "screen control settings")) {
-            return openSettings(context, Settings.ACTION_ACCESSIBILITY_SETTINGS, "Accessibility settings khol di hain — 'Ai Api Hub Assistant' enable kar do!")
+            return openSettings(context, Settings.ACTION_ACCESSIBILITY_SETTINGS, "Accessibility settings khol di hain — 'Anaya Screen Assistant' enable kar do!")
         }
 
         // --- YouTube / Google search ---
@@ -250,7 +250,7 @@ object PhoneAssistantController {
         val svc = HubAccessibilityService.instance
         if (svc == null) {
             return AssistantActionResult.Handled(
-                reply = "Screen control use karne ke liye **Ai Api Hub Assistant** ko Accessibility Settings me ON kar do jaan. Upar **Screen** pill ya dialog se 1 tap me khul jayega!",
+                reply = "Screen control use karne ke liye **Anaya Screen Assistant** ko Accessibility Settings me ON kar do jaan. Upar **Screen** pill ya dialog se 1 tap me khul jayega!",
                 needsAccessibilitySetup = true
             )
         }

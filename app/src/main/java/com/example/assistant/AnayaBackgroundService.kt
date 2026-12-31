@@ -47,17 +47,23 @@ class AnayaBackgroundService : Service() {
             }
             else -> {
                 val notification = buildNotification()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                    )
-                } else {
-                    startForeground(NOTIFICATION_ID, notification)
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        startForeground(
+                            NOTIFICATION_ID,
+                            notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                        )
+                    } else {
+                        startForeground(NOTIFICATION_ID, notification)
+                    }
+                    _isRunning.value = true
+                    setBackgroundPref(this, true)
+                }.onFailure {
+                    _isRunning.value = false
+                    stopSelf()
+                    return START_NOT_STICKY
                 }
-                _isRunning.value = true
-                setBackgroundPref(this, true)
                 return START_STICKY
             }
         }
@@ -130,7 +136,7 @@ class AnayaBackgroundService : Service() {
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_anaya_notif)
             .setContentTitle("Anaya is active")
             .setContentText(contentText)
             .setOngoing(true)

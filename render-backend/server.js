@@ -3385,10 +3385,28 @@ app.use(
       },
     },
     crossOriginEmbedderPolicy: false,
+    crossOriginResourcePolicy: { policy: "cross-origin" },
   })
 );
 
+const PUBLIC_CORS_PATH_RE = /^\/(ping|health|v1\/|api\/(config|web-config|notifications|tts(\/voices)?|chat(\/stream|\/status)?|report|auth\/bind-device|user\/(rewards(\/telegram)?|redeem|invite\/claim|api-keys(\/[^/]+)?)))\b/;
+
+app.use((req, res, next) => {
+  if (PUBLIC_CORS_PATH_RE.test(req.path)) {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Device-Id, X-Api-Key, Accept");
+    res.setHeader("Access-Control-Expose-Headers", "X-Voice-Id, X-Voice-Engine, X-Model");
+    if (req.method === "OPTIONS") {
+      return res.status(204).end();
+    }
+    return next();
+  }
+  return next();
+});
+
 app.use(
+  "/api/admin",
   cors({
     origin(origin, callback) {
       if (!origin) return callback(null, false);

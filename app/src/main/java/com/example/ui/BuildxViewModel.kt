@@ -34,6 +34,8 @@ import com.example.ui.components.VoiceOrbPhase
 import com.example.ui.voice.NovaVoiceOption
 import com.example.ui.voice.VoiceAssistantManager
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
@@ -119,7 +121,14 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
     private val _autoVoiceEnabled = MutableStateFlow(false)
     val autoVoiceEnabled: StateFlow<Boolean> = _autoVoiceEnabled.asStateFlow()
 
-    private val _currentUser = MutableStateFlow(Firebase.auth.currentUser)
+    private fun ensureFirebaseAuth(): FirebaseAuth? {
+        if (FirebaseApp.getApps(appContext).isEmpty()) {
+            runCatching { FirebaseApp.initializeApp(appContext) }
+        }
+        return runCatching { Firebase.auth }.getOrNull()
+    }
+
+    private val _currentUser = MutableStateFlow(ensureFirebaseAuth()?.currentUser)
     val currentUser: StateFlow<FirebaseUser?> = _currentUser.asStateFlow()
 
     private val _isVerifyingDevice = MutableStateFlow(false)
@@ -229,7 +238,8 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         viewModelScope.launch {
-            Firebase.auth.authStateFlow().collect { user ->
+            val auth = ensureFirebaseAuth() ?: return@launch
+            auth.authStateFlow().collect { user ->
                 _currentUser.value = user
                 if (user != null) {
                     onAuthenticatedUserObserved(user)

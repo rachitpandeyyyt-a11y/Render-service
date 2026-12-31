@@ -122,38 +122,8 @@ class OfflineSherpaTtsEngine(context: Context) {
         val assetModelPath = "$assetFolder/model.onnx"
         val assetTokensPath = "$assetFolder/tokens.txt"
 
-        // Fast path: load model & tokens directly from APK assets, espeak-ng-data from filesDir
-        val fromAssets = runCatching {
-            val vitsConfig = OfflineTtsVitsModelConfig(
-                model = assetModelPath,
-                tokens = assetTokensPath,
-                dataDir = espeakDir.absolutePath,
-                noiseScale = 0.667f,
-                noiseScaleW = 0.8f,
-                lengthScale = 1.0f
-            )
-            val modelConfig = OfflineTtsModelConfig(
-                vits = vitsConfig,
-                numThreads = 2,
-                debug = false,
-                provider = "cpu"
-            )
-            val ttsConfig = OfflineTtsConfig(
-                model = modelConfig,
-                maxNumSentences = 2,
-                silenceScale = 0.25f
-            )
-            OfflineTts(assetManager = appContext.assets, config = ttsConfig)
-        }.onFailure {
-            Log.w(TAG, "Asset-direct load failed for $modelKey, retrying via copied file: ${it.message}")
-        }.getOrNull()
-
-        if (fromAssets != null) {
-            engines[modelKey] = fromAssets
-            return fromAssets
-        }
-
-        // Fallback path: copy model.onnx & tokens.txt once into filesDir and load with assetManager=null
+        // Copy model.onnx & tokens.txt once into filesDir so model, tokens, and espeak-ng-data
+        // all resolve as standard POSIX paths via OfflineTts(assetManager = null, ...).
         val fromDisk = runCatching {
             val localDir = File(appContext.filesDir, assetFolder).apply { mkdirs() }
             val localModel = File(localDir, "model.onnx")

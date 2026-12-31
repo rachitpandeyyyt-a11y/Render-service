@@ -204,7 +204,7 @@ fun BuildxAuthGateScreen(
             Spacer(Modifier.weight(1f))
 
             Image(
-                painter = painterResource(id = R.drawable.img_anaya_avatar_1798687419036),
+                painter = painterResource(id = R.drawable.img_anaya_avatar_1798688731809),
                 contentDescription = "Anaya portrait",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

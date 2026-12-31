@@ -889,7 +889,7 @@ private fun HubEmptyState(
                 .padding(3.dp)
         ) {
             Image(
-                painter = painterResource(id = R.drawable.img_anaya_avatar_1798687419036),
+                painter = painterResource(id = R.drawable.img_anaya_avatar_1798688731809),
                 contentDescription = "Anaya portrait",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -1080,7 +1080,7 @@ private fun AssistantMessageRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Image(
-                painter = painterResource(id = R.drawable.img_anaya_avatar_1798687419036),
+                painter = painterResource(id = R.drawable.img_anaya_avatar_1798688731809),
                 contentDescription = "Anaya",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -1596,7 +1596,7 @@ private fun HubHistoryDrawer(
                     .padding(horizontal = 4.dp, vertical = 6.dp)
             ) {
                 Image(
-                    painter = painterResource(id = R.drawable.img_anaya_avatar_1798687419036),
+                    painter = painterResource(id = R.drawable.img_anaya_avatar_1798688731809),
                     contentDescription = "Anaya",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
