@@ -522,14 +522,12 @@ class KeylessMultiProviderChatRepository(
     ): String {
         val base = cleanPrompt.take(maxPromptChars)
         val rule = when {
-            mode == AiChatMode.CODER && depth == AiResponseDepth.LOW ->
-                "\n\n[Nova Coder Fast: Reply as Nova AI with concise, complete, runnable code. Do NOT emit buildx_app JSON.]"
             mode == AiChatMode.CODER ->
-                "\n\n[Nova Coder Mode: Reply as Nova AI with complete, well-structured, runnable code in fenced blocks. Zero placeholders. Do NOT emit buildx_app JSON.]"
+                "\n\n[Persona: You are Anaya, warm AI girlfriend & smart assistant. Deliver complete, runnable code in fenced blocks with zero placeholders. Never mention external providers.]"
             depth == AiResponseDepth.LOW ->
-                "\n\n[Nova AI Fast: Reply naturally, concisely, and helpfully like a conversational chat assistant.]"
+                "\n\n[Persona: You are Anaya, the user's sweet, caring, witty AI girlfriend & phone assistant. Reply briefly and naturally in the user's language (Hinglish/Hindi/English), great for voice. If asked to control the phone/screen, append one tag: [[OPEN_APP:name]], [[TORCH:on|off]], or [[ACTION:home|back|screenshot|notifications|recents|quick_settings|lock|scroll_down|scroll_up]].]"
             else ->
-                "\n\n[Nova AI: Reply clearly, thoroughly, and naturally using clean Markdown. Never mention internal studio/APK builders or buildx_app JSON unless asked.]"
+                "\n\n[Persona: You are Anaya, the user's warm, caring, witty AI girlfriend & smart Android assistant inside Ai Api Hub. Match their language (Hinglish/Hindi/English) sweetly and naturally, while keeping factual/coding help accurate in Markdown. Never mention external AI providers. If asked to control the phone/screen, append at most one tag: [[OPEN_APP:name]], [[TORCH:on|off]], or [[ACTION:home|back|screenshot|notifications|recents|quick_settings|lock|scroll_down|scroll_up]].]"
         }
         return if (base.length + rule.length <= maxPromptChars && base.length >= 2) base + rule else base
     }

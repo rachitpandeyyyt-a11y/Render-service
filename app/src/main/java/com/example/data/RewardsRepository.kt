@@ -237,10 +237,9 @@ class RewardsRepository(private val appContext: Context) {
                 if (b64.isBlank()) throw IllegalStateException("Server returned an empty image.")
                 val rawBytes = Base64.decode(b64, Base64.DEFAULT)
                 val mime = json.optString("mime", "image/png").ifBlank { "image/png" }
-                val isFallback = json.optBoolean("isFallback", false)
                 val serverCropped = json.optBoolean("watermarkCropped", false)
-                val (finalBytes, finalW, finalH) = if (isFallback && !serverCropped) {
-                    cropBottomWatermark(rawBytes, mime, cropPercent = 8)
+                val (finalBytes, finalW, finalH) = if (!serverCropped) {
+                    cropBottomWatermark(rawBytes, mime, cropPercent = 10)
                 } else {
                     Triple(rawBytes, json.optInt("width", 1024), json.optInt("height", 1024))
                 }

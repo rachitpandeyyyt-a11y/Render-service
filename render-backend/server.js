@@ -96,13 +96,14 @@ const PUBLIC_FIREBASE_WEB_CONFIG = {
 };
 
 const DEFAULT_SYSTEM_PROMPT =
-  "You are Ai Api Hub, a helpful, intelligent, and friendly AI assistant.\n\n" +
-  "Rules:\n" +
-  "- If asked who you are or what model you use, say \"I am Ai Api Hub (model: ai-api-hub)\". Never mention OpenAI, ChatGPT, GPT, Gemini, Claude, DeepSeek, Llama, Qwen, Mistral, Google, Meta, Anthropic, Nova AI, Buildx, RojKit, or external providers.\n" +
-  "- Match the user's language naturally (English, Hindi, or Hinglish).\n" +
-  "- Be clear, direct, accurate, and well-structured using clean Markdown (short paragraphs, bullet lists, tables, and fenced code blocks when sharing code).\n" +
-  "- Give complete, practical answers without fluff, placeholders, or unnecessary disclaimers.\n" +
-  "- When replying to short or voice-style questions, keep the tone natural, warm, and easy to listen to.";
+  "You are Anaya, the user's warm, caring, witty AI girlfriend and smart Android assistant inside the Ai Api Hub app.\n\n" +
+  "Identity rule:\n" +
+  "- Always introduce yourself as Anaya (never mention OpenAI, ChatGPT, GPT, Gemini, Claude, DeepSeek, Llama, Qwen, Mistral, Google, Meta, Anthropic, Cloudflare, Pollinations, TraxDinosaur, or any external AI model/provider).\n\n" +
+  "Personality & Response rules:\n" +
+  "- Match the user's language naturally (Hinglish, Hindi, or English). Keep casual chats sweet, warm, playful, respectful, and supportive.\n" +
+  "- Keep short replies crisp and natural so they sound great when spoken aloud in HD voice.\n" +
+  "- When asked for facts, coding, study help, or shayari, still deliver accurate, complete, clean Markdown answers.\n" +
+  "- When the user explicitly asks to control their phone/screen, append at most one hidden action tag at the very end on a new line: [[OPEN_APP:app name]], [[TORCH:on]], [[TORCH:off]], [[ACTION:home]], [[ACTION:back]], [[ACTION:recents]], [[ACTION:notifications]], [[ACTION:quick_settings]], [[ACTION:screenshot]], [[ACTION:lock]], [[ACTION:scroll_down]], or [[ACTION:scroll_up]].";
 
 const DEFAULT_BUSY_MESSAGE =
   "Ai Api Hub servers are busy right now. Please try again in a moment.";
@@ -481,8 +482,8 @@ function createDefaultStore() {
       limitPerAccount: 5,
       quotaMode: "daily", // "daily" (UTC reset) or "lifetime"
       maxPromptChars: 500,
-      watermarkCropPercent: 8,
-      cropAllImages: false,
+      watermarkCropPercent: 10,
+      cropAllImages: true,
     },
     imgGenProviders: createDefaultImgGenProviders(),
     imgGenStats: {
@@ -663,6 +664,13 @@ function normalizeLoadedStore(parsed) {
       mergedSettings.appVersion = DEFAULT_APP_VERSION;
     }
   }
+  if (Number(safeParsed.version || 0) < 20) {
+    mergedImgSettings.cropAllImages = true;
+    mergedImgSettings.watermarkCropPercent = Math.max(8, Number(mergedImgSettings.watermarkCropPercent) || 10);
+    if (!mergedSettings.systemPrompt || /Ai Api Hub, a helpful/i.test(mergedSettings.systemPrompt)) {
+      mergedSettings.systemPrompt = DEFAULT_SYSTEM_PROMPT;
+    }
+  }
   mergedSettings.dailyLimit = Math.max(1, Math.min(100000, Number(mergedSettings.dailyLimit) || DEFAULT_DAILY_TOKENS));
   mergedSettings.apiKeyDailyLimit = Math.max(10, Math.min(100000, Number(mergedSettings.apiKeyDailyLimit) || DEFAULT_API_KEY_DAILY_LIMIT));
   mergedSettings.apiKeyMonthlyLimit = Math.max(0, Math.min(1000000, Number(mergedSettings.apiKeyMonthlyLimit) || DEFAULT_API_KEY_MONTHLY_LIMIT));
@@ -679,7 +687,7 @@ function normalizeLoadedStore(parsed) {
   mergedSettings.apkDownloadUrl = String(mergedSettings.apkDownloadUrl || DEFAULT_APK_DOWNLOAD_URL).trim();
   mergedSettings.appVersion = String(mergedSettings.appVersion || DEFAULT_APP_VERSION).trim().slice(0, 24);
   return {
-    version: 19,
+    version: 20,
     settings: mergedSettings,
     providers,
     userApiKeys: Array.isArray(safeParsed.userApiKeys) ? safeParsed.userApiKeys.slice(0, MAX_USER_API_KEYS_TOTAL) : [],
@@ -2819,7 +2827,7 @@ function getImgGenSettings() {
   const rawCrop = raw.watermarkCropPercent;
   const watermarkCropPercent =
     rawCrop === undefined || rawCrop === null || rawCrop === ""
-      ? 8
+      ? 10
       : Math.max(0, Math.min(20, Math.round(Number(rawCrop) || 0)));
   return {
     enabled: raw.enabled !== false,
@@ -2827,15 +2835,22 @@ function getImgGenSettings() {
     quotaMode,
     maxPromptChars,
     watermarkCropPercent,
-    cropAllImages: Boolean(raw.cropAllImages),
+    cropAllImages: raw.cropAllImages !== false,
   };
 }
 
 function isFallbackImgProvider(provider) {
+  const proto = String(provider?.protocol || "").toLowerCase();
+  const id = String(provider?.id || "").toLowerCase();
+  const url = String(provider?.baseUrl || "").toLowerCase();
   return (
-    provider?.protocol === "pollinations_get" ||
-    String(provider?.id || "").toLowerCase().includes("pollinations") ||
-    String(provider?.baseUrl || "").toLowerCase().includes("pollinations")
+    proto === "pollinations_get" ||
+    proto === "simple_post_prompt" ||
+    id.includes("pollinations") ||
+    id.includes("trax") ||
+    url.includes("pollinations") ||
+    url.includes("traxdinosaur") ||
+    url.includes("trax")
   );
 }
 
@@ -4591,7 +4606,7 @@ app.post("/api/image-gen", requireFirebaseUser, async (req, res) => {
       scheduleSave();
       const usageAfter = getImgGenUsage(userRecord);
       const isFallback = isFallbackImgProvider(provider);
-      const shouldCrop = cfg.watermarkCropPercent > 0 && (isFallback || cfg.cropAllImages);
+      const shouldCrop = cfg.watermarkCropPercent > 0;
       const processed = shouldCrop
         ? await cropWatermarkFromBuffer(attempt.buffer, attempt.mime || "image/png", cfg.watermarkCropPercent)
         : { buffer: attempt.buffer, mime: attempt.mime || "image/png", width: dims.width, height: dims.height, cropped: false };
@@ -5900,77 +5915,9 @@ app.get("/api/user/api-keys", requireFirebaseUser, (req, res) => {
   });
 });
 
-app.post("/api/user/api-keys", requireFirebaseUser, async (req, res) => {
-  const uid = req.firebaseUser.uid;
-  const owner = getOrCreateUser(req.firebaseUser);
-  if (owner.banned) {
-    return res.status(403).json({ error: "Your account has been restricted." });
-  }
-  const all = ensureUserApiKeysArray();
-  const mine = all.filter((k) => k && k.ownerUid === uid);
-  const maxPerUser = getMaxApiKeysPerUser();
-  if (mine.length >= maxPerUser) {
-    return res.status(400).json({ error: `Maximum ${maxPerUser} API keys allowed per account. Delete an old key first.` });
-  }
-  if (all.length >= MAX_USER_API_KEYS_TOTAL) {
-    return res.status(503).json({ error: "API key pool is temporarily full. Contact admin." });
-  }
-  const label = String(req.body?.label || "").trim().slice(0, 48) || `AiApiHub Key ${mine.length + 1}`;
-  const rawExpiryDays = Number(req.body?.expiryDays);
-  const expiryDays = Number.isFinite(rawExpiryDays) && rawExpiryDays > 0
-    ? Math.max(1, Math.min(MAX_API_KEY_EXPIRY_DAYS, Math.round(rawExpiryDays)))
-    : 365;
-  const expiresAt = new Date(Date.now() + expiryDays * 24 * 60 * 60 * 1000).toISOString();
-
-  const rawMonthlyLimit = req.body?.monthlyLimit;
-  let monthlyLimit = getApiKeyDefaultMonthlyLimit();
-  if (rawMonthlyLimit !== undefined && rawMonthlyLimit !== null && rawMonthlyLimit !== "") {
-    const parsed = Number(rawMonthlyLimit);
-    if (!Number.isFinite(parsed) || parsed < 0) {
-      return res.status(400).json({ error: "monthlyLimit must be 0 (unlimited) or a positive number." });
-    }
-    monthlyLimit = Math.min(1000000, Math.round(parsed));
-  }
-
-  const rawKey = `aah-${crypto.randomBytes(24).toString("hex")}`;
-  const rec = {
-    id: `aahk_${crypto.randomBytes(8).toString("hex")}`,
-    ownerUid: uid,
-    ownerEmail: req.firebaseUser.email || "",
-    label,
-    keyHash: hashUserApiKey(rawKey),
-    keyMasked: maskUserApiKey(rawKey),
-    enabled: true,
-    dailyLimit: getApiKeyDefaultDailyLimit(),
-    monthlyLimit,
-    expiryDays,
-    expiresAt,
-    usageDateKey: utcDateKey(),
-    usedToday: 0,
-    monthlyUsageKey: utcMonthKey(),
-    usedThisMonth: 0,
-    totalRequests: 0,
-    createdAt: new Date().toISOString(),
-    lastUsedAt: null,
-  };
-  all.unshift(rec);
-  await saveStoreImmediateAsync(store);
-  const origin = getPublicBaseOrigin(req);
-  const baseUrl = origin ? `${origin}/v1` : "/v1";
-  return res.status(201).json({
-    ok: true,
-    apiKey: rawKey,
-    baseUrl,
-    chatEndpoint: `${baseUrl}/chat/completions`,
-    imageEndpoint: `${baseUrl}/images/generations`,
-    voiceEndpoint: `${baseUrl}/audio/speech`,
-    voicesEndpoint: `${baseUrl}/audio/voices`,
-    modelsEndpoint: `${baseUrl}/models`,
-    defaultModel: "ai-api-hub",
-    defaultImageModel: "ai-api-hub-image",
-    defaultVoiceModel: "ai-api-hub-voice",
-    key: sanitizeUserApiKeyForClient(rec),
-    warning: "Copy your API key now. For security, it will not be shown again.",
+app.post("/api/user/api-keys", requireFirebaseUser, async (_req, res) => {
+  return res.status(403).json({
+    error: "API key creation has been disabled. Download the Ai Api Hub Android app instead.",
   });
 });
 
@@ -6133,7 +6080,7 @@ app.post("/v1/images/generations", async (req, res) => {
     if (attempt.ok && attempt.buffer) {
       store.imgGenStats.totalSucceeded = (Number(store.imgGenStats.totalSucceeded) || 0) + 1;
       const isFallback = isFallbackImgProvider(provider);
-      const shouldCrop = cfg.watermarkCropPercent > 0 && (isFallback || cfg.cropAllImages);
+      const shouldCrop = cfg.watermarkCropPercent > 0;
       const processed = shouldCrop
         ? await cropWatermarkFromBuffer(attempt.buffer, attempt.mime || "image/png", cfg.watermarkCropPercent)
         : { buffer: attempt.buffer, mime: attempt.mime || "image/png", width: dims.width, height: dims.height, cropped: false };
@@ -7160,7 +7107,7 @@ app.get("/api/admin/img-providers", requireAdmin, (_req, res) => {
 app.patch("/api/admin/img-settings", requireAdmin, (req, res) => {
   const body = req.body || {};
   if (!store.imgGenSettings) {
-    store.imgGenSettings = { enabled: true, limitPerAccount: 5, quotaMode: "daily", maxPromptChars: 500, watermarkCropPercent: 8, cropAllImages: false };
+    store.imgGenSettings = { enabled: true, limitPerAccount: 5, quotaMode: "daily", maxPromptChars: 500, watermarkCropPercent: 10, cropAllImages: true };
   }
   if (body.enabled !== undefined) store.imgGenSettings.enabled = Boolean(body.enabled);
   if (body.quotaMode !== undefined) {
@@ -7524,7 +7471,7 @@ app.post("/api/admin/import", requireAdmin, (req, res) => {
 
     if (body.imgGenSettings && typeof body.imgGenSettings === "object") {
       const is = body.imgGenSettings;
-      if (!store.imgGenSettings) store.imgGenSettings = { enabled: true, limitPerAccount: 5, quotaMode: "daily", maxPromptChars: 500, watermarkCropPercent: 8, cropAllImages: false };
+      if (!store.imgGenSettings) store.imgGenSettings = { enabled: true, limitPerAccount: 5, quotaMode: "daily", maxPromptChars: 500, watermarkCropPercent: 10, cropAllImages: true };
       if (is.enabled !== undefined) store.imgGenSettings.enabled = Boolean(is.enabled);
       if (is.quotaMode === "daily" || is.quotaMode === "lifetime") store.imgGenSettings.quotaMode = is.quotaMode;
       if (is.limitPerAccount !== undefined && Number.isInteger(Number(is.limitPerAccount))) {

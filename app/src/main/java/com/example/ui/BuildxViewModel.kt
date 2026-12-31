@@ -43,6 +43,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
 
+import com.example.assistant.AssistantActionResult
+import com.example.assistant.PhoneAssistantController
 import com.example.data.HubModel
 import com.example.data.RewardsRepository
 import com.example.data.RewardsSummary
@@ -64,7 +66,8 @@ data class NovaChatUiState(
     val offerLabel: String = "Free Unlimited until Feb 27",
     val offerEndsAt: String = "2027-02-27T23:59:59.000Z",
     val maxPromptChars: Int = 4000,
-    val draftPrompt: String = ""
+    val draftPrompt: String = "",
+    val promptScreenControlSetup: Boolean = false
 )
 
 data class VoiceOverlayUiState(
@@ -746,6 +749,57 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        // Direct phone & screen control commands run instantly (like Google Assistant)
+        val directAction = PhoneAssistantController.tryExecuteDirectCommand(appContext, prompt)
+        if (directAction is AssistantActionResult.Handled) {
+            voiceManager.stopSpeaking()
+            if (!fromVoice) voiceManager.cancelListening()
+            val userMsg = ChatMessage(id = System.nanoTime(), text = prompt, isUser = true)
+            val assistantMsgId = System.nanoTime() + 1L
+            val replyMsg = ChatMessage(
+                id = assistantMsgId,
+                text = directAction.reply,
+                isUser = false,
+                isStreaming = false,
+                quotaCost = 0
+            )
+            _chatUiState.update {
+                it.copy(
+                    messages = it.messages + userMsg + replyMsg,
+                    draftPrompt = if (fromVoice) it.draftPrompt else "",
+                    isSending = false,
+                    errorMessage = null,
+                    liveProgress = LiveChatProgress(),
+                    promptScreenControlSetup = directAction.needsAccessibilitySetup
+                )
+            }
+            persistActiveConversation()
+            val shouldSpeak = (fromVoice && _voiceOverlay.value.isOpen) || _autoVoiceEnabled.value
+            if (shouldSpeak) {
+                val speakSnippet = AiChatHelpers.stripMarkdownForSpeech(directAction.reply).take(220)
+                if (_voiceOverlay.value.isOpen) {
+                    _voiceOverlay.update { it.copy(phase = VoiceOrbPhase.SPEAKING, liveAssistantText = speakSnippet) }
+                }
+                voiceManager.speak(
+                    rawText = directAction.reply,
+                    messageId = assistantMsgId,
+                    onDone = {
+                        if (fromVoice && _voiceOverlay.value.isOpen) {
+                            startVoiceOverlayListening()
+                        }
+                    }
+                )
+            } else if (fromVoice && _voiceOverlay.value.isOpen) {
+                _voiceOverlay.update {
+                    it.copy(
+                        phase = VoiceOrbPhase.READY,
+                        liveAssistantText = AiChatHelpers.stripMarkdownForSpeech(directAction.reply).take(220)
+                    )
+                }
+            }
+            return
+        }
+
         lastSubmittedFromVoice = fromVoice
         val mode = AiChatMode.GENERAL
         val depth = if (fromVoice) AiResponseDepth.LOW else state.selectedDepth
@@ -795,15 +849,16 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
                         _chatUiState.update { it.copy(liveProgress = progress) }
                     },
                     onPartialReply = { partial ->
+                        val visiblePartial = PhoneAssistantController.stripActionTags(partial)
                         _chatUiState.update { cur ->
                             cur.copy(
                                 messages = cur.messages.map { m ->
-                                    if (m.id == assistantMsgId) m.copy(text = partial, isStreaming = true) else m
+                                    if (m.id == assistantMsgId) m.copy(text = visiblePartial, isStreaming = true) else m
                                 }
                             )
                         }
                         if (fromVoice && _voiceOverlay.value.isOpen) {
-                            _voiceOverlay.update { it.copy(liveAssistantText = AiChatHelpers.stripMarkdownForSpeech(partial).take(220)) }
+                            _voiceOverlay.update { it.copy(liveAssistantText = AiChatHelpers.stripMarkdownForSpeech(visiblePartial).take(220)) }
                         }
                     }
                 )
@@ -857,7 +912,7 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
             rewardsRepo.generateImage(prompt, aspectRatio, deviceId).fold(
                 onSuccess = { img ->
                     val caption = buildString {
-                        append("Generated with **ai-api-hub-image** (${img.width}×${img.height})")
+                        append("Watermark-free image ready (${img.width}×${img.height})")
                         if (img.warningMessage.isNotBlank()) append("\n\n_${img.warningMessage}_")
                     }
                     _chatUiState.update { cur ->
@@ -954,6 +1009,10 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
         sendChatMessage(lastUserMsg.text, fromVoice = false)
     }
 
+    fun dismissScreenControlPrompt() {
+        _chatUiState.update { it.copy(promptScreenControlSetup = false) }
+    }
+
     fun submitAiReport(snippet: String, reason: String, note: String) {
         viewModelScope.launch {
             val deviceId = getOrCreateDeviceId()
@@ -989,13 +1048,15 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
                     prefsRepo.recordChatMessageForDate(effectiveDate, serverDailyLimit, charged)
                 }
 
+                val (cleanReply, needsScreenSetup) = PhoneAssistantController.executeInlineTags(appContext, result.reply)
                 _chatUiState.update { cur ->
                     cur.copy(
                         isSending = false,
                         liveProgress = LiveChatProgress(),
+                        promptScreenControlSetup = needsScreenSetup,
                         messages = cur.messages.map { m ->
                             if (m.id == assistantMsgId) {
-                                m.copy(text = result.reply, isStreaming = false, quotaCost = charged)
+                                m.copy(text = cleanReply, isStreaming = false, quotaCost = charged)
                             } else m
                         }
                     )
@@ -1004,12 +1065,12 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
 
                 val shouldSpeak = (fromVoice && _voiceOverlay.value.isOpen) || _autoVoiceEnabled.value
                 if (shouldSpeak) {
-                    val speakSnippet = AiChatHelpers.stripMarkdownForSpeech(result.reply).take(220)
+                    val speakSnippet = AiChatHelpers.stripMarkdownForSpeech(cleanReply).take(220)
                     if (_voiceOverlay.value.isOpen) {
                         _voiceOverlay.update { it.copy(phase = VoiceOrbPhase.SPEAKING, liveAssistantText = speakSnippet) }
                     }
                     voiceManager.speak(
-                        rawText = result.reply,
+                        rawText = cleanReply,
                         messageId = assistantMsgId,
                         onDone = {
                             if (fromVoice && _voiceOverlay.value.isOpen) {

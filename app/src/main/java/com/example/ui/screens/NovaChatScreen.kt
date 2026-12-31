@@ -131,6 +131,7 @@ import com.example.ui.theme.DarkUserBubble
 import com.example.ui.theme.HubCyan
 import com.example.ui.theme.HubEmerald
 import com.example.ui.theme.HubGold
+import com.example.ui.theme.HubRose
 import com.example.ui.theme.HubViolet
 import com.example.ui.theme.LightUserBubble
 import com.example.ui.theme.LocalIsDarkTheme
@@ -158,7 +159,7 @@ fun NovaChatScreen(
     isDictating: Boolean,
     isSpeaking: Boolean,
     speakingMessageId: Long?,
-    apiTodayRequests: Int = 0,
+    screenControlEnabled: Boolean = false,
     notifications: List<RemoteNotification>,
     unreadNotificationCount: Int,
     announcementText: String,
@@ -166,7 +167,7 @@ fun NovaChatScreen(
     onToggleDarkTheme: () -> Unit,
     onToggleAutoVoice: () -> Unit,
     onOpenVoiceSettings: () -> Unit,
-    onOpenDeveloperApi: () -> Unit,
+    onOpenScreenControl: () -> Unit = {},
     onOpenRewards: () -> Unit = {},
     onSelectModel: (HubModel) -> Unit = {},
     onSelectImageAspect: (String) -> Unit = {},
@@ -321,7 +322,7 @@ fun NovaChatScreen(
                 chatState = chatState,
                 isDarkTheme = isDarkTheme,
                 activeVoiceLabel = activeVoiceLabel,
-                apiTodayRequests = apiTodayRequests,
+                screenControlEnabled = screenControlEnabled,
                 unreadNotificationCount = unreadNotificationCount,
                 onNewChat = {
                     scope.launch { drawerState.close() }
@@ -337,9 +338,9 @@ fun NovaChatScreen(
                     scope.launch { drawerState.close() }
                     onOpenVoiceSettings()
                 },
-                onOpenDeveloperApi = {
+                onOpenScreenControl = {
                     scope.launch { drawerState.close() }
-                    onOpenDeveloperApi()
+                    onOpenScreenControl()
                 },
                 onOpenRewards = {
                     scope.launch { drawerState.close() }
@@ -416,7 +417,7 @@ fun NovaChatScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "${chatState.offerLabel.ifBlank { "Free Unlimited until Feb 27" }} • Chat, Image & API",
+                                text = "${chatState.offerLabel.ifBlank { "Free Unlimited until Feb 27" }} • Anaya & Images",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = Color.White,
                                 maxLines = 1,
@@ -494,10 +495,11 @@ fun NovaChatScreen(
                         HubEmptyState(
                             selectedModel = chatState.selectedModel,
                             isKeyboardOpen = imeOpen,
+                            screenControlEnabled = screenControlEnabled,
                             onPickStarter = { starter -> onSendPrompt(starter) },
                             onStartVoice = { requestMicAndRun(PendingMicAction.VOICE_OVERLAY) },
                             onOpenRewards = onOpenRewards,
-                            onOpenApiHub = onOpenDeveloperApi
+                            onOpenScreenControl = onOpenScreenControl
                         )
                     } else {
                         val lastAssistantId = remember(chatState.messages) {
@@ -647,7 +649,7 @@ private fun HubTopBar(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Ai Api Hub",
+                        text = "Anaya",
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 18.sp
@@ -675,7 +677,7 @@ private fun HubTopBar(
                 }
                 Text(
                     text = if (offerActive) {
-                        if (tokenBalance > 0) "$tokenBalance wallet tokens" else "All models unlocked"
+                        if (tokenBalance > 0) "Ai Api Hub • $tokenBalance wallet" else "Ai Api Hub • GF & Assistant"
                     } else {
                         "$remainingToday left • $dailyLimit/day + $tokenBalance wallet"
                     },
@@ -802,10 +804,11 @@ private fun HubModelSwitcher(
 private fun HubEmptyState(
     selectedModel: HubModel,
     isKeyboardOpen: Boolean,
+    screenControlEnabled: Boolean,
     onPickStarter: (String) -> Unit,
     onStartVoice: () -> Unit,
     onOpenRewards: () -> Unit,
-    onOpenApiHub: () -> Unit
+    onOpenScreenControl: () -> Unit
 ) {
     val isImage = selectedModel == HubModel.IMAGE
     if (isKeyboardOpen) {
@@ -823,7 +826,7 @@ private fun HubEmptyState(
                 modifier = Modifier.size(26.dp)
             )
             Text(
-                text = if (isImage) "Describe your watermark-free image below" else "Ask ai-api-hub anything below",
+                text = if (isImage) "Describe your watermark-free image below" else "Bolo jaan, kya help karoon?",
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -835,16 +838,18 @@ private fun HubEmptyState(
         if (isImage) {
             listOf(
                 "Cyberpunk Mumbai street at night in rain, 4k neon",
-                "Minimalist glowing emerald AI logo on obsidian glass",
+                "Romantic rooftop dinner under fairy lights & stars",
                 "Cozy Himalayan cafe overlooking snowy mountains at sunrise",
-                "Futuristic astronaut playing cricket on Mars"
+                "Minimalist glowing rose & emerald AI avatar"
             )
         } else {
             listOf(
-                "Explain quantum computing simply",
-                "Write a Python script using Ai Api Hub",
-                "Plan my 7-day fitness routine",
-                "Help me brainstorm YouTube ideas"
+                "Hey Anaya, kaisi ho?",
+                "YouTube kholo",
+                "Torch ON",
+                "5 min timer",
+                "Screenshot lo",
+                "Ek pyaari shayari sunao"
             )
         }
     }
@@ -859,20 +864,20 @@ private fun HubEmptyState(
     ) {
         Image(
             painter = painterResource(id = R.drawable.ic_aiapihub_logo),
-            contentDescription = "Ai Api Hub",
+            contentDescription = "Anaya — Ai Api Hub",
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .size(72.dp)
                 .shadow(
                     elevation = 16.dp,
                     shape = RoundedCornerShape(22.dp),
-                    spotColor = (if (isImage) HubViolet else HubEmerald).copy(alpha = 0.45f)
+                    spotColor = (if (isImage) HubViolet else HubRose).copy(alpha = 0.45f)
                 )
                 .clip(RoundedCornerShape(22.dp))
         )
         Spacer(Modifier.height(16.dp))
         Text(
-            text = if (isImage) "Create with ai-api-hub-image" else "What can I help with?",
+            text = if (isImage) "Watermark-Free Image Studio" else "Hey jaan, I'm Anaya",
             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
             color = MaterialTheme.colorScheme.onBackground,
             textAlign = TextAlign.Center
@@ -882,7 +887,7 @@ private fun HubEmptyState(
             text = if (isImage) {
                 "Type any scene, logo, or artwork prompt and pick an aspect ratio below."
             } else {
-                "Powered by ai-api-hub • Online HD voices, API keys & Rewards inside."
+                "Your AI girlfriend & hands-free assistant • Chat, voice, images & screen control in one tab."
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -927,11 +932,11 @@ private fun HubEmptyState(
                 testTag = "empty_state_voice_button"
             )
             QuickHubPill(
-                icon = AppIcons.Api,
-                label = "API Keys",
-                accent = HubEmerald,
-                onClick = onOpenApiHub,
-                testTag = "empty_state_api_button"
+                icon = AppIcons.TouchApp,
+                label = if (screenControlEnabled) "Screen ON" else "Screen Control",
+                accent = if (screenControlEnabled) HubEmerald else HubRose,
+                onClick = onOpenScreenControl,
+                testTag = "empty_state_screen_button"
             )
             QuickHubPill(
                 icon = AppIcons.WorkspacePremium,
@@ -1047,14 +1052,14 @@ private fun AssistantMessageRow(
         ) {
             Image(
                 painter = painterResource(id = R.drawable.ic_aiapihub_logo),
-                contentDescription = "Ai Api Hub",
+                contentDescription = "Anaya",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(26.dp)
                     .clip(CircleShape)
             )
             Text(
-                text = "Ai Api Hub",
+                text = "Anaya",
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onBackground
             )
@@ -1063,7 +1068,7 @@ private fun AssistantMessageRow(
                 color = badgeAccent.copy(alpha = 0.14f)
             ) {
                 Text(
-                    text = if (isImageMsg) "ai-api-hub-image" else if (message.isStreaming) "Live • ~$estTok" else "ai-api-hub",
+                    text = if (isImageMsg) "Watermark-Free" else if (message.isStreaming) "Live • ~$estTok" else "GF & Assistant",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
                     color = badgeAccent,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -1381,8 +1386,8 @@ private fun HubComposerBar(
                         Text(
                             text = when {
                                 isDictating -> "Listening… speak now"
-                                isImage -> "Describe an image for ai-api-hub-image..."
-                                else -> "Ask ai-api-hub anything..."
+                                isImage -> "Describe a watermark-free image..."
+                                else -> "Talk to Anaya or say a phone command..."
                             },
                             style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                             color = if (isDictating) HubCyan else MaterialTheme.colorScheme.onSurfaceVariant
@@ -1519,14 +1524,14 @@ private fun HubHistoryDrawer(
     chatState: NovaChatUiState,
     isDarkTheme: Boolean,
     activeVoiceLabel: String,
-    apiTodayRequests: Int,
+    screenControlEnabled: Boolean,
     unreadNotificationCount: Int,
     onNewChat: () -> Unit,
     onSelectConversation: (String) -> Unit,
     onDeleteConversation: (String) -> Unit,
     onToggleDarkTheme: () -> Unit,
     onOpenVoiceSettings: () -> Unit,
-    onOpenDeveloperApi: () -> Unit,
+    onOpenScreenControl: () -> Unit,
     onOpenRewards: () -> Unit,
     onOpenNotifications: () -> Unit,
     onSignOut: () -> Unit,
@@ -1644,21 +1649,26 @@ private fun HubHistoryDrawer(
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, HubEmerald.copy(alpha = 0.3f)),
-                    onClick = onOpenDeveloperApi,
+                    border = BorderStroke(1.dp, (if (screenControlEnabled) HubEmerald else HubRose).copy(alpha = 0.35f)),
+                    onClick = onOpenScreenControl,
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("drawer_developer_api_button")
+                        .testTag("drawer_screen_control_button")
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Icon(AppIcons.Api, contentDescription = null, tint = HubEmerald, modifier = Modifier.size(16.dp))
-                            Text("API Hub", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                            Icon(
+                                AppIcons.TouchApp,
+                                contentDescription = null,
+                                tint = if (screenControlEnabled) HubEmerald else HubRose,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text("Screen", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1)
                         }
                         Text(
-                            text = if (apiTodayRequests > 0) "$apiTodayRequests reqs today" else "Keys & Base URL",
+                            text = if (screenControlEnabled) "Active • Ready" else "Tap to enable",
                             style = MaterialTheme.typography.labelSmall,
-                            color = HubEmerald,
+                            color = if (screenControlEnabled) HubEmerald else HubRose,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

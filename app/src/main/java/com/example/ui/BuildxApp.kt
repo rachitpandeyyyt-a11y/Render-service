@@ -1,27 +1,30 @@
 package com.example.ui
 
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -29,24 +32,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.assistant.HubAccessibilityService
+import com.example.assistant.PhoneAssistantController
 import com.example.ui.components.BuildxAuthGateScreen
 import com.example.ui.components.RewardsDialog
 import com.example.ui.components.VoiceChatOverlay
 import com.example.ui.components.VoiceSettingsDialog
-import com.example.ui.screens.ApiHubTabScreen
 import com.example.ui.screens.NovaChatScreen
 import com.example.ui.theme.AppIcons
-import com.example.ui.theme.HubCyan
 import com.example.ui.theme.HubEmerald
+import com.example.ui.theme.HubRose
 
 @Composable
 fun BuildxApp(vm: BuildxViewModel) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val currentUser by vm.currentUser.collectAsStateWithLifecycle()
     val isDarkTheme by vm.isDarkTheme.collectAsStateWithLifecycle()
     val autoVoiceEnabled by vm.autoVoiceEnabled.collectAsStateWithLifecycle()
@@ -65,23 +71,39 @@ fun BuildxApp(vm: BuildxViewModel) {
     val availableVoices by vm.availableVoices.collectAsStateWithLifecycle()
     val selectedVoiceId by vm.selectedVoiceId.collectAsStateWithLifecycle()
     val speechRate by vm.speechRate.collectAsStateWithLifecycle()
-    val developerApiState by vm.developerApiState.collectAsStateWithLifecycle()
     val rewardsState by vm.rewardsState.collectAsStateWithLifecycle()
 
     val notifications by vm.notifications.collectAsStateWithLifecycle()
     val unreadCount by vm.unreadNotificationCount.collectAsStateWithLifecycle()
     val announcementText by vm.announcementText.collectAsStateWithLifecycle()
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Chat, 1 = API Keys
     var showVoiceSettings by remember { mutableStateOf(false) }
     var showRewards by remember { mutableStateOf(false) }
+    var showScreenControlDialog by remember { mutableStateOf(false) }
+    var screenControlEnabled by remember { mutableStateOf(HubAccessibilityService.isEnabled(context)) }
+
+    // Refresh live Accessibility status whenever user returns from Android Settings
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                screenControlEnabled = HubAccessibilityService.isEnabled(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(chatState.promptScreenControlSetup) {
+        if (chatState.promptScreenControlSetup) {
+            screenControlEnabled = HubAccessibilityService.isEnabled(context)
+            showScreenControlDialog = true
+            vm.dismissScreenControlPrompt()
+        }
+    }
 
     val activeVoiceLabel = remember(availableVoices, selectedVoiceId) {
         availableVoices.firstOrNull { it.id == selectedVoiceId }?.label ?: "Aditi • Indian HD"
     }
-
-    val apiTodayRequests = developerApiState.dashboard?.todayTotalRequests ?: 0
-    val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     val signedInUser = currentUser
     if (signedInUser == null || isVerifyingDevice) {
@@ -95,94 +117,59 @@ fun BuildxApp(vm: BuildxViewModel) {
         return
     }
 
-    fun switchToApiKeysTab() {
-        selectedTab = 1
-        vm.loadDeveloperApiKeys()
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                if (selectedTab == 0) {
-                    NovaChatScreen(
-                        user = signedInUser,
-                        chatState = chatState,
-                        conversations = conversations,
-                        activeConversationId = activeConversationId,
-                        isDarkTheme = isDarkTheme,
-                        autoVoiceEnabled = autoVoiceEnabled,
-                        activeVoiceLabel = activeVoiceLabel,
-                        isDictating = isDictating,
-                        isSpeaking = isSpeaking,
-                        speakingMessageId = speakingMessageId,
-                        apiTodayRequests = apiTodayRequests,
-                        notifications = notifications,
-                        unreadNotificationCount = unreadCount,
-                        announcementText = announcementText,
-                        applyBottomNavPadding = false,
-                        onToggleDarkTheme = { vm.toggleDarkTheme() },
-                        onToggleAutoVoice = { vm.toggleAutoVoice() },
-                        onOpenVoiceSettings = { showVoiceSettings = true },
-                        onOpenDeveloperApi = { switchToApiKeysTab() },
-                        onOpenRewards = {
-                            showRewards = true
-                            vm.loadRewards()
-                        },
-                        onSelectModel = { vm.selectModel(it) },
-                        onSelectImageAspect = { vm.selectImageAspect(it) },
-                        onNewChat = { vm.startNewChat() },
-                        onSelectConversation = { vm.selectConversation(it) },
-                        onDeleteConversation = { vm.deleteConversation(it) },
-                        onDraftChange = { vm.setDraftPrompt(it) },
-                        onDepthChange = { vm.setChatDepth(it) },
-                        onSendPrompt = { vm.sendChatMessage(it) },
-                        onStopGeneration = { vm.stopGeneration() },
-                        onContinueMessage = { vm.continueChatMessage(it) },
-                        onRegenerateLast = { vm.regenerateLast() },
-                        onToggleDictation = { vm.toggleInlineDictation() },
-                        onOpenVoiceOverlay = { vm.openVoiceOverlay() },
-                        onToggleReadAloud = { vm.toggleMessageReadAloud(it) },
-                        onStopSpeaking = { vm.stopSpeaking() },
-                        onReportMessage = { snippet, reason, note -> vm.submitAiReport(snippet, reason, note) },
-                        onMarkNotificationsRead = { vm.markAllNotificationsRead() },
-                        onSignOut = { vm.signOut() },
-                        onDeleteAccount = {
-                            vm.deleteAccount { _, message ->
-                                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    )
-                } else {
-                    ApiHubTabScreen(
-                        dashboard = developerApiState.dashboard,
-                        isLoading = developerApiState.isLoading,
-                        isCreating = developerApiState.isCreating,
-                        errorMessage = developerApiState.errorMessage,
-                        newlyCreatedRawKey = developerApiState.newlyCreatedRawKey,
-                        onDismissReveal = { vm.dismissCreatedApiKey() },
-                        onRefresh = { vm.loadDeveloperApiKeys() },
-                        onCreateKey = { label, expiryDays, monthlyLimit ->
-                            vm.createDeveloperApiKey(label, expiryDays, monthlyLimit)
-                        },
-                        onRevokeKey = { id -> vm.revokeDeveloperApiKey(id) },
-                        onOpenRewards = {
-                            showRewards = true
-                            vm.loadRewards()
-                        }
-                    )
+        // Single-tab full-height experience: Anaya Chat + Watermark-Free Image Studio + HD Voice + Screen Control
+        NovaChatScreen(
+            user = signedInUser,
+            chatState = chatState,
+            conversations = conversations,
+            activeConversationId = activeConversationId,
+            isDarkTheme = isDarkTheme,
+            autoVoiceEnabled = autoVoiceEnabled,
+            activeVoiceLabel = activeVoiceLabel,
+            isDictating = isDictating,
+            isSpeaking = isSpeaking,
+            speakingMessageId = speakingMessageId,
+            screenControlEnabled = screenControlEnabled,
+            notifications = notifications,
+            unreadNotificationCount = unreadCount,
+            announcementText = announcementText,
+            applyBottomNavPadding = true,
+            onToggleDarkTheme = { vm.toggleDarkTheme() },
+            onToggleAutoVoice = { vm.toggleAutoVoice() },
+            onOpenVoiceSettings = { showVoiceSettings = true },
+            onOpenScreenControl = {
+                screenControlEnabled = HubAccessibilityService.isEnabled(context)
+                showScreenControlDialog = true
+            },
+            onOpenRewards = {
+                showRewards = true
+                vm.loadRewards()
+            },
+            onSelectModel = { vm.selectModel(it) },
+            onSelectImageAspect = { vm.selectImageAspect(it) },
+            onNewChat = { vm.startNewChat() },
+            onSelectConversation = { vm.selectConversation(it) },
+            onDeleteConversation = { vm.deleteConversation(it) },
+            onDraftChange = { vm.setDraftPrompt(it) },
+            onDepthChange = { vm.setChatDepth(it) },
+            onSendPrompt = { vm.sendChatMessage(it) },
+            onStopGeneration = { vm.stopGeneration() },
+            onContinueMessage = { vm.continueChatMessage(it) },
+            onRegenerateLast = { vm.regenerateLast() },
+            onToggleDictation = { vm.toggleInlineDictation() },
+            onOpenVoiceOverlay = { vm.openVoiceOverlay() },
+            onToggleReadAloud = { vm.toggleMessageReadAloud(it) },
+            onStopSpeaking = { vm.stopSpeaking() },
+            onReportMessage = { snippet, reason, note -> vm.submitAiReport(snippet, reason, note) },
+            onMarkNotificationsRead = { vm.markAllNotificationsRead() },
+            onSignOut = { vm.signOut() },
+            onDeleteAccount = {
+                vm.deleteAccount { _, message ->
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 }
             }
-
-            // Sleek 2-Tab Bottom Bar: Chat | API Keys (hidden while keyboard is open to avoid dead gap)
-            if (!imeOpen) {
-                HubTwoTabBar(
-                    selectedTab = selectedTab,
-                    apiTodayRequests = apiTodayRequests,
-                    onSelectChat = { selectedTab = 0 },
-                    onSelectApiKeys = { switchToApiKeysTab() }
-                )
-            }
-        }
+        )
 
         if (voiceOverlay.isOpen) {
             VoiceChatOverlay(
@@ -226,96 +213,100 @@ fun BuildxApp(vm: BuildxViewModel) {
                 onDismiss = { showRewards = false }
             )
         }
+
+        if (showScreenControlDialog) {
+            ScreenControlSetupDialog(
+                enabled = screenControlEnabled,
+                onOpenAccessibility = {
+                    PhoneAssistantController.openAccessibilitySettings(context)
+                },
+                onOpenAssistantPicker = {
+                    PhoneAssistantController.openAssistantSettings(context)
+                },
+                onDismiss = { showScreenControlDialog = false }
+            )
+        }
     }
 }
 
 @Composable
-private fun HubTwoTabBar(
-    selectedTab: Int,
-    apiTodayRequests: Int,
-    onSelectChat: () -> Unit,
-    onSelectApiKeys: () -> Unit
+private fun ScreenControlSetupDialog(
+    enabled: Boolean,
+    onOpenAccessibility: () -> Unit,
+    onOpenAssistantPicker: () -> Unit,
+    onDismiss: () -> Unit
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            androidx.compose.material3.HorizontalDivider(
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-            )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                HubTabItem(
-                    selected = selectedTab == 0,
-                    icon = AppIcons.ChatBubble,
-                    label = "Chat",
-                    accent = HubEmerald,
-                    onClick = onSelectChat,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("bottom_tab_chat")
+                Icon(
+                    imageVector = AppIcons.TouchApp,
+                    contentDescription = null,
+                    tint = if (enabled) HubEmerald else HubRose,
+                    modifier = Modifier.size(22.dp)
                 )
-                HubTabItem(
-                    selected = selectedTab == 1,
-                    icon = AppIcons.Key,
-                    label = if (apiTodayRequests > 0) "API Keys · $apiTodayRequests" else "API Keys",
-                    accent = HubCyan,
-                    onClick = onSelectApiKeys,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("bottom_tab_api_keys")
+                Text("Anaya Screen Control", fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = (if (enabled) HubEmerald else HubRose).copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (enabled) {
+                            "Active — Anaya can control your screen on command."
+                        } else {
+                            "Optional — Enable \"Ai Api Hub Assistant\" in Accessibility Settings for screen actions."
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (enabled) HubEmerald else HubRose,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+                Text(
+                    text = "Works right now (no setup needed):\n• Open any app (\"YouTube kholo\")\n• Torch ON / OFF\n• Volume up/down/mute & music control\n• Timers, alarms & dialer\n• YouTube / Google search & settings",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Text(
+                    text = "Unlocked with Accessibility Service:\n• Back, Home, Recents, Notifications\n• Quick Settings, Screenshot & Lock Screen\n• Scroll up/down & Tap visible buttons\n\nNo background reading or tracking — actions run only when you ask.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(2.dp))
+                OutlinedButton(
+                    onClick = onOpenAssistantPicker,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Default Voice Assistant Settings")
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (enabled) HubEmerald else HubRose,
+                    contentColor = Color.White
+                ),
+                onClick = {
+                    onOpenAccessibility()
+                    onDismiss()
+                }
+            ) {
+                Text(if (enabled) "Open Settings" else "Enable Access")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
             }
         }
-    }
-}
-
-@Composable
-private fun HubTabItem(
-    selected: Boolean,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    accent: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) accent.copy(alpha = 0.14f) else Color.Transparent,
-        border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.42f)) else null,
-        onClick = onClick,
-        modifier = modifier.height(48.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(19.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                ),
-                color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-        }
-    }
+    )
 }

@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.AppIcons
+import com.example.ui.theme.HubRose
 import com.example.ui.theme.NovaCyan
 import com.example.ui.theme.NovaEmerald
 import com.example.ui.theme.NovaMint
@@ -104,16 +105,16 @@ fun VoiceChatOverlay(
 
     val phaseColor = when (phase) {
         VoiceOrbPhase.LISTENING -> NovaEmerald
-        VoiceOrbPhase.THINKING -> Color(0xFF6366F1)
-        VoiceOrbPhase.SPEAKING -> NovaCyan
-        VoiceOrbPhase.READY -> NovaMint
+        VoiceOrbPhase.THINKING -> Color(0xFF8B5CF6)
+        VoiceOrbPhase.SPEAKING -> HubRose
+        VoiceOrbPhase.READY -> HubRose
     }
     val statusLabel = when {
         isLoadingVoice -> "Streaming HD voice…"
-        phase == VoiceOrbPhase.LISTENING -> "Listening…"
-        phase == VoiceOrbPhase.THINKING -> "Thinking…"
-        phase == VoiceOrbPhase.SPEAKING -> "Ai Api Hub speaking"
-        else -> "Tap mic to speak"
+        phase == VoiceOrbPhase.LISTENING -> "Anaya is listening…"
+        phase == VoiceOrbPhase.THINKING -> "Anaya is thinking…"
+        phase == VoiceOrbPhase.SPEAKING -> "Anaya speaking"
+        else -> "Tap mic to talk to Anaya"
     }
 
     Box(
@@ -245,9 +246,9 @@ fun VoiceChatOverlay(
                     drawCircle(
                         brush = Brush.linearGradient(
                             colors = when (phase) {
-                                VoiceOrbPhase.SPEAKING -> listOf(NovaCyan, NovaEmerald, NovaMint)
-                                VoiceOrbPhase.THINKING -> listOf(Color(0xFF6366F1), NovaCyan, NovaEmerald)
-                                else -> listOf(NovaMint, NovaEmerald, NovaCyan)
+                                VoiceOrbPhase.SPEAKING -> listOf(HubRose, NovaEmerald, NovaCyan)
+                                VoiceOrbPhase.THINKING -> listOf(Color(0xFF8B5CF6), HubRose, NovaCyan)
+                                else -> listOf(HubRose, NovaMint, NovaEmerald)
                             },
                             start = Offset(cx - coreR, cy - coreR),
                             end = Offset(cx + coreR, cy + coreR)
@@ -277,7 +278,7 @@ fun VoiceChatOverlay(
                 phase == VoiceOrbPhase.SPEAKING && liveAssistantText.isNotBlank() -> liveAssistantText
                 phase == VoiceOrbPhase.THINKING && liveUserTranscript.isNotBlank() -> liveUserTranscript
                 liveAssistantText.isNotBlank() -> liveAssistantText
-                else -> "Speak naturally in English or Hinglish. Your conversation saves automatically to chat."
+                else -> "Hinglish, Hindi ya English me bolo — ya phone control command do!"
             }
 
             Text(

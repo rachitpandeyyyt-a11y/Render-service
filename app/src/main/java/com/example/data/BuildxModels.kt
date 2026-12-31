@@ -12,17 +12,17 @@ enum class HubModel(
 ) {
     CHAT(
         id = "ai-api-hub",
-        label = "ai-api-hub",
-        shortLabel = "Chat",
-        description = "Smart chat, reasoning, coding & multilingual assistant",
-        placeholder = "Ask ai-api-hub anything..."
+        label = "Anaya Chat",
+        shortLabel = "Anaya",
+        description = "AI girlfriend, smart chat & hands-free phone assistant",
+        placeholder = "Talk to Anaya or say a phone command..."
     ),
     IMAGE(
         id = "ai-api-hub-image",
-        label = "ai-api-hub-image",
+        label = "Image Studio",
         shortLabel = "Image",
         description = "Watermark-free AI images in any aspect ratio",
-        placeholder = "Describe the image to generate..."
+        placeholder = "Describe a watermark-free image..."
     ),
     VOICE(
         id = "ai-api-hub-voice",
