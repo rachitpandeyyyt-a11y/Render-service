@@ -3389,7 +3389,7 @@ app.use(
   })
 );
 
-const PUBLIC_CORS_PATH_RE = /^\/(ping|health|v1\/|api\/(config|web-config|notifications|tts(\/voices)?|chat(\/stream|\/status)?|report|auth\/bind-device|user\/(rewards(\/telegram)?|redeem|invite\/claim|api-keys(\/[^/]+)?)))\b/;
+const PUBLIC_CORS_PATH_RE = /^\/(ping|health|v1\/|api\/(config|web-config|web-chat(\/stream)?|notifications|tts(\/voices)?|chat(\/stream|\/status)?|report|auth\/bind-device|user\/(rewards(\/telegram)?|redeem|invite\/claim|api-keys(\/[^/]+)?)))\b/;
 
 app.use((req, res, next) => {
   if (PUBLIC_CORS_PATH_RE.test(req.path)) {
@@ -5364,6 +5364,229 @@ app.post("/api/chat/stream", requireFirebaseUser, async (req, res) => {
   });
   streamFinished = true;
   stopHeartbeat();
+  return res.end();
+});
+
+// --- Public Web Chatbot Routes (Simple HTML Chatbot, IP Rate-Limited) ---
+const webChatBuckets = new Map();
+function checkWebChatRateLimit(ip) {
+  const key = String(ip || "unknown");
+  const now = Date.now();
+  const bucket = webChatBuckets.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    if (webChatBuckets.size > 4000) webChatBuckets.clear();
+    webChatBuckets.set(key, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  if (bucket.count >= 24) return false;
+  bucket.count += 1;
+  return true;
+}
+
+function prepareWebChatSession(req, res) {
+  if (store.settings.maintenanceMode) {
+    res.status(503).json({ error: store.settings.busyMessage || DEFAULT_BUSY_MESSAGE, code: "MAINTENANCE" });
+    return null;
+  }
+  if (!checkWebChatRateLimit(req.ip)) {
+    res.status(429).json({ error: "Too many messages right now. Wait a few seconds and try again.", code: "RATE_LIMIT" });
+    return null;
+  }
+  const rawPrompt = typeof req.body?.prompt === "string" ? req.body.prompt : "";
+  const prompt = rawPrompt.trim().slice(0, 3500);
+  if (!prompt) {
+    res.status(400).json({ error: "Please enter a message." });
+    return null;
+  }
+  const candidates = orderProvidersForExecution(store.providers, Date.now());
+  if (candidates.length === 0) {
+    res.status(503).json({ error: store.settings.busyMessage || DEFAULT_BUSY_MESSAGE, code: "BUSY" });
+    return null;
+  }
+  const depthHint = String(req.body?.depth || "low").trim().toLowerCase();
+  const simpleShort = Boolean(req.body?.simpleShort ?? depthHint === "low");
+  const rawMax = Number(req.body?.maxTokens);
+  const requestedMaxTokens = Number.isFinite(rawMax) && rawMax > 0 ? Math.min(4096, Math.max(256, rawMax)) : (simpleShort ? 1200 : 2400);
+  return {
+    prompt,
+    candidates,
+    simpleShort,
+    isContinuation: Boolean(req.body?.isContinuation),
+    webSearchRequested: Boolean(req.body?.webSearch),
+    requestedMaxTokens,
+    history: req.body?.history,
+    userTag: `web:${String(req.ip || "guest").slice(-16)}`,
+  };
+}
+
+app.post("/api/web-chat", async (req, res) => {
+  const ctx = prepareWebChatSession(req, res);
+  if (!ctx) return;
+
+  if (isIdentityQuestion(ctx.prompt)) {
+    return res.json({ reply: enforceBuildxIdentity("", ctx.prompt), serverEpochMs: Date.now() });
+  }
+
+  let serverSources = [];
+  let enrichedPrompt = ctx.prompt;
+  if (ctx.webSearchRequested || isNewsPrompt(ctx.prompt)) {
+    const searchRes = await performBackendWebSearch(ctx.prompt);
+    serverSources = searchRes.sources.slice(0, 5);
+    if (serverSources.length > 0) {
+      const ctxLines = serverSources.map(
+        (s) => `[${s.index}] ${s.title} (${s.domain}${s.publishedAt ? `, ${s.publishedAt}` : ""})${s.snippet ? `\n  ${s.snippet.slice(0, 130)}` : ""}`
+      );
+      enrichedPrompt = `Question: ${ctx.prompt}\n\n[LIVE ${searchRes.isNews ? "NEWS" : "WEB"} | ${new Date().toUTCString()}]\n${ctxLines.join("\n")}\n[Cite [1],[2] inline.]`;
+    }
+  }
+
+  const hasWeb = serverSources.length > 0;
+  const systemPrompt = buildChatSystemPrompt(false, ctx.simpleShort && !hasWeb, hasWeb, null, ctx.prompt, "");
+  const messages = buildMessages(systemPrompt, ctx.history, enrichedPrompt, false, ctx.simpleShort && !hasWeb, ctx.isContinuation);
+  const startedTotal = Date.now();
+  const deadlineMs = startedTotal + Math.max(MAX_CHAT_WALL_MS, 95_000);
+
+  for (const provider of ctx.candidates) {
+    const remainingMs = deadlineMs - Date.now();
+    if (remainingMs < 3500) break;
+    const attemptTimeoutMs = Math.min(Math.max(Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS, 40_000), remainingMs);
+    const attempt = await callProvider(provider, {
+      prompt: enrichedPrompt,
+      messages,
+      systemPrompt,
+      userTag: ctx.userTag,
+      timeoutOverrideMs: attemptTimeoutMs,
+      maxTokensOverride: ctx.requestedMaxTokens,
+      simpleShort: ctx.simpleShort && !hasWeb,
+    });
+    if (attempt.ok && attempt.reply) {
+      const cleaned = enforceBuildxIdentity(attempt.reply, ctx.prompt);
+      store.stats.totalSucceeded = (Number(store.stats.totalSucceeded) || 0) + 1;
+      return res.json({
+        reply: cleaned,
+        finishReason: attempt.finishReason || "",
+        truncated: attempt.finishReason === "length",
+        sources: serverSources,
+        serverEpochMs: Date.now(),
+      });
+    }
+  }
+  return res.status(503).json({ error: store.settings.busyMessage || DEFAULT_BUSY_MESSAGE, code: "BUSY" });
+});
+
+app.post("/api/web-chat/stream", async (req, res) => {
+  const ctx = prepareWebChatSession(req, res);
+  if (!ctx) return;
+
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  if (typeof res.flushHeaders === "function") res.flushHeaders();
+
+  let streamFinished = false;
+  let clientClosed = false;
+  const abortCtrl = new AbortController();
+  res.on("close", () => {
+    if (!streamFinished) {
+      clientClosed = true;
+      abortCtrl.abort();
+    }
+  });
+  const sendSse = (evt, obj) => {
+    if (clientClosed || res.writableEnded) return;
+    try {
+      res.write(`event: ${evt}\ndata: ${JSON.stringify(obj)}\n\n`);
+      if (typeof res.flush === "function") res.flush();
+    } catch {
+      clientClosed = true;
+    }
+  };
+
+  if (isIdentityQuestion(ctx.prompt)) {
+    sendSse("done", { reply: enforceBuildxIdentity("", ctx.prompt), sources: [], serverEpochMs: Date.now() });
+    streamFinished = true;
+    return res.end();
+  }
+
+  let serverSources = [];
+  let enrichedPrompt = ctx.prompt;
+  if (ctx.webSearchRequested || isNewsPrompt(ctx.prompt)) {
+    sendSse("status", { phase: "searching_web", text: "Searching live web..." });
+    const searchRes = await performBackendWebSearch(ctx.prompt);
+    serverSources = searchRes.sources.slice(0, 5);
+    if (serverSources.length > 0) {
+      sendSse("sources", { sources: serverSources });
+      const ctxLines = serverSources.map(
+        (s) => `[${s.index}] ${s.title} (${s.domain}${s.publishedAt ? `, ${s.publishedAt}` : ""})${s.snippet ? `\n  ${s.snippet.slice(0, 130)}` : ""}`
+      );
+      enrichedPrompt = `Question: ${ctx.prompt}\n\n[LIVE ${searchRes.isNews ? "NEWS" : "WEB"} | ${new Date().toUTCString()}]\n${ctxLines.join("\n")}\n[Cite [1],[2] inline.]`;
+    }
+  }
+
+  const hasWeb = serverSources.length > 0;
+  const systemPrompt = buildChatSystemPrompt(false, ctx.simpleShort && !hasWeb, hasWeb, null, ctx.prompt, "");
+  const messages = buildMessages(systemPrompt, ctx.history, enrichedPrompt, false, ctx.simpleShort && !hasWeb, ctx.isContinuation);
+  sendSse("status", { phase: "thinking", text: "Thinking..." });
+
+  const startedTotal = Date.now();
+  const deadlineMs = startedTotal + Math.max(MAX_CHAT_WALL_MS, 95_000);
+  for (const provider of ctx.candidates) {
+    if (clientClosed) break;
+    const remainingMs = deadlineMs - Date.now();
+    if (remainingMs < 3500) break;
+    let wrote = false;
+    let accum = "";
+    const attemptTimeoutMs = Math.min(Math.max(Number(provider.timeoutMs) || PROVIDER_TIMEOUT_MS, 40_000), remainingMs);
+    const attempt = await callProvider(
+      provider,
+      {
+        prompt: enrichedPrompt,
+        messages,
+        systemPrompt,
+        userTag: ctx.userTag,
+        timeoutOverrideMs: attemptTimeoutMs,
+        maxTokensOverride: ctx.requestedMaxTokens,
+        simpleShort: ctx.simpleShort && !hasWeb,
+        externalSignal: abortCtrl.signal,
+      },
+      {
+        onDelta: (chunk) => {
+          if (!chunk) return;
+          wrote = true;
+          accum += chunk;
+          sendSse("delta", { text: chunk });
+        },
+      }
+    );
+    if (clientClosed) break;
+    if (attempt.ok && attempt.reply) {
+      const cleaned = enforceBuildxIdentity(attempt.reply, ctx.prompt);
+      store.stats.totalSucceeded = (Number(store.stats.totalSucceeded) || 0) + 1;
+      sendSse("done", {
+        reply: cleaned,
+        finishReason: attempt.finishReason || "",
+        truncated: attempt.finishReason === "length",
+        sources: serverSources,
+        serverEpochMs: Date.now(),
+      });
+      streamFinished = true;
+      return res.end();
+    }
+    if (wrote && accum.trim() && !isUpstreamErrorReply(accum)) {
+      sendSse("done", {
+        reply: enforceBuildxIdentity(accum.trim(), ctx.prompt),
+        truncated: true,
+        sources: serverSources,
+        serverEpochMs: Date.now(),
+      });
+      streamFinished = true;
+      return res.end();
+    }
+  }
+
+  sendSse("error", { error: store.settings.busyMessage || DEFAULT_BUSY_MESSAGE, code: "BUSY" });
+  streamFinished = true;
   return res.end();
 });
 

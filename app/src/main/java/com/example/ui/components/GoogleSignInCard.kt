@@ -336,7 +336,13 @@ fun BuildxAuthGateScreen(
                 onAuthError = { msg -> localError = msg }
             )
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Powered by EKOAHAM Cloud",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
             Spacer(Modifier.weight(1.2f))
         }
     }

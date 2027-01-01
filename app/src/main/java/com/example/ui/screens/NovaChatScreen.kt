@@ -687,9 +687,9 @@ private fun HubTopBar(
                 }
                 Text(
                     text = if (offerActive) {
-                        "$activeProviderName • Girlfriend & Assistant"
+                        "$activeProviderName • Powered by EKOAHAM Cloud"
                     } else {
-                        "$activeProviderName • $remainingToday left"
+                        "$activeProviderName • $remainingToday left • EKOAHAM Cloud"
                     },
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -915,7 +915,20 @@ private fun HubEmptyState(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(10.dp))
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = HubRose.copy(alpha = 0.12f),
+            border = BorderStroke(1.dp, HubRose.copy(alpha = 0.35f))
+        ) {
+            Text(
+                text = "Powered by EKOAHAM Cloud",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = HubRose,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+            )
+        }
+        Spacer(Modifier.height(16.dp))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1610,7 +1623,7 @@ private fun HubHistoryDrawer(
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
                     )
                     Text(
-                        text = "AI Girlfriend & Assistant",
+                        text = "Powered by EKOAHAM Cloud",
                         style = MaterialTheme.typography.labelSmall,
                         color = HubRose
                     )
