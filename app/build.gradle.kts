@@ -18,7 +18,7 @@ android {
     applicationId = "gr.builx.app"
     minSdk = 24
     targetSdk = 37
-    versionCode = 2
+    versionCode = 3
     versionName = "2.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -134,7 +134,6 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.okhttp)
-  implementation(files("libs/sherpa-onnx.aar"))
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

@@ -92,7 +92,7 @@ class KeylessMultiProviderChatRepository(
 
     private val tag = "AiApiHubChat"
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-    private val busyErrorMessage = "Ai Api Hub is busy right now. Please try again in a moment."
+    private val busyErrorMessage = "Anaya AI is busy right now. Please try again in a moment."
 
     @Volatile
     private var serverStreamSupported: Boolean? = null
@@ -114,11 +114,12 @@ class KeylessMultiProviderChatRepository(
     )
 
     private val openAiSlots = listOf(
-        EndpointSlot("s1", "https://text.pollinations.ai/openai", "openai-fast"),
-        EndpointSlot("s2", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen3.5-9B"),
-        EndpointSlot("s3", "https://text.pollinations.ai/openai", "mistral"),
-        EndpointSlot("s4", "https://api.apisfreellm.com/v1/chat/completions"),
-        EndpointSlot("s5", "https://text.pollinations.ai/openai", "openai")
+        EndpointSlot("s1", "https://api.kilo.ai/api/openrouter/chat/completions", "kilo-auto/free"),
+        EndpointSlot("s2", "https://api.kilo.ai/api/gateway/chat/completions", "kilo-auto/free"),
+        EndpointSlot("s3", "https://api.kilo.ai/api/openrouter/chat/completions", "upstage/solar-mini-4-5-free"),
+        EndpointSlot("s4", "https://api.kilo.ai/api/openrouter/chat/completions", "openrouter/free"),
+        EndpointSlot("s5", "https://text.pollinations.ai/openai", "openai-fast"),
+        EndpointSlot("s6", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "gemma-4-26b-a4b")
     )
 
     override suspend fun fetchRemoteConfig(): RemoteChatConfig? = withContext(Dispatchers.IO) {
@@ -356,7 +357,7 @@ class KeylessMultiProviderChatRepository(
 
         if (isIdentityQuestion(cleanPrompt)) {
             return@withContext ChatResult.Success(
-                reply = "Main Nova AI hoon — aapka fast chat aur voice assistant. Kuch bhi poochho, code likhwao, ya Voice Mode mein seedha baat karo!",
+                reply = "Main Anaya AI hoon — aapki smart voice aur Android assistant (Powered by EKOAHAM Cloud). Kuch bhi poochho, image banao, ya seedha phone command do!",
                 handledByProxy = usesServerProxy
             )
         }
@@ -525,9 +526,9 @@ class KeylessMultiProviderChatRepository(
             mode == AiChatMode.CODER ->
                 "\n\n[Persona: You are Anaya AI, an intelligent, helpful assistant (like Google Assistant). Deliver complete, runnable code in fenced blocks with zero placeholders. Never mention external providers.]"
             depth == AiResponseDepth.LOW ->
-                "\n\n[Persona: You are Anaya AI, a smart, polite, crisp Android voice assistant (like Google Assistant). Reply concisely and clearly in the user's language (Hinglish/Hindi/English), never romantic. If asked to control the phone/screen, append one tag: [[OPEN_APP:name]], [[TORCH:on|off]], or [[ACTION:home|back|screenshot|notifications|recents|quick_settings|lock|scroll_down|scroll_up]].]"
+                "\n\n[Persona: You are Anaya AI, a smart, polite, crisp Android voice assistant (like Google Assistant). Reply concisely and clearly in the user's language (Hinglish/Hindi/English), never romantic. For phone/app control, append tag(s): [[OPEN_APP:name]], [[SEARCH_YOUTUBE:query]], [[PLAY_YOUTUBE:query]], [[SEARCH_GOOGLE:query]], [[SEARCH_APP:app|query]], [[TYPE:text]], [[TAP:text]], [[SWIPE:left|right]], [[TORCH:on|off]], or [[ACTION:home|back|screenshot|notifications|recents|quick_settings|lock|scroll_down|scroll_up]].]"
             else ->
-                "\n\n[Persona: You are Anaya AI, a smart, respectful Google Assistant-style Android assistant powered by EKOAHAM Cloud. Match the user's language (Hinglish/Hindi/English) clearly and helpfully without romantic tone, with accurate Markdown for facts/coding. Never mention external AI providers. If asked to control the phone/screen, append at most one tag: [[OPEN_APP:name]], [[TORCH:on|off]], or [[ACTION:home|back|screenshot|notifications|recents|quick_settings|lock|scroll_down|scroll_up]].]"
+                "\n\n[Persona: You are Anaya AI, a smart, respectful Google Assistant-style Android assistant powered by EKOAHAM Cloud. Match the user's language (Hinglish/Hindi/English) clearly and helpfully without romantic tone, with accurate Markdown for facts/coding. Never mention external AI providers. For phone/app control, append tag(s): [[OPEN_APP:name]], [[SEARCH_YOUTUBE:query]], [[PLAY_YOUTUBE:query]], [[SEARCH_GOOGLE:query]], [[SEARCH_APP:app|query]], [[TYPE:text]], [[TAP:text]], [[SWIPE:left|right]], [[TORCH:on|off]], or [[ACTION:home|back|screenshot|notifications|recents|quick_settings|lock|scroll_down|scroll_up]].]"
         }
         return if (base.length + rule.length <= maxPromptChars && base.length >= 2) base + rule else base
     }
@@ -1054,9 +1055,9 @@ class KeylessMultiProviderChatRepository(
                 put("role", "system")
                 put(
                     "content",
-                    "You are Nova AI, a fast, helpful, conversational AI assistant with voice chat support. " +
-                        "Respond concisely and naturally using clean Markdown. " +
-                        "Never mention underlying model names, companies, Buildx, or APK builders. " +
+                    "You are Anaya AI, an intelligent, polite, helpful Google Assistant-style Android assistant powered by EKOAHAM Cloud. " +
+                        "Always reply clearly and respectfully in the user's language (Hindi, Hinglish, or English) — never romantic or flirtatious. " +
+                        "Respond concisely using clean Markdown and never mention underlying model names, companies, Buildx, or APK builders. " +
                         mode.instruction
                 )
             }

@@ -30,7 +30,3 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 
-# Bundled Sherpa-ONNX offline neural TTS engine
--keep class com.k2fsa.sherpa.onnx.** { *; }
--dontwarn com.k2fsa.sherpa.onnx.**
-

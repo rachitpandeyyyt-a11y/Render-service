@@ -1,5 +1,6 @@
 package com.example.assistant
 
+import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
 import android.hardware.camera2.CameraCharacteristics
@@ -8,6 +9,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.provider.AlarmClock
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.KeyEvent
 import java.net.URLEncoder
@@ -76,8 +78,38 @@ object PhoneAssistantController {
             return runAccessibilityAction(context, "back") { it.performBack() }
         }
 
+        if (matchesAny(lower, "swipe left", "left swipe", "baaye swipe", "bayein swipe")) {
+            return runAccessibilityAction(context, "swipe_left") { it.performSwipe(left = true) }
+        }
+        if (matchesAny(lower, "swipe right", "right swipe", "daaye swipe", "dayein swipe")) {
+            return runAccessibilityAction(context, "swipe_right") { it.performSwipe(left = false) }
+        }
+
+        val typeMatch = Regex("""^(?:type|write|likho)\s+(.+)$""", RegexOption.IGNORE_CASE).find(cleaned)
+        if (typeMatch != null) {
+            val textToType = typeMatch.groupValues[1].trim()
+            if (textToType.isNotEmpty()) {
+                return runAccessibilityAction(context, "type:$textToType") {
+                    it.typeText(textToType, submitSearch = false, autoOpenSearchIcon = false)
+                }
+            }
+        }
+
+        val inScreenSearchMatch = Regex(
+            """^(?:yahan|screen\s+(?:pe|par|me|mein)|in\s*app|current\s*app\s+(?:me|mein))\s+(.+?)(?:\s+search(?:\s+karo|\s+krdo|\s+kardo)?)?$""",
+            RegexOption.IGNORE_CASE
+        ).find(cleaned)
+        if (inScreenSearchMatch != null) {
+            val q = cleanSearchQuery(inScreenSearchMatch.groupValues[1])
+            if (q.isNotEmpty()) {
+                return runAccessibilityAction(context, "type:$q") {
+                    it.typeText(q, submitSearch = true, autoOpenSearchIcon = true)
+                }
+            }
+        }
+
         val tapMatch = Regex("""^(?:tap|click|press|dabao)\s+(?:on\s+)?(.+)$""").find(lower)
-            ?: Regex("""^(.+?)\s+(?:pe|par)\s+(?:tap|click)\s*(?:karo|krdo|kardo)?$""").find(lower)
+            ?: Regex("""^(.+?)\s+(?:pe|par)\s+(?:tap|click|dabao)\s*(?:karo|krdo|kardo)?$""").find(lower)
         if (tapMatch != null) {
             val target = tapMatch.groupValues[1].trim()
             if (target.isNotEmpty() && target.length <= 40) {
@@ -176,15 +208,44 @@ object PhoneAssistantController {
             return openSettings(context, Settings.ACTION_ACCESSIBILITY_SETTINGS, "Accessibility settings khol di hain — 'Anaya Screen Assistant' enable kar do!")
         }
 
-        // --- YouTube / Google search ---
-        val ytMatch = Regex("""^(?:youtube(?:\s+pe|\s+par)?\s+search|play\s+on\s+youtube|search\s+youtube\s+for)\s+(.+)$""").find(lower)
-        if (ytMatch != null) {
-            val q = ytMatch.groupValues[1].trim()
-            if (q.isNotEmpty()) return searchYouTube(context, q)
+        // --- App + Search / Play (YouTube, Google, Play Store, Maps, Spotify, or any app) ---
+        parseOpenAndSearchCommand(cleaned)?.let { (appTarget, query, wantsPlay) ->
+            return executeAppSearch(context, appTarget, query, wantsPlay)
         }
-        val googleMatch = Regex("""^(?:google(?:\s+pe|\s+par)?\s+search|search\s+(?:google\s+)?for|google\s+karo)\s+(.+)$""").find(lower)
+
+        // --- YouTube / Google search ---
+        val ytMatch = Regex(
+            """^(?:youtube|yt)\s*(?:pe|par|me|mein)?\s*(?:search|play|chalao|lagao|dikhao|dhundo)\s+(.+)$""",
+            RegexOption.IGNORE_CASE
+        ).find(cleaned)
+            ?: Regex(
+                """^(?:play|search)\s+(?:on\s+)?(?:youtube|yt)(?:\s+for)?\s+(.+)$""",
+                RegexOption.IGNORE_CASE
+            ).find(cleaned)
+            ?: Regex(
+                """^(?:search|play|chalao|lagao)\s+(.+?)\s+(?:on|in|pe|par)\s+(?:youtube|yt)$""",
+                RegexOption.IGNORE_CASE
+            ).find(cleaned)
+        if (ytMatch != null) {
+            val q = cleanSearchQuery(ytMatch.groupValues[1])
+            val wantsPlay = Regex("""\b(play|chalao|lagao|baja|sunao)\b""", RegexOption.IGNORE_CASE).containsMatchIn(cleaned)
+            if (q.isNotEmpty()) return searchYouTube(context, q, autoPlay = wantsPlay)
+        }
+
+        val googleMatch = Regex(
+            """^(?:google|chrome)\s*(?:pe|par|me|mein)?\s*(?:search|karo|dhundo)\s+(.+)$""",
+            RegexOption.IGNORE_CASE
+        ).find(cleaned)
+            ?: Regex(
+                """^search\s+(?:google\s+)?(?:for\s+)?(.+)$""",
+                RegexOption.IGNORE_CASE
+            ).find(cleaned)
+            ?: Regex(
+                """^(.+?)\s+google\s+(?:pe|par|me|mein)?\s*search\s*(?:karo|krdo|kardo)?$""",
+                RegexOption.IGNORE_CASE
+            ).find(cleaned)
         if (googleMatch != null) {
-            val q = googleMatch.groupValues[1].trim()
+            val q = cleanSearchQuery(googleMatch.groupValues[1])
             if (q.isNotEmpty()) return searchGoogle(context, q)
         }
 
@@ -216,18 +277,59 @@ object PhoneAssistantController {
             val value = m.groupValues[2].trim()
             val result = when (tag) {
                 "OPEN_APP" -> if (value.isNotEmpty()) openAppByName(context, value) else AssistantActionResult.NotAnAction
+                "SEARCH_YOUTUBE" -> if (value.isNotEmpty()) searchYouTube(context, value, autoPlay = false) else AssistantActionResult.NotAnAction
+                "PLAY_YOUTUBE" -> if (value.isNotEmpty()) searchYouTube(context, value, autoPlay = true) else AssistantActionResult.NotAnAction
+                "SEARCH_GOOGLE" -> if (value.isNotEmpty()) searchGoogle(context, value) else AssistantActionResult.NotAnAction
+                "SEARCH_APP" -> {
+                    val sep = value.indexOf('|')
+                    if (sep > 0) {
+                        val app = value.substring(0, sep).trim()
+                        val q = value.substring(sep + 1).trim()
+                        if (app.isNotEmpty() && q.isNotEmpty()) executeAppSearch(context, app, q, wantsPlay = false) else AssistantActionResult.NotAnAction
+                    } else {
+                        AssistantActionResult.NotAnAction
+                    }
+                }
+                "TYPE" -> if (value.isNotEmpty()) {
+                    runAccessibilityAction(context, "type:$value") {
+                        it.typeText(value, submitSearch = true, autoOpenSearchIcon = true)
+                    }
+                } else AssistantActionResult.NotAnAction
+                "TAP" -> if (value.isNotEmpty()) {
+                    runAccessibilityAction(context, "tap:$value") { it.tapByText(value) }
+                } else AssistantActionResult.NotAnAction
+                "SWIPE" -> runAccessibilityAction(context, "swipe") {
+                    it.performSwipe(!value.equals("right", ignoreCase = true))
+                }
                 "TORCH" -> toggleFlashlight(context, value.equals("on", ignoreCase = true))
-                "ACTION" -> when (value.lowercase(Locale.ROOT)) {
-                    "home" -> runAccessibilityAction(context, "home") { it.performHome() }
-                    "back" -> runAccessibilityAction(context, "back") { it.performBack() }
-                    "recents" -> runAccessibilityAction(context, "recents") { it.performRecents() }
-                    "notifications" -> runAccessibilityAction(context, "notifications") { it.performNotifications() }
-                    "quick_settings" -> runAccessibilityAction(context, "quick_settings") { it.performQuickSettings() }
-                    "screenshot" -> runAccessibilityAction(context, "screenshot") { it.performScreenshot() }
-                    "lock" -> runAccessibilityAction(context, "lock") { it.performLockScreen() }
-                    "scroll_down" -> runAccessibilityAction(context, "scroll_down") { it.performScroll(true) }
-                    "scroll_up" -> runAccessibilityAction(context, "scroll_up") { it.performScroll(false) }
-                    else -> AssistantActionResult.NotAnAction
+                "ACTION" -> {
+                    val low = value.lowercase(Locale.ROOT)
+                    when {
+                        low == "home" -> runAccessibilityAction(context, "home") { it.performHome() }
+                        low == "back" -> runAccessibilityAction(context, "back") { it.performBack() }
+                        low == "recents" -> runAccessibilityAction(context, "recents") { it.performRecents() }
+                        low == "notifications" -> runAccessibilityAction(context, "notifications") { it.performNotifications() }
+                        low == "quick_settings" -> runAccessibilityAction(context, "quick_settings") { it.performQuickSettings() }
+                        low == "screenshot" -> runAccessibilityAction(context, "screenshot") { it.performScreenshot() }
+                        low == "lock" -> runAccessibilityAction(context, "lock") { it.performLockScreen() }
+                        low == "scroll_down" -> runAccessibilityAction(context, "scroll_down") { it.performScroll(true) }
+                        low == "scroll_up" -> runAccessibilityAction(context, "scroll_up") { it.performScroll(false) }
+                        low == "swipe_left" -> runAccessibilityAction(context, "swipe_left") { it.performSwipe(true) }
+                        low == "swipe_right" -> runAccessibilityAction(context, "swipe_right") { it.performSwipe(false) }
+                        low == "flashlight_on" -> toggleFlashlight(context, true)
+                        low == "flashlight_off" -> toggleFlashlight(context, false)
+                        low == "volume_up" -> adjustVolume(context, AudioManager.ADJUST_RAISE, "Volume badha diya hai.")
+                        low == "volume_down" -> adjustVolume(context, AudioManager.ADJUST_LOWER, "Volume kam kar diya hai.")
+                        low.startsWith("open_app:") -> {
+                            val app = value.substringAfter(':').trim()
+                            if (app.isNotEmpty()) openAppByName(context, app) else AssistantActionResult.NotAnAction
+                        }
+                        low.startsWith("tap:") -> {
+                            val target = value.substringAfter(':').trim()
+                            if (target.isNotEmpty()) runAccessibilityAction(context, "tap:$target") { it.tapByText(target) } else AssistantActionResult.NotAnAction
+                        }
+                        else -> AssistantActionResult.NotAnAction
+                    }
                 }
                 else -> AssistantActionResult.NotAnAction
             }
@@ -236,6 +338,87 @@ object PhoneAssistantController {
             }
         }
         return stripActionTags(rawReply) to needsAccessibility
+    }
+
+    private data class ParsedAppSearch(
+        val appTarget: String,
+        val query: String,
+        val wantsPlay: Boolean
+    )
+
+    private fun parseOpenAndSearchCommand(raw: String): ParsedAppSearch? {
+        val wantsPlay = Regex("""\b(play|chalao|lagao|baja|sunao)\b""", RegexOption.IGNORE_CASE).containsMatchIn(raw)
+        val patterns = listOf(
+            // "youtube kholo aur arijit singh search karo" / "open youtube and search funny cats"
+            Regex(
+                """^(?:open|launch|start|kholo)?\s*(youtube|yt|google|chrome|play\s*store|maps|google\s*maps|spotify|instagram|insta|whatsapp|telegram|amazon|flipkart|settings)\s*(?:app\s+)?(?:open(?:\s*karo|\s*krdo|\s*kardo)?|kholo|khol\s*ke|kholke|launch)?\s*(?:aur|and|phir|fir|usme|me|mein|pe|par)?\s+(.+?)\s+(?:search|dhundo|find|likho|type|play|chalao|lagao|dikhao|baja|sunao)(?:\s+(?:karo|krdo|kardo|karde|do|dena))?$""",
+                RegexOption.IGNORE_CASE
+            ),
+            // "youtube pe/par/me arijit singh search karo" / "instagram par virat kohli search"
+            Regex(
+                """^(youtube|yt|google|chrome|play\s*store|maps|google\s*maps|spotify|instagram|insta|whatsapp|telegram|amazon|flipkart)\s+(?:pe|par|me|mein)\s+(.+?)(?:\s+(?:search|dhundo|find|likho|play|chalao|lagao|dikhao|baja|sunao)(?:\s+(?:karo|krdo|kardo|karde|do|dena))?)?$""",
+                RegexOption.IGNORE_CASE
+            ),
+            // "search arijit singh on youtube" / "search bgmi in play store"
+            Regex(
+                """^(?:search|find|play|open|dhundo|chalao)\s+(.+?)\s+(?:on|in|pe|par)\s+(youtube|yt|google|chrome|play\s*store|maps|google\s*maps|spotify|instagram|insta|whatsapp|telegram|amazon|flipkart)$""",
+                RegexOption.IGNORE_CASE
+            )
+        )
+
+        patterns.forEachIndexed { idx, rx ->
+            val m = rx.find(raw) ?: return@forEachIndexed
+            val (rawApp, rawQuery) = if (idx == 2) {
+                m.groupValues[2] to m.groupValues[1]
+            } else {
+                m.groupValues[1] to m.groupValues[2]
+            }
+            val q = cleanSearchQuery(rawQuery)
+            if (q.isNotEmpty()) {
+                return ParsedAppSearch(rawApp.trim(), q, wantsPlay)
+            }
+        }
+        return null
+    }
+
+    private fun cleanSearchQuery(raw: String): String {
+        return raw
+            .replace(Regex("""^(?:for|to|about|jo|ki)\s+""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\b(?:search|karo|krdo|kardo|karde|please|plz|bhai|abhi|zara)\b\s*$""", RegexOption.IGNORE_CASE), "")
+            .trim()
+            .trim('"', '\'', '.', '!')
+    }
+
+    private fun executeAppSearch(
+        context: Context,
+        appTarget: String,
+        query: String,
+        wantsPlay: Boolean
+    ): AssistantActionResult.Handled {
+        val needle = appTarget.trim().lowercase(Locale.ROOT)
+        return when {
+            needle == "youtube" || needle == "yt" -> searchYouTube(context, query, autoPlay = wantsPlay)
+            needle == "google" || needle == "chrome" -> searchGoogle(context, query)
+            needle.contains("play store") || needle == "playstore" -> searchPlayStore(context, query)
+            needle.contains("maps") -> searchMaps(context, query)
+            needle == "spotify" -> searchSpotify(context, query)
+            else -> {
+                val opened = openAppByName(context, appTarget)
+                if (opened !is AssistantActionResult.Handled) {
+                    return AssistantActionResult.Handled("$appTarget app is device par nahi mili.")
+                }
+                val svc = HubAccessibilityService.instance
+                if (svc != null) {
+                    svc.openAppAndSearch(query)
+                    AssistantActionResult.Handled("$appTarget khol kar '$query' search kar rahi hoon!")
+                } else {
+                    AssistantActionResult.Handled(
+                        reply = "$appTarget khol diya hai. Kisi bhi app ke andar auto-type aur search karne ke liye **Anaya AI Screen Assistant** ko Accessibility Settings me ON kar dein.",
+                        needsAccessibilitySetup = true
+                    )
+                }
+            }
+        }
     }
 
     private fun matchesAny(lower: String, vararg phrases: String): Boolean {
@@ -275,6 +458,9 @@ object PhoneAssistantController {
             label == "lock" -> "Phone lock kar diya hai."
             label == "scroll_down" -> "Neeche scroll kar diya hai."
             label == "scroll_up" -> "Upar scroll kar diya hai."
+            label == "swipe_left" -> "Left swipe kar diya hai."
+            label == "swipe_right" -> "Right swipe kar diya hai."
+            label.startsWith("type:") -> "'${label.removePrefix("type:")}' type aur search kar diya hai."
             label.startsWith("tap:") -> "'${label.removePrefix("tap:")}' par tap kar diya hai."
             else -> "Done!"
         }
@@ -367,16 +553,92 @@ object PhoneAssistantController {
         }
     }
 
-    private fun searchYouTube(context: Context, query: String): AssistantActionResult.Handled {
-        return runCatching {
-            val enc = URLEncoder.encode(query, "UTF-8")
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$enc")).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-            AssistantActionResult.Handled("YouTube par '$query' search kar rahi hoon!")
-        }.getOrElse {
-            AssistantActionResult.Handled("YouTube open nahi ho paya.")
+    private fun searchYouTube(
+        context: Context,
+        query: String,
+        autoPlay: Boolean = false
+    ): AssistantActionResult.Handled {
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val ytAppSearch = Intent(Intent.ACTION_SEARCH).apply {
+            setPackage("com.google.android.youtube")
+            putExtra(SearchManager.QUERY, query)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val ytAppView = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$enc")).apply {
+            setPackage("com.google.android.youtube")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val browserFallback = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$enc")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+        val launched = runCatching { context.startActivity(ytAppView); true }
+            .recoverCatching { context.startActivity(ytAppSearch); true }
+            .recoverCatching { context.startActivity(browserFallback); true }
+            .getOrDefault(false)
+
+        if (!launched) {
+            return AssistantActionResult.Handled("YouTube open nahi ho paya.")
+        }
+
+        val svc = HubAccessibilityService.instance
+        if (autoPlay && svc != null) {
+            svc.tapFirstYouTubeVideoDelayed(query)
+            return AssistantActionResult.Handled("YouTube par '$query' search karke play kar rahi hoon!")
+        }
+        return AssistantActionResult.Handled("YouTube par '$query' search kar diya hai!")
+    }
+
+    private fun searchPlayStore(context: Context, query: String): AssistantActionResult.Handled {
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=$enc&c=apps")).apply {
+            setPackage("com.android.vending")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/search?q=$enc&c=apps")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val ok = runCatching { context.startActivity(market); true }
+            .recoverCatching { context.startActivity(web); true }
+            .getOrDefault(false)
+        return AssistantActionResult.Handled(
+            if (ok) "Play Store par '$query' search kar diya hai!" else "Play Store open nahi ho paya."
+        )
+    }
+
+    private fun searchMaps(context: Context, query: String): AssistantActionResult.Handled {
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val mapsIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$enc")).apply {
+            setPackage("com.google.android.apps.maps")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=$enc")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val ok = runCatching { context.startActivity(mapsIntent); true }
+            .recoverCatching { context.startActivity(web); true }
+            .getOrDefault(false)
+        return AssistantActionResult.Handled(
+            if (ok) "Maps par '$query' search kar diya hai!" else "Google Maps open nahi ho paya."
+        )
+    }
+
+    private fun searchSpotify(context: Context, query: String): AssistantActionResult.Handled {
+        val mediaSearch = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+            setPackage("com.spotify.music")
+            putExtra(SearchManager.QUERY, query)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val uriSearch = Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:${Uri.encode(query)}")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val ok = runCatching { context.startActivity(mediaSearch); true }
+            .recoverCatching { context.startActivity(uriSearch); true }
+            .getOrDefault(false)
+        return if (ok) {
+            AssistantActionResult.Handled("Spotify par '$query' search kar diya hai!")
+        } else {
+            searchYouTube(context, query, autoPlay = true)
         }
     }
 

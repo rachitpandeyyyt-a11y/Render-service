@@ -22,7 +22,7 @@ private val Context.buildxDataStore: DataStore<Preferences> by preferencesDataSt
 data class UserPreferences(
     val darkTheme: Boolean = true,
     val autoVoiceEnabled: Boolean = false,
-    val selectedVoiceId: String = "offline_priyamvada",
+    val selectedVoiceId: String = "aditi",
     val speechRate: Float = 1.0f,
     val displayName: String = "User",
     val chatDateKey: String = "",
@@ -62,7 +62,7 @@ class PreferencesRepository(private val context: Context) {
         UserPreferences(
             darkTheme = prefs[Keys.DARK_THEME] ?: true,
             autoVoiceEnabled = prefs[Keys.AUTO_VOICE_ENABLED] ?: false,
-            selectedVoiceId = prefs[Keys.SELECTED_VOICE_ID] ?: "offline_priyamvada",
+            selectedVoiceId = prefs[Keys.SELECTED_VOICE_ID] ?: "aditi",
             speechRate = (prefs[Keys.SPEECH_RATE]?.toFloatOrNull() ?: 1.0f).coerceIn(0.75f, 1.5f),
             displayName = prefs[Keys.DISPLAY_NAME] ?: "User",
             chatDateKey = prefs[Keys.CHAT_DATE_KEY] ?: "",
@@ -93,7 +93,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setSelectedVoiceId(voiceId: String) {
-        context.buildxDataStore.edit { it[Keys.SELECTED_VOICE_ID] = voiceId.trim().ifEmpty { "offline_priyamvada" } }
+        context.buildxDataStore.edit { it[Keys.SELECTED_VOICE_ID] = voiceId.trim().ifEmpty { "aditi" } }
     }
 
     suspend fun setSpeechRate(rate: Float) {

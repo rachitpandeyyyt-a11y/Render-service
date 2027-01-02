@@ -62,11 +62,8 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
     private var mediaPlayer: MediaPlayer? = null
     private var fetchJob: Job? = null
     private var activeTempFile: File? = null
-    private val offlineNeuralEngine by lazy(LazyThreadSafetyMode.NONE) {
-        OfflineSherpaTtsEngine(appContext)
-    }
 
-    // Emergency last-resort fallback only if Sherpa-ONNX fails
+    // Automatic on-device TTS fallback when offline
     private var fallbackTts: TextToSpeech? = null
     private var fallbackReady = false
     private var currentDoneCallback: (() -> Unit)? = null
@@ -100,7 +97,7 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
     private val _availableVoices = MutableStateFlow(ONLINE_VOICES)
     val availableVoices: StateFlow<List<NovaVoiceOption>> = _availableVoices.asStateFlow()
 
-    private val _selectedVoiceId = MutableStateFlow(OfflineSherpaTtsEngine.VOICE_OFFLINE_PRIYAMVADA)
+    private val _selectedVoiceId = MutableStateFlow("aditi")
     val selectedVoiceId: StateFlow<String> = _selectedVoiceId.asStateFlow()
 
     private val _speechRate = MutableStateFlow(1.0f)
@@ -154,8 +151,6 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
         applyVoiceSettings(voiceId, rate)
         val option = findOption(voiceId)
         val sample = when {
-            option.id == OfflineSherpaTtsEngine.VOICE_OFFLINE_PRIYAMVADA ->
-                "Namaste! Main Anaya AI hoon, aapki smart voice assistant. Ab main bina internet ke bhi madad kar sakti hoon."
             option.localeTag.startsWith("hi", ignoreCase = true) || option.id == "aditi" ->
                 "Namaste! Main Anaya AI hoon. Aap online HD voice sun rahe hain."
             else ->
@@ -328,27 +323,12 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
             _rmsLevel.value = 0.25f
 
             fetchJob = scope.launch {
-                val audioFile = if (!voiceOption.isOnline) {
-                    offlineNeuralEngine.synthesizeToWav(
-                        text = speakable,
-                        voiceId = voiceOption.id,
-                        speed = rate
-                    )
-                } else {
-                    fetchOnlineVoiceMp3(speakable, voiceOption)
-                        ?: offlineNeuralEngine.synthesizeToWav(
-                            text = speakable,
-                            voiceId = voiceOption.id,
-                            speed = rate
-                        )
-                }
+                val audioFile = fetchOnlineVoiceMp3(speakable, voiceOption)
                 withContext(Dispatchers.Main) {
                     if (audioFile != null && audioFile.exists() && audioFile.length() > 200L) {
-                        // Offline WAV already has speed baked in; pass 1.0f for WAV or user rate for MP3
-                        val playbackRate = if (audioFile.extension.equals("wav", ignoreCase = true)) 1.0f else rate
-                        playMp3File(audioFile, playbackRate, messageId, onDone)
+                        playMp3File(audioFile, speakable, voiceOption, rate, messageId, onDone)
                     } else {
-                        // Last-resort Android system TTS fallback only if bundled engine fails
+                        // On-device Android TextToSpeech fallback when offline
                         speakOfflineFallback(speakable, voiceOption, rate, messageId, onDone)
                     }
                 }
@@ -357,7 +337,7 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
     }
 
     private fun fetchOnlineVoiceMp3(text: String, option: NovaVoiceOption): File? {
-        // Primary: Ai Api Hub HD Neural voice endpoint (/api/tts) with 1 retry for cold starts
+        // Primary: Anaya AI HD Neural voice endpoint (/api/tts) with 1 retry for cold starts
         for (attempt in 1..2) {
             val fromBackend = runCatching {
                 val payload = JSONObject()
@@ -390,7 +370,14 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
         return file
     }
 
-    private fun playMp3File(file: File, rate: Float, messageId: Long?, onDone: (() -> Unit)?) {
+    private fun playMp3File(
+        file: File,
+        speakable: String,
+        option: NovaVoiceOption,
+        rate: Float,
+        messageId: Long?,
+        onDone: (() -> Unit)?
+    ) {
         runCatching {
             activeTempFile?.delete()
             activeTempFile = file
@@ -418,14 +405,18 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
                     mainHandler.post { finishSpeaking(invokeCallback = true) }
                 }
                 setOnErrorListener { _, _, _ ->
-                    mainHandler.post { finishSpeaking(invokeCallback = false) }
+                    mainHandler.post {
+                        runCatching { mediaPlayer?.release() }
+                        mediaPlayer = null
+                        speakOfflineFallback(speakable, option, rate, messageId, onDone)
+                    }
                     true
                 }
                 prepareAsync()
             }
             mediaPlayer = mp
         }.onFailure {
-            speakOfflineFallback("", ONLINE_VOICES.first(), rate, messageId, onDone)
+            speakOfflineFallback(speakable, option, rate, messageId, onDone)
         }
     }
 
@@ -508,7 +499,6 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
             fallbackTts = null
             fallbackReady = false
         }
-        offlineNeuralEngine.release()
     }
 
     private fun destroyRecognizerLocked() {
@@ -519,14 +509,6 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
 
     companion object {
         val ONLINE_VOICES = listOf(
-            NovaVoiceOption(
-                id = OfflineSherpaTtsEngine.VOICE_OFFLINE_PRIYAMVADA,
-                label = "Anaya Offline • Neural HD",
-                subtitle = "Built-in Hindi, Hinglish & English neural voice • Zero internet",
-                localeTag = "hi-IN",
-                isOnline = false,
-                genderTag = "Female"
-            ),
             NovaVoiceOption(
                 id = "aditi",
                 label = "Aditi • Online HD",

@@ -170,6 +170,15 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
     private val _externalProvidersState = MutableStateFlow(externalProvidersStore.load())
     val externalProvidersState: StateFlow<ExternalProvidersState> = _externalProvidersState.asStateFlow()
 
+    private val _geminiAvailableModels = MutableStateFlow(ExternalAiProvidersStore.GEMINI_MODELS)
+    val geminiAvailableModels: StateFlow<List<String>> = _geminiAvailableModels.asStateFlow()
+
+    private val _isRefreshingGeminiModels = MutableStateFlow(false)
+    val isRefreshingGeminiModels: StateFlow<Boolean> = _isRefreshingGeminiModels.asStateFlow()
+
+    private val _geminiModelsStatus = MutableStateFlow<String?>(null)
+    val geminiModelsStatus: StateFlow<String?> = _geminiModelsStatus.asStateFlow()
+
     val isDictating: StateFlow<Boolean> = voiceManager.isListening
     val isSpeaking: StateFlow<Boolean> = voiceManager.isSpeaking
     val isLoadingVoice: StateFlow<Boolean> = voiceManager.isLoadingVoice
@@ -762,14 +771,45 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
 
     fun saveGeminiProviderConfig(apiKey: String, model: String) {
         val current = _externalProvidersState.value
+        val safeModel = ExternalAiProvidersStore.normalizeGeminiModel(model)
         val updatedList = current.providers.map { p ->
             if (p.id == ExternalAiProvidersStore.ID_GEMINI) {
-                p.copy(apiKey = apiKey.trim(), model = model.trim().ifBlank { "gemini-2.5-flash" })
+                p.copy(apiKey = apiKey.trim(), model = safeModel)
             } else p
         }
         val updated = current.copy(providers = updatedList)
         _externalProvidersState.value = updated
         externalProvidersStore.save(updated)
+    }
+
+    fun refreshGeminiModels(apiKey: String) {
+        if (_isRefreshingGeminiModels.value) return
+        val key = apiKey.trim().ifBlank {
+            _externalProvidersState.value.providers
+                .firstOrNull { it.id == ExternalAiProvidersStore.ID_GEMINI }
+                ?.apiKey
+                .orEmpty()
+                .trim()
+        }
+        if (key.isEmpty()) {
+            _geminiModelsStatus.value = "Enter your Gemini API key first to fetch live models."
+            return
+        }
+        _isRefreshingGeminiModels.value = true
+        _geminiModelsStatus.value = "Checking Google AI for active Gemini models..."
+        viewModelScope.launch {
+            externalProvidersStore.fetchLiveGeminiModels(key).fold(
+                onSuccess = { discovered ->
+                    val merged = (discovered + ExternalAiProvidersStore.GEMINI_MODELS).distinct()
+                    _geminiAvailableModels.value = merged
+                    _geminiModelsStatus.value = "Found ${discovered.size} active Gemini models"
+                },
+                onFailure = { err ->
+                    _geminiModelsStatus.value = err.message ?: "Could not fetch live Gemini models."
+                }
+            )
+            _isRefreshingGeminiModels.value = false
+        }
     }
 
     fun addCustomProvider(name: String, baseUrl: String, model: String, apiKey: String) {
@@ -909,9 +949,11 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
                         (if (it.isUser) "user" else "assistant") to it.text
                     }
                     val extResult = externalProvidersStore.sendMessage(activeProvider, prompt, historyPairs)
+                    _externalProvidersState.value = externalProvidersStore.load()
                     extResult.fold(
                         onSuccess = { rawReply ->
-                            val (cleanReply, needsScreenSetup) = PhoneAssistantController.executeInlineTags(appContext, rawReply)
+                            val cleanSpecReply = AiChatHelpers.stripBuildxAppBlocks(rawReply)
+                            val (cleanReply, needsScreenSetup) = PhoneAssistantController.executeInlineTags(appContext, cleanSpecReply)
                             _chatUiState.update { cur ->
                                 cur.copy(
                                     isSending = false,
@@ -1008,7 +1050,7 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
                 if (fromVoice && _voiceOverlay.value.isOpen) {
-                    _voiceOverlay.update { it.copy(phase = VoiceOrbPhase.READY, errorMessage = "Couldn't reach Ai Api Hub — tap mic to retry") }
+                    _voiceOverlay.update { it.copy(phase = VoiceOrbPhase.READY, errorMessage = "Couldn't reach Anaya AI — tap mic to retry") }
                 }
             }
         }
@@ -1024,7 +1066,7 @@ class BuildxViewModel(application: Application) : AndroidViewModel(application) 
         val assistantMsgId = System.nanoTime() + 1L
         val placeholder = ChatMessage(
             id = assistantMsgId,
-            text = "Generating with ai-api-hub-image ($aspectRatio)...",
+            text = "Generating image ($aspectRatio)...",
             isUser = false,
             isStreaming = true,
             modelId = HubModel.IMAGE.id,

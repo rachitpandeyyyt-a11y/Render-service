@@ -84,6 +84,9 @@ fun BuildxApp(vm: BuildxViewModel) {
     val speechRate by vm.speechRate.collectAsStateWithLifecycle()
     val rewardsState by vm.rewardsState.collectAsStateWithLifecycle()
     val providersState by vm.externalProvidersState.collectAsStateWithLifecycle()
+    val liveGeminiModels by vm.geminiAvailableModels.collectAsStateWithLifecycle()
+    val isRefreshingGeminiModels by vm.isRefreshingGeminiModels.collectAsStateWithLifecycle()
+    val geminiModelsStatus by vm.geminiModelsStatus.collectAsStateWithLifecycle()
 
     val notifications by vm.notifications.collectAsStateWithLifecycle()
     val unreadCount by vm.unreadNotificationCount.collectAsStateWithLifecycle()
@@ -266,6 +269,10 @@ fun BuildxApp(vm: BuildxViewModel) {
         if (showProvidersDialog) {
             ExternalAiProvidersDialog(
                 state = providersState,
+                liveGeminiModels = liveGeminiModels,
+                isRefreshingGeminiModels = isRefreshingGeminiModels,
+                geminiModelsStatus = geminiModelsStatus,
+                onRefreshGeminiModels = { apiKey -> vm.refreshGeminiModels(apiKey) },
                 onSelectProvider = { id ->
                     vm.selectExternalProvider(id)
                     val chosen = providersState.providers.firstOrNull { it.id == id }?.name ?: "Provider"

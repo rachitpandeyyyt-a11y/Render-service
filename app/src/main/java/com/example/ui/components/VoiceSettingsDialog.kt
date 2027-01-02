@@ -116,7 +116,7 @@ fun VoiceSettingsDialog(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Offline neural + Online HD • Powered by EKOAHAM Cloud",
+                            text = "24kHz HD Studio Voices • Powered by EKOAHAM Cloud",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -156,14 +156,14 @@ enum class AiChatMode(
 ) {
     GENERAL(
         id = "general",
-        label = "ai-api-hub",
-        placeholder = "Ask ai-api-hub anything...",
-        instruction = "Respond naturally like a sharp, friendly assistant using clean Markdown. Keep answers clear, direct, and complete."
+        label = "Anaya AI",
+        placeholder = "Ask Anaya AI anything...",
+        instruction = "Respond naturally like a sharp, polite, respectful assistant using clean Markdown. Keep answers clear, direct, and complete."
     ),
     CODER(
         id = "coder",
         label = "Coder",
-        placeholder = "Ask ai-api-hub to write or debug code...",
+        placeholder = "Ask Anaya AI to write or debug code...",
         instruction = "Provide complete, clean, runnable code in properly fenced ```language blocks with brief clear explanations."
     )
 }

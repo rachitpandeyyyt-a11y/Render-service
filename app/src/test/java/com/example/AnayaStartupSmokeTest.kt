@@ -44,11 +44,6 @@ class AnayaStartupSmokeTest {
 
         val notifDrawable = context.getDrawable(R.drawable.ic_anaya_notif)
         assertNotNull("Notification smallIcon vector must load", notifDrawable)
-
-        val hiAssets = context.assets.list("anaya_tts/hi_priyamvada")?.toList().orEmpty()
-        val espeakAssets = context.assets.list("anaya_tts/espeak-ng-data")?.toList().orEmpty()
-        assertTrue(hiAssets.contains("model.onnx") && hiAssets.contains("tokens.txt"))
-        assertTrue(espeakAssets.contains("phondata"))
     }
 
     @Test
@@ -65,8 +60,40 @@ class AnayaStartupSmokeTest {
     }
 
     @Test
-    fun `voice assistant includes bundled offline voices`() {
+    fun `voice assistant includes online hd voices`() {
         val ids = VoiceAssistantManager.ONLINE_VOICES.map { it.id }
-        assertTrue(ids.contains("offline_priyamvada"))
+        assertTrue(ids.contains("aditi"))
+        assertTrue(ids.contains("raveena"))
+    }
+
+    @Test
+    fun `phone assistant executes youtube and app search commands cleanly`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val ytRes1 = com.example.assistant.PhoneAssistantController.tryExecuteDirectCommand(
+            context,
+            "YouTube kholo aur Arijit Singh search karo"
+        )
+        assertTrue(ytRes1 is com.example.assistant.AssistantActionResult.Handled)
+        assertTrue((ytRes1 as com.example.assistant.AssistantActionResult.Handled).reply.contains("Arijit Singh"))
+
+        val ytRes2 = com.example.assistant.PhoneAssistantController.tryExecuteDirectCommand(
+            context,
+            "play Kesariya song on YouTube"
+        )
+        assertTrue(ytRes2 is com.example.assistant.AssistantActionResult.Handled)
+        assertTrue((ytRes2 as com.example.assistant.AssistantActionResult.Handled).reply.contains("Kesariya"))
+
+        val mapsRes = com.example.assistant.PhoneAssistantController.tryExecuteDirectCommand(
+            context,
+            "Maps pe India Gate search karo"
+        )
+        assertTrue(mapsRes is com.example.assistant.AssistantActionResult.Handled)
+        assertTrue((mapsRes as com.example.assistant.AssistantActionResult.Handled).reply.contains("India Gate"))
+
+        val (stripped, _) = com.example.assistant.PhoneAssistantController.executeInlineTags(
+            context,
+            "Searching YouTube now!\n[[SEARCH_YOUTUBE:Arijit Singh]]"
+        )
+        assertEquals("Searching YouTube now!", stripped)
     }
 }

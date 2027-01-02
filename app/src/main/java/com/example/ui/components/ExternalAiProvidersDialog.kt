@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Close
 import com.example.ui.theme.AppIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,6 +70,10 @@ import com.example.ui.theme.HubViolet
 @Composable
 fun ExternalAiProvidersDialog(
     state: ExternalProvidersState,
+    liveGeminiModels: List<String> = ExternalAiProvidersStore.GEMINI_MODELS,
+    isRefreshingGeminiModels: Boolean = false,
+    geminiModelsStatus: String? = null,
+    onRefreshGeminiModels: (apiKey: String) -> Unit = {},
     onSelectProvider: (String) -> Unit,
     onSaveGeminiConfig: (apiKey: String, model: String) -> Unit,
     onAddCustomProvider: (name: String, baseUrl: String, model: String, apiKey: String) -> Unit,
@@ -81,7 +86,9 @@ fun ExternalAiProvidersDialog(
             ?: ExternalAiProvidersStore.defaultGemini()
     }
     var geminiKey by remember(existingGemini.apiKey) { mutableStateOf(existingGemini.apiKey) }
-    var geminiModel by remember(existingGemini.model) { mutableStateOf(existingGemini.model) }
+    var geminiModel by remember(existingGemini.model) {
+        mutableStateOf(ExternalAiProvidersStore.normalizeGeminiModel(existingGemini.model))
+    }
     var showGeminiKey by remember { mutableStateOf(false) }
 
     var showAddForm by remember { mutableStateOf(false) }
@@ -206,7 +213,7 @@ fun ExternalAiProvidersDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = "Ai Api Hub",
+                                    text = "Anaya AI Cloud",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -302,6 +309,58 @@ fun ExternalAiProvidersDialog(
                             }
                         }
 
+                        // Model header + Live model discovery refresh
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Active Gemini Model",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(
+                                onClick = { onRefreshGeminiModels(geminiKey.trim()) },
+                                enabled = !isRefreshingGeminiModels,
+                                modifier = Modifier.testTag("gemini_refresh_models_button")
+                            ) {
+                                if (isRefreshingGeminiModels) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = HubLavender
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Checking...", fontSize = 11.sp, color = HubLavender)
+                                } else {
+                                    Icon(
+                                        imageVector = AppIcons.RotateRight,
+                                        contentDescription = null,
+                                        tint = HubLavender,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Refresh Live Models", fontSize = 11.sp, color = HubLavender)
+                                }
+                            }
+                        }
+
+                        if (!geminiModelsStatus.isNullOrBlank()) {
+                            Text(
+                                text = geminiModelsStatus,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (geminiModelsStatus.startsWith("Found")) HubEmerald else HubRose
+                            )
+                        }
+
+                        val displayedModels = remember(liveGeminiModels, geminiModel) {
+                            (liveGeminiModels + ExternalAiProvidersStore.GEMINI_MODELS + listOf(geminiModel))
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() && !ExternalAiProvidersStore.isRetiredGeminiModel(it) }
+                                .distinct()
+                        }
+
                         // Model selector chips
                         Row(
                             modifier = Modifier
@@ -309,7 +368,7 @@ fun ExternalAiProvidersDialog(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            ExternalAiProvidersStore.GEMINI_MODELS.forEach { m ->
+                            displayedModels.forEach { m ->
                                 val selected = geminiModel == m
                                 Surface(
                                     modifier = Modifier
@@ -332,6 +391,18 @@ fun ExternalAiProvidersDialog(
                                 }
                             }
                         }
+
+                        OutlinedTextField(
+                            value = geminiModel,
+                            onValueChange = { geminiModel = it },
+                            label = { Text("Gemini Model ID") },
+                            placeholder = { Text(ExternalAiProvidersStore.DEFAULT_GEMINI_MODEL) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("gemini_model_input"),
+                            shape = RoundedCornerShape(14.dp)
+                        )
 
                         OutlinedTextField(
                             value = geminiKey,
@@ -393,7 +464,9 @@ fun ExternalAiProvidersDialog(
 
                             Button(
                                 onClick = {
-                                    onSaveGeminiConfig(geminiKey.trim(), geminiModel)
+                                    val normalized = ExternalAiProvidersStore.normalizeGeminiModel(geminiModel)
+                                    geminiModel = normalized
+                                    onSaveGeminiConfig(geminiKey.trim(), normalized)
                                     if (geminiKey.trim().isNotEmpty()) {
                                         onSelectProvider(ExternalAiProvidersStore.ID_GEMINI)
                                     }

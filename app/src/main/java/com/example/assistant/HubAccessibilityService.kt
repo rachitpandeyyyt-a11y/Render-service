@@ -120,31 +120,255 @@ class HubAccessibilityService : AccessibilityService() {
         return dispatchGesture(gesture, null, null)
     }
 
+    fun performTapAt(x: Float, y: Float): Boolean {
+        if (x <= 0f || y <= 0f) return false
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 60L)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return dispatchGesture(gesture, null, null)
+    }
+
     fun tapByText(target: String): Boolean {
         val needle = target.trim().lowercase()
         if (needle.isEmpty()) return false
-        val root = rootInActiveWindow ?: return false
-        return try {
-            val match = findNodeByText(root, needle) ?: return false
-            var clickable: AccessibilityNodeInfo? = match
-            while (clickable != null && !clickable.isClickable) {
-                clickable = clickable.parent
+        if (needle in setOf("first", "first video", "pehla", "pehla video", "1st", "1st video")) {
+            return tapFirstContentItemNow()
+        }
+        val root = activeRootNode() ?: return false
+        val match = findNodeByText(root, needle, exact = true)
+            ?: findNodeByText(root, needle, exact = false)
+            ?: return false
+        return clickNodeOrGesture(match)
+    }
+
+    fun typeText(
+        text: String,
+        submitSearch: Boolean = true,
+        autoOpenSearchIcon: Boolean = true
+    ): Boolean {
+        val clean = text.trim()
+        if (clean.isEmpty()) return false
+        val root = activeRootNode() ?: return false
+        val editable = findEditableNode(root)
+        if (editable != null) {
+            return fillAndSubmitNode(editable, clean, submitSearch)
+        }
+        if (autoOpenSearchIcon) {
+            val searchTrigger = findSearchTriggerNode(root)
+            if (searchTrigger != null && clickNodeOrGesture(searchTrigger)) {
+                mainHandler.postDelayed({
+                    val nextRoot = activeRootNode() ?: return@postDelayed
+                    val nextEdit = findEditableNode(nextRoot)
+                    if (nextEdit != null) {
+                        fillAndSubmitNode(nextEdit, clean, submitSearch)
+                    }
+                }, 550L)
+                return true
             }
-            (clickable ?: match).performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        } finally {
-            // Do not crash on recycled nodes on older Android versions.
+        }
+        return false
+    }
+
+    fun openAppAndSearch(query: String, delayMs: Long = 1050L) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        mainHandler.postDelayed({
+            val typed = typeText(clean, submitSearch = true, autoOpenSearchIcon = true)
+            if (!typed) {
+                mainHandler.postDelayed({
+                    typeText(clean, submitSearch = true, autoOpenSearchIcon = true)
+                }, 900L)
+            }
+        }, delayMs)
+    }
+
+    fun tapFirstYouTubeVideoDelayed(query: String, delayMs: Long = 1550L) {
+        val qTokens = query.trim().lowercase().split(Regex("""\s+""")).filter { it.length >= 3 }
+        mainHandler.postDelayed({
+            val tapped = tapFirstContentItemNow(qTokens)
+            if (!tapped) {
+                mainHandler.postDelayed({
+                    tapFirstContentItemNow(qTokens)
+                }, 1100L)
+            }
+        }, delayMs)
+    }
+
+    private fun tapFirstContentItemNow(queryTokens: List<String> = emptyList()): Boolean {
+        val root = activeRootNode() ?: return false
+        val minTop = (resources.displayMetrics.heightPixels * 0.16f).toInt()
+        val maxBottom = (resources.displayMetrics.heightPixels * 0.85f).toInt()
+        val candidates = mutableListOf<AccessibilityNodeInfo>()
+        collectClickableContentCandidates(root, minTop, maxBottom, candidates)
+        if (candidates.isEmpty()) return false
+        val preferred = if (queryTokens.isNotEmpty()) {
+            candidates.firstOrNull { node ->
+                val combined = collectSubtreeText(node).lowercase()
+                queryTokens.any { combined.contains(it) }
+            }
+        } else null
+        return clickNodeOrGesture(preferred ?: candidates.first())
+    }
+
+    private fun collectClickableContentCandidates(
+        node: AccessibilityNodeInfo,
+        minTop: Int,
+        maxBottom: Int,
+        out: MutableList<AccessibilityNodeInfo>
+    ) {
+        val rect = android.graphics.Rect()
+        node.getBoundsInScreen(rect)
+        if (node.isClickable && node.isVisibleToUser &&
+            !node.isEditable &&
+            rect.top >= minTop && rect.bottom <= maxBottom &&
+            rect.width() >= dp(140) && rect.height() >= dp(72)
+        ) {
+            val viewId = node.viewIdResourceName?.lowercase().orEmpty()
+            val cls = node.className?.toString()?.lowercase().orEmpty()
+            if (!cls.contains("edittext") && !viewId.contains("search_bar") && !viewId.contains("toolbar")) {
+                out.add(node)
+                return
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            collectClickableContentCandidates(child, minTop, maxBottom, out)
         }
     }
 
-    private fun findNodeByText(node: AccessibilityNodeInfo, needle: String): AccessibilityNodeInfo? {
-        val txt = node.text?.toString()?.trim()?.lowercase().orEmpty()
-        val desc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
-        if ((txt.isNotEmpty() && txt.contains(needle)) || (desc.isNotEmpty() && desc.contains(needle))) {
+    private fun collectSubtreeText(node: AccessibilityNodeInfo): String {
+        val sb = StringBuilder()
+        node.text?.let { sb.append(it).append(' ') }
+        node.contentDescription?.let { sb.append(it).append(' ') }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            sb.append(collectSubtreeText(child))
+            if (sb.length > 320) break
+        }
+        return sb.toString()
+    }
+
+    private fun fillAndSubmitNode(
+        editable: AccessibilityNodeInfo,
+        text: String,
+        submitSearch: Boolean
+    ): Boolean {
+        editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        editable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val args = android.os.Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        val setOk = editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        if (!setOk) return false
+        if (submitSearch) {
+            mainHandler.postDelayed({
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val sent = editable.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                    if (sent) return@postDelayed
+                }
+                val rootNow = activeRootNode() ?: return@postDelayed
+                val submitBtn = findSubmitSearchButton(rootNow)
+                if (submitBtn != null) {
+                    clickNodeOrGesture(submitBtn)
+                }
+            }, 220L)
+        }
+        return true
+    }
+
+    private fun activeRootNode(): AccessibilityNodeInfo? {
+        rootInActiveWindow?.let { return it }
+        return windows?.firstOrNull { it.isActive }?.root
+    }
+
+    private fun clickNodeOrGesture(node: AccessibilityNodeInfo): Boolean {
+        var clickable: AccessibilityNodeInfo? = node
+        while (clickable != null && !clickable.isClickable) {
+            clickable = clickable.parent
+        }
+        val clicked = (clickable ?: node).performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (clicked) return true
+        val rect = android.graphics.Rect()
+        node.getBoundsInScreen(rect)
+        if (!rect.isEmpty) {
+            return performTapAt(rect.exactCenterX(), rect.exactCenterY())
+        }
+        return false
+    }
+
+    private fun findEditableNode(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val cls = node.className?.toString()?.lowercase().orEmpty()
+        if ((node.isEditable || cls.contains("edittext")) && node.isVisibleToUser) {
             return node
         }
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            val found = findNodeByText(child, needle)
+            val found = findEditableNode(child)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private fun findSearchTriggerNode(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isVisibleToUser) {
+            val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
+            val txt = node.text?.toString()?.lowercase().orEmpty()
+            val viewId = node.viewIdResourceName?.lowercase().orEmpty()
+            val isSearch = desc.contains("search") || desc.contains("khoj") ||
+                txt == "search" || viewId.contains("search")
+            if (isSearch && (node.isClickable || node.parent?.isClickable == true)) {
+                return node
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findSearchTriggerNode(child)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private fun findSubmitSearchButton(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isVisibleToUser && node.isClickable) {
+            val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
+            val viewId = node.viewIdResourceName?.lowercase().orEmpty()
+            val cls = node.className?.toString()?.lowercase().orEmpty()
+            if (!cls.contains("edittext") && (
+                    viewId.contains("search_go") ||
+                        viewId.contains("submit") ||
+                        desc == "search" ||
+                        desc.contains("submit")
+                    )
+            ) {
+                return node
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findSubmitSearchButton(child)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private fun findNodeByText(
+        node: AccessibilityNodeInfo,
+        needle: String,
+        exact: Boolean
+    ): AccessibilityNodeInfo? {
+        val txt = node.text?.toString()?.trim()?.lowercase().orEmpty()
+        val desc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+        val matched = if (exact) {
+            txt == needle || desc == needle
+        } else {
+            (txt.isNotEmpty() && txt.contains(needle)) || (desc.isNotEmpty() && desc.contains(needle))
+        }
+        if (matched && node.isVisibleToUser) {
+            return node
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findNodeByText(child, needle, exact)
             if (found != null) return found
         }
         return null

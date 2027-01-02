@@ -103,7 +103,7 @@ const DEFAULT_SYSTEM_PROMPT =
   "- Match the user's language naturally (Hinglish, Hindi, or English). Be respectful, clear, friendly, and assistant-like — never overly romantic or flirtatious.\n" +
   "- Keep short replies crisp and natural so they sound great when spoken aloud in HD voice.\n" +
   "- When asked for facts, coding, productivity, reminders, or study help, deliver accurate, complete, clean Markdown answers.\n" +
-  "- When the user explicitly asks to control their phone/screen, append at most one hidden action tag at the very end on a new line: [[OPEN_APP:app name]], [[TORCH:on]], [[TORCH:off]], [[ACTION:home]], [[ACTION:back]], [[ACTION:recents]], [[ACTION:notifications]], [[ACTION:quick_settings]], [[ACTION:screenshot]], [[ACTION:lock]], [[ACTION:scroll_down]], or [[ACTION:scroll_up]].";
+  "- When the user explicitly asks to control their phone/screen or search/play inside an app, append hidden action tag(s) at the very end on a new line: [[OPEN_APP:app name]], [[SEARCH_YOUTUBE:query]], [[PLAY_YOUTUBE:query]], [[SEARCH_GOOGLE:query]], [[SEARCH_APP:app|query]], [[TYPE:text]], [[TAP:visible text]], [[SWIPE:left|right]], [[TORCH:on]], [[TORCH:off]], [[ACTION:home]], [[ACTION:back]], [[ACTION:recents]], [[ACTION:notifications]], [[ACTION:quick_settings]], [[ACTION:screenshot]], [[ACTION:lock]], [[ACTION:scroll_down]], or [[ACTION:scroll_up]].";
 
 const DEFAULT_BUSY_MESSAGE =
   "Anaya AI servers are busy right now. Please try again in a moment.";
@@ -1641,43 +1641,43 @@ function enforceBuildxIdentity(raw, userPrompt = "") {
   const cleanPrompt = String(userPrompt || "").trim();
 
   if (isIdentityQuestion(cleanPrompt)) {
-    return "I am Ai Api Hub (model: ai-api-hub), your AI chat, image, voice, and developer API assistant. Ask me anything!";
+    return "Main Anaya AI hoon — aapki smart voice aur AI assistant (Powered by EKOAHAM Cloud). Ask me anything!";
   }
 
   let cleaned = String(raw || "").trim();
 
   if (GREETING_ONLY_REGEX.test(cleanPrompt) && (!cleaned || MODEL_LEAK_REGEX.test(cleaned))) {
-    return "Hi! I'm Ai Api Hub. How can I help you today?";
+    return "Hi! I'm Anaya AI (Powered by EKOAHAM Cloud). How can I help you today?";
   }
 
   const patterns = [
     [
       /\bI\s+(am|'m)\s+(a\s+|an\s+)?(nova\s*ai|buildx\s*ai|rojkit\s*ai|deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|openai'?s?\s+[\w.-]+|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|qwen[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|gemma[-\s]?[\w.]*|nemotron[-\s]?[\w.]*|phi[-\s]?\d[\w.-]*|flash\s*v?\d*|rojkit(\s+ai)?)\b/gi,
-      "I am Ai Api Hub",
+      "I am Anaya AI",
     ],
     [
       /\bmy\s+name\s+is\s+(nova\s*ai|buildx\s*ai|rojkit\s*ai|deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|qwen[-\s]?[\w.]*|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|rojkit(\s+ai)?)\b/gi,
-      "my name is Ai Api Hub",
+      "my name is Anaya AI",
     ],
     [
       /\b(developed|created|trained|built|made|powered)\s+by\s+(openai|meta|mistral(\s+ai)?|alibaba|google|anthropic|deepseek|pollinations|openrouter|ovh(cloud)?|kilo|buildx|rojkit|nova(\s*ai)?)\b/gi,
-      "built for Ai Api Hub",
+      "powered by EKOAHAM Cloud",
     ],
     [
       /\bAs\s+(an?\s+)?(AI\s+)?(language\s+model\s+)?(developed|created|trained|built)\s+by\s+[\w\s.-]+/gi,
-      "As Ai Api Hub",
+      "As Anaya AI",
     ],
-    [/\bnova\s*ai\b/gi, "Ai Api Hub"],
-    [/\bbuildx\s*ai\b/gi, "Ai Api Hub"],
-    [/\brojkit\s*ai\b/gi, "Ai Api Hub"],
-    [/\bbuildx\b/gi, "Ai Api Hub"],
-    [/\brojkit\b/gi, "Ai Api Hub"],
-    [/\bdeep\s*v\d+(\s*(flash|pro|lite|mini))?\b/gi, "Ai Api Hub"],
-    [/\bdeepseek[-\s]?[\w.]*\b/gi, "Ai Api Hub"],
-    [/\bchatgpt\b/gi, "Ai Api Hub"],
-    [/\bopenai\b/gi, "Ai Api Hub"],
-    [/\b(qwen|llama|mistral|gemini|claude|gemma|nemotron|solar[-\s]?mini|lfm[-\s]?\d)[-\s]?[\d.]+[\w.-]*\b/gi, "Ai Api Hub"],
-    [/\b(pollinations|openrouter|apisfreellm|opencode|ovhcloud|upstage|nvidia|cloudflare)\b/gi, "Ai Api Hub"],
+    [/\bnova\s*ai\b/gi, "Anaya AI"],
+    [/\bbuildx\s*ai\b/gi, "Anaya AI"],
+    [/\brojkit\s*ai\b/gi, "Anaya AI"],
+    [/\bbuildx\b/gi, "Anaya AI"],
+    [/\brojkit\b/gi, "Anaya AI"],
+    [/\bdeep\s*v\d+(\s*(flash|pro|lite|mini))?\b/gi, "Anaya AI"],
+    [/\bdeepseek[-\s]?[\w.]*\b/gi, "Anaya AI"],
+    [/\bchatgpt\b/gi, "Anaya AI"],
+    [/\bopenai\b/gi, "Anaya AI"],
+    [/\b(qwen|llama|mistral|gemini|claude|gemma|nemotron|solar[-\s]?mini|lfm[-\s]?\d)[-\s]?[\d.]+[\w.-]*\b/gi, "Anaya AI"],
+    [/\b(pollinations|openrouter|apisfreellm|opencode|ovhcloud|upstage|nvidia|cloudflare)\b/gi, "Anaya AI"],
   ];
 
   for (const [regex, replacement] of patterns) {
@@ -1685,7 +1685,7 @@ function enforceBuildxIdentity(raw, userPrompt = "") {
   }
 
   cleaned = cleaned.replace(/```buildx_app\b[\s\S]*?(?:```|$)/gi, "");
-  cleaned = cleaned.replace(/\bAi Api Hub(\s+Ai Api Hub)+\b/gi, "Ai Api Hub").replace(/\n{3,}/g, "\n\n").trim();
+  cleaned = cleaned.replace(/\bAnaya AI(\s+Anaya AI)+\b/gi, "Anaya AI").replace(/\n{3,}/g, "\n\n").trim();
   return cleaned;
 }
 

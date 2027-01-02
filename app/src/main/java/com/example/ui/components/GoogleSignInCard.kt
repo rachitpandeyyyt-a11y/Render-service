@@ -278,9 +278,9 @@ fun BuildxAuthGateScreen(
                     AuthFeatureRow(
                         icon = AppIcons.VerifiedUser,
                         text = if (boundEmailMasked.isNotBlank()) {
-                            "Ai Api Hub + Gemini ready • Linked to $boundEmailMasked"
+                            "Anaya Cloud + Gemini ready • Linked to $boundEmailMasked"
                         } else {
-                            "Ai Api Hub pre-configured + Gemini free key support"
+                            "Anaya Cloud pre-configured + Gemini free key support"
                         }
                     )
                 }

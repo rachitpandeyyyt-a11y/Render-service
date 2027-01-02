@@ -156,7 +156,7 @@ fun NovaChatScreen(
     isDarkTheme: Boolean,
     autoVoiceEnabled: Boolean,
     activeVoiceLabel: String,
-    activeProviderName: String = "Ai Api Hub",
+    activeProviderName: String = "Anaya AI",
     isDictating: Boolean,
     isSpeaking: Boolean,
     speakingMessageId: Long?,
@@ -269,7 +269,7 @@ fun NovaChatScreen(
         AlertDialog(
             onDismissRequest = { showDeleteAccountDialog = false },
             title = { Text("Delete Account?") },
-            text = { Text("This permanently deletes your Google sign-in profile from Ai Api Hub. Local chat history on this phone can also be cleared from the drawer.") },
+            text = { Text("This permanently deletes your Google sign-in profile from Anaya AI. Local chat history on this phone can also be cleared from the drawer.") },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
@@ -292,7 +292,7 @@ fun NovaChatScreen(
             title = { Text("Report response") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Help us improve Ai Api Hub by describing the issue.", style = MaterialTheme.typography.bodySmall)
+                    Text("Help us improve Anaya AI by describing the issue.", style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
                         value = note,
                         onValueChange = { note = it.take(400) },
@@ -548,16 +548,16 @@ fun NovaChatScreen(
                                         onToggleReadAloud = { onToggleReadAloud(msg) },
                                         onCopy = {
                                             context.getSystemService(ClipboardManager::class.java)
-                                                ?.setPrimaryClip(ClipData.newPlainText("Ai Api Hub", msg.text))
+                                                ?.setPrimaryClip(ClipData.newPlainText("Anaya AI", msg.text))
                                             Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
                                         },
-                                        onShare = { FileShareHelper.shareText(context, msg.text, "Share Ai Api Hub reply") },
+                                        onShare = { FileShareHelper.shareText(context, msg.text, "Share Anaya AI reply") },
                                         onSaveImage = { path, mime ->
                                             scope.launch {
                                                 val ok = saveImageToGallery(context, path, mime)
                                                 Toast.makeText(
                                                     context,
-                                                    if (ok != null) "Saved to Pictures/AiApiHub" else "Could not save image",
+                                                    if (ok != null) "Saved to Pictures/AnayaAI" else "Could not save image",
                                                     Toast.LENGTH_SHORT
                                                 ).show()
                                             }
@@ -2044,13 +2044,13 @@ private suspend fun saveImageToGallery(context: Context, localPath: String, mime
         if (!srcFile.exists()) return@withContext null
         val safeMime = mime.ifBlank { "image/png" }
         val ext = if (safeMime.contains("jpeg") || safeMime.contains("jpg")) "jpg" else "png"
-        val fileName = "AiApiHub_${System.currentTimeMillis()}.$ext"
+        val fileName = "AnayaAI_${System.currentTimeMillis()}.$ext"
         runCatching {
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
                 put(MediaStore.Images.Media.MIME_TYPE, safeMime)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/AiApiHub")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/AnayaAI")
                     put(MediaStore.Images.Media.IS_PENDING, 1)
                 }
             }

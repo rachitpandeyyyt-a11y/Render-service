@@ -230,7 +230,7 @@ class RewardsRepository(private val appContext: Context) {
                 val json = runCatching { JSONObject(body) }.getOrNull()
                 if (!res.isSuccessful || json?.optBoolean("ok", false) != true) {
                     val err = json?.optString("error").orEmpty()
-                        .ifBlank { "ai-api-hub-image is busy right now. Please try again." }
+                        .ifBlank { "Image Studio is busy right now. Please try again." }
                     throw IllegalStateException(err)
                 }
                 val b64 = json.optString("imageBase64", "")

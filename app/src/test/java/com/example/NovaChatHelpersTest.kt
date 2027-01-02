@@ -6,6 +6,9 @@ import com.example.data.AiResponseDepth
 import com.example.data.ChatConversation
 import com.example.data.ChatHistoryRepository
 import com.example.data.ChatMessage
+import com.example.data.ExternalAiProvidersStore
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -15,7 +18,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class NovaChatHelpersTest {
 
     @Test
@@ -44,13 +47,13 @@ class NovaChatHelpersTest {
         assertFalse(cleaned.contains("RojKit", ignoreCase = true))
         assertFalse(cleaned.contains("DeepSeek", ignoreCase = true))
         assertFalse(cleaned.contains("ChatGPT", ignoreCase = true))
-        assertTrue(cleaned.contains("Ai Api Hub"))
+        assertTrue(cleaned.contains("Anaya AI"))
     }
 
     @Test
     fun enforceNovaIdentity_handlesBlankIdentityQuestion() {
         val reply = AiChatHelpers.enforceNovaIdentity("", "who are you?")
-        assertTrue(reply.contains("Ai Api Hub"))
+        assertTrue(reply.contains("Anaya AI"))
     }
 
     @Test
@@ -141,5 +144,66 @@ class NovaChatHelpersTest {
         assertEquals(2, decoded[1].messages.size)
         assertEquals(3, decoded[1].messages[1].quotaCost)
         assertFalse(decoded[1].messages[1].isStreaming)
+    }
+
+    @Test
+    fun geminiModels_retiredModelsMigrateAndLiveParserFiltersCorrectly() {
+        assertTrue(ExternalAiProvidersStore.isRetiredGeminiModel("gemini-2.5-flash"))
+        assertTrue(ExternalAiProvidersStore.isRetiredGeminiModel("gemini-2.0-flash-001"))
+        assertTrue(ExternalAiProvidersStore.isRetiredGeminiModel("gemini-1.5-pro"))
+        assertFalse(ExternalAiProvidersStore.isRetiredGeminiModel("gemini-3.6-flash"))
+        assertFalse(ExternalAiProvidersStore.isRetiredGeminiModel("gemini-4-carbon"))
+
+        assertEquals(
+            ExternalAiProvidersStore.DEFAULT_GEMINI_MODEL,
+            ExternalAiProvidersStore.normalizeGeminiModel("models/gemini-2.5-flash")
+        )
+        assertEquals(
+            "gemini-3.8-flash",
+            ExternalAiProvidersStore.normalizeGeminiModel("models/gemini-3.8-flash")
+        )
+
+        val rawModels = JSONArray()
+            .put(JSONObject().put("name", "models/gemini-2.5-flash").put("supportedGenerationMethods", JSONArray().put("generateContent")))
+            .put(JSONObject().put("name", "models/gemini-3.6-flash-tts").put("supportedGenerationMethods", JSONArray().put("generateContent")))
+            .put(JSONObject().put("name", "models/gemini-3.8-flash").put("supportedGenerationMethods", JSONArray().put("generateContent")))
+            .put(JSONObject().put("name", "models/gemini-3.6-flash").put("supportedGenerationMethods", JSONArray().put("generateContent")))
+            .put(JSONObject().put("name", "models/gemini-embedding-001").put("supportedGenerationMethods", JSONArray().put("embedContent")))
+
+        val parsed = ExternalAiProvidersStore.parseLiveGeminiModels(rawModels)
+        assertEquals(listOf("gemini-3.6-flash", "gemini-3.8-flash"), parsed)
+    }
+
+    @Test
+    fun geminiReplyAndHistory_skipsThoughtsAndMergesSameRoles() {
+        val responseJson = JSONObject().put(
+            "candidates",
+            JSONArray().put(
+                JSONObject().put(
+                    "content",
+                    JSONObject().put(
+                        "parts",
+                        JSONArray()
+                            .put(JSONObject().put("thought", true).put("text", "internal reasoning"))
+                            .put(JSONObject().put("text", "Namaste! Main Anaya AI hoon."))
+                    )
+                )
+            )
+        )
+        assertEquals("Namaste! Main Anaya AI hoon.", ExternalAiProvidersStore.extractGeminiReplyText(responseJson))
+
+        val contents = ExternalAiProvidersStore.buildGeminiContentsJson(
+            history = listOf(
+                "assistant" to "leading assistant message should be dropped",
+                "user" to "Hi",
+                "user" to "Kaise ho?",
+                "assistant" to "Theek hoon"
+            ),
+            userText = "YouTube kholo"
+        )
+        assertEquals(3, contents.length())
+        assertEquals("user", contents.getJSONObject(0).getString("role"))
+        assertEquals("model", contents.getJSONObject(1).getString("role"))
+        assertEquals("user", contents.getJSONObject(2).getString("role"))
     }
 }

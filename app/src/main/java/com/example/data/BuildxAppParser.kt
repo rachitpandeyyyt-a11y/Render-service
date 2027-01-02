@@ -63,19 +63,19 @@ object AiChatHelpers {
     )
 
     private val identityRules: List<Pair<Regex, String>> = listOf(
-        Regex("""\bI\s+(am|'m)\s+(a\s+|an\s+)?(nova\s*ai|buildx\s*ai|rojkit\s*ai|deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|openai'?s?\s+[\w.-]+|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|qwen[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|gemma[-\s]?[\w.]*|nemotron[-\s]?[\w.]*|phi[-\s]?\d[\w.-]*)\b""", RegexOption.IGNORE_CASE) to "I am Ai Api Hub",
-        Regex("""\b(developed|created|trained|built|made|powered)\s+by\s+(OpenAI|Meta|Mistral(\s+AI)?|Alibaba|Google|Anthropic|DeepSeek|Pollinations|OpenRouter|OVH(cloud)?|Kilo|Cloudflare|Buildx|RojKit|Nova(\s*AI)?)\b""", RegexOption.IGNORE_CASE) to "built for Ai Api Hub",
-        Regex("""\bNova\s*AI\b""", RegexOption.IGNORE_CASE) to "Ai Api Hub",
-        Regex("""\bBuildx\s*AI\b""", RegexOption.IGNORE_CASE) to "Ai Api Hub",
-        Regex("""\bRojKit\s*AI\b""", RegexOption.IGNORE_CASE) to "Ai Api Hub",
-        Regex("""\bBuildx\b""", RegexOption.IGNORE_CASE) to "Ai Api Hub",
-        Regex("""\bRojKit\b""", RegexOption.IGNORE_CASE) to "Ai Api Hub",
-        Regex("""\bdeep\s*v\d+(\s*(flash|pro|lite|mini))?\b""", RegexOption.IGNORE_CASE) to "Ai Api Hub",
-        Regex("""\bdeepseek[-\s]?[\w.]*\b""", RegexOption.IGNORE_CASE) to "Ai Api Hub",
-        Regex("""\bChatGPT\b""", RegexOption.IGNORE_CASE) to "Ai Api Hub",
-        Regex("""\bOpenAI\b""", RegexOption.IGNORE_CASE) to "Ai Api Hub",
-        Regex("""\b(qwen|llama|mistral|gemini|claude|gemma|nemotron)[-\s]?[\d.]+[\w.-]*\b""", RegexOption.IGNORE_CASE) to "Ai Api Hub",
-        Regex("""\b(pollinations|openrouter|apisfreellm|opencode|ovhcloud|cloudflare)\b""", RegexOption.IGNORE_CASE) to "Ai Api Hub"
+        Regex("""\bI\s+(am|'m)\s+(a\s+|an\s+)?(nova\s*ai|buildx\s*ai|rojkit\s*ai|deep\s*v\d+(\s*(flash|pro|lite|mini))?|deepseek[-\s]?[\w.]*|chatgpt|gpt[-\s]?[\w.-]*|openai'?s?\s+[\w.-]+|llama[-\s]?[\w.]*|mistral[-\s]?[\w.]*|qwen[-\s]?[\w.]*|gemini[-\s]?[\w.]*|claude[-\s]?[\w.]*|gemma[-\s]?[\w.]*|nemotron[-\s]?[\w.]*|phi[-\s]?\d[\w.-]*)\b""", RegexOption.IGNORE_CASE) to "I am Anaya AI",
+        Regex("""\b(developed|created|trained|built|made|powered)\s+by\s+(OpenAI|Meta|Mistral(\s+AI)?|Alibaba|Google|Anthropic|DeepSeek|Pollinations|OpenRouter|OVH(cloud)?|Kilo|Cloudflare|Buildx|RojKit|Nova(\s*AI)?)\b""", RegexOption.IGNORE_CASE) to "powered by EKOAHAM Cloud",
+        Regex("""\bNova\s*AI\b""", RegexOption.IGNORE_CASE) to "Anaya AI",
+        Regex("""\bBuildx\s*AI\b""", RegexOption.IGNORE_CASE) to "Anaya AI",
+        Regex("""\bRojKit\s*AI\b""", RegexOption.IGNORE_CASE) to "Anaya AI",
+        Regex("""\bBuildx\b""", RegexOption.IGNORE_CASE) to "Anaya AI",
+        Regex("""\bRojKit\b""", RegexOption.IGNORE_CASE) to "Anaya AI",
+        Regex("""\bdeep\s*v\d+(\s*(flash|pro|lite|mini))?\b""", RegexOption.IGNORE_CASE) to "Anaya AI",
+        Regex("""\bdeepseek[-\s]?[\w.]*\b""", RegexOption.IGNORE_CASE) to "Anaya AI",
+        Regex("""\bChatGPT\b""", RegexOption.IGNORE_CASE) to "Anaya AI",
+        Regex("""\bOpenAI\b""", RegexOption.IGNORE_CASE) to "Anaya AI",
+        Regex("""\b(qwen|llama|mistral|gemini|claude|gemma|nemotron)[-\s]?[\d.]+[\w.-]*\b""", RegexOption.IGNORE_CASE) to "Anaya AI",
+        Regex("""\b(pollinations|openrouter|apisfreellm|opencode|ovhcloud|cloudflare)\b""", RegexOption.IGNORE_CASE) to "Anaya AI"
     )
 
     data class CodeBlock(
@@ -109,14 +109,14 @@ object AiChatHelpers {
         return hiddenAppSpecBlockRegex.replace(text, "").replace(Regex("\n{3,}"), "\n\n").trim()
     }
 
-    /** Rebrands backend replies to Ai Api Hub client-side. */
+    /** Rebrands backend replies to Anaya AI client-side. */
     fun enforceNovaIdentity(raw: String, userPrompt: String = ""): String {
         val trimmedPrompt = userPrompt.trim().lowercase(Locale.US)
         val asksIdentity = trimmedPrompt.matches(
             Regex("""^(who\s+are\s+you|what\s+is\s+your\s+name|which\s+model(\s+are\s+you)?|tum\s+kaun\s+ho|aap\s+kaun\s+ho|tera\s+naam\s+kya\s+hai|tumhara\s+naam\s+kya\s+hai)[?.!\s]*$""")
         )
         if (asksIdentity && raw.isBlank()) {
-            return "Main Ai Api Hub (model: ai-api-hub) hoon — smart chat, ai-api-hub-image generator, online HD voices aur developer API keys ke saath!"
+            return "Main Anaya AI hoon — aapki smart voice aur Android assistant (Powered by EKOAHAM Cloud)."
         }
         val withoutSpec = stripBuildxAppBlocks(raw)
         if (withoutSpec.isBlank()) return ""
@@ -125,8 +125,8 @@ object AiChatHelpers {
             cleaned = pattern.replace(cleaned, replacement)
         }
         cleaned = cleaned
-            .replace(Regex("""\bAi Api Hub(\s+Ai Api Hub)+\b""", RegexOption.IGNORE_CASE), "Ai Api Hub")
-            .replace(Regex("""\bAi Api Hub\s+App\s+Studio\b""", RegexOption.IGNORE_CASE), "Ai Api Hub")
+            .replace(Regex("""\bAnaya AI(\s+Anaya AI)+\b""", RegexOption.IGNORE_CASE), "Anaya AI")
+            .replace(Regex("""\bAnaya AI\s+App\s+Studio\b""", RegexOption.IGNORE_CASE), "Anaya AI")
             .trim()
         return cleaned
     }
