@@ -11,12 +11,11 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * Bundled offline neural TTS engine powered by Sherpa-ONNX + Piper VITS INT8 models
+ * Bundled offline neural TTS engine powered by Sherpa-ONNX + Piper VITS INT8 model
  * shipped directly inside app/src/main/assets/anaya_tts/ (zero external downloads needed).
  *
- * Models included:
- *  - hi_priyamvada (~18 MB): Natural Hindi / Hinglish female neural voice
- *  - en_amy (~18 MB): Warm English female neural voice
+ * Model included:
+ *  - hi_priyamvada (~18 MB): Natural Hindi / Hinglish / English female neural voice
  */
 class OfflineSherpaTtsEngine(context: Context) {
 
@@ -80,33 +79,7 @@ class OfflineSherpaTtsEngine(context: Context) {
     }
 
     private fun resolveModelKey(voiceId: String, sampleText: String): String {
-        return when (voiceId.trim().lowercase()) {
-            VOICE_OFFLINE_AMY, "amy", "joanna", "matthew", "brian", "en-in-hd" -> MODEL_EN_AMY
-            VOICE_OFFLINE_PRIYAMVADA, "aditi", "raveena", "hindi-hd" -> {
-                if (sampleText.isNotEmpty() && !containsDevanagari(sampleText) && looksPureEnglish(sampleText)) {
-                    // Use Hindi voice for Hinglish words too, or English Amy for crisp pure English.
-                    MODEL_EN_AMY
-                } else {
-                    MODEL_HI_PRIYAMVADA
-                }
-            }
-            else -> MODEL_HI_PRIYAMVADA
-        }
-    }
-
-    private fun containsDevanagari(text: String): Boolean =
-        text.any { ch -> ch in '\u0900'..'\u097F' }
-
-    private fun looksPureEnglish(text: String): Boolean {
-        val lower = text.lowercase()
-        val hinglishHints = listOf(
-            " hai", " hoon", " hu ", " kaise", " kaisi", " kya ", " mera", " meri",
-            " tum ", " aap ", " jaan", " dost", " yaar", " accha", " achha", " nahi",
-            " nhi", " kar ", " karo", " karna", " batao", " suno", " main ", " mein ",
-            " bhai", " bahut", " bohot", " pyaar", " dil ", " khush", " theek"
-        )
-        val padded = " $lower "
-        return hinglishHints.none { padded.contains(it) }
+        return MODEL_HI_PRIYAMVADA
     }
 
     private fun getOrLoadEngine(modelKey: String): OfflineTts? {

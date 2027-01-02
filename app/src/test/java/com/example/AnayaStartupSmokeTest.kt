@@ -46,10 +46,8 @@ class AnayaStartupSmokeTest {
         assertNotNull("Notification smallIcon vector must load", notifDrawable)
 
         val hiAssets = context.assets.list("anaya_tts/hi_priyamvada")?.toList().orEmpty()
-        val enAssets = context.assets.list("anaya_tts/en_amy")?.toList().orEmpty()
         val espeakAssets = context.assets.list("anaya_tts/espeak-ng-data")?.toList().orEmpty()
         assertTrue(hiAssets.contains("model.onnx") && hiAssets.contains("tokens.txt"))
-        assertTrue(enAssets.contains("model.onnx") && enAssets.contains("tokens.txt"))
         assertTrue(espeakAssets.contains("phondata"))
     }
 
@@ -70,6 +68,5 @@ class AnayaStartupSmokeTest {
     fun `voice assistant includes bundled offline voices`() {
         val ids = VoiceAssistantManager.ONLINE_VOICES.map { it.id }
         assertTrue(ids.contains("offline_priyamvada"))
-        assertTrue(ids.contains("offline_amy"))
     }
 }

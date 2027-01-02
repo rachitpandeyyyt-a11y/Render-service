@@ -156,8 +156,6 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
         val sample = when {
             option.id == OfflineSherpaTtsEngine.VOICE_OFFLINE_PRIYAMVADA ->
                 "Namaste! Main Anaya AI hoon, aapki smart voice assistant. Ab main bina internet ke bhi madad kar sakti hoon."
-            option.id == OfflineSherpaTtsEngine.VOICE_OFFLINE_AMY ->
-                "Hello! I'm Anaya AI, your smart assistant. You're hearing my built-in offline neural voice."
             option.localeTag.startsWith("hi", ignoreCase = true) || option.id == "aditi" ->
                 "Namaste! Main Anaya AI hoon. Aap online HD voice sun rahe hain."
             else ->
@@ -523,17 +521,9 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
         val ONLINE_VOICES = listOf(
             NovaVoiceOption(
                 id = OfflineSherpaTtsEngine.VOICE_OFFLINE_PRIYAMVADA,
-                label = "Anaya Hindi • Built-in Offline",
-                subtitle = "Bundled neural female voice (~18MB in APK) • Zero internet",
+                label = "Anaya Offline • Neural HD",
+                subtitle = "Built-in Hindi, Hinglish & English neural voice • Zero internet",
                 localeTag = "hi-IN",
-                isOnline = false,
-                genderTag = "Female"
-            ),
-            NovaVoiceOption(
-                id = OfflineSherpaTtsEngine.VOICE_OFFLINE_AMY,
-                label = "Anaya English • Built-in Offline",
-                subtitle = "Bundled warm neural voice (~18MB in APK) • Zero internet",
-                localeTag = "en-US",
                 isOnline = false,
                 genderTag = "Female"
             ),
