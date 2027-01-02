@@ -4084,24 +4084,65 @@ function setPortalSecurityHeaders(res) {
 }
 
 function getApkFileStatus() {
-  const candidates = [
-    path.join(__dirname, "public", "Anaya-AI.apk"),
+  const publicDir = path.join(__dirname, "public");
+  const primaryApk = path.join(publicDir, "Anaya-AI.apk");
+  try {
+    if (fs.existsSync(primaryApk)) {
+      const st = fs.statSync(primaryApk);
+      if (st.isFile() && st.size > 1000) {
+        return { bundled: true, path: primaryApk, parts: null, sizeBytes: st.size };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    if (fs.existsSync(publicDir)) {
+      const partFiles = fs
+        .readdirSync(publicDir)
+        .filter((name) => /^Anaya-AI\.apk\.part\d+$/i.test(name))
+        .sort((a, b) => {
+          const na = Number(a.replace(/^.*\.part/i, "")) || 0;
+          const nb = Number(b.replace(/^.*\.part/i, "")) || 0;
+          return na - nb;
+        })
+        .map((name) => path.join(publicDir, name));
+      if (partFiles.length > 0) {
+        let totalSize = 0;
+        let allValid = true;
+        for (const p of partFiles) {
+          const st = fs.statSync(p);
+          if (!st.isFile() || st.size <= 0) {
+            allValid = false;
+            break;
+          }
+          totalSize += st.size;
+        }
+        if (allValid && totalSize > 1000) {
+          return { bundled: true, path: null, parts: partFiles, sizeBytes: totalSize };
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  const fallbacks = [
     path.resolve(__dirname, "..", "app", "build", "outputs", "apk", "debug", "app-debug.apk"),
     path.resolve(__dirname, "..", ".build-outputs", "app-debug.apk"),
   ];
-  for (const candidate of candidates) {
+  for (const candidate of fallbacks) {
     try {
       if (fs.existsSync(candidate)) {
         const st = fs.statSync(candidate);
         if (st.isFile() && st.size > 1000) {
-          return { bundled: true, path: candidate, sizeBytes: st.size };
+          return { bundled: true, path: candidate, parts: null, sizeBytes: st.size };
         }
       }
     } catch {
       // ignore
     }
   }
-  return { bundled: false, path: candidates[0], sizeBytes: 0 };
+  return { bundled: false, path: primaryApk, parts: null, sizeBytes: 0 };
 }
 
 app.get("/", (_req, res) => {
@@ -4134,13 +4175,56 @@ app.get("/favicon.ico", (_req, res) => {
   res.status(204).end();
 });
 
-app.get("/download/apk", (_req, res) => {
+app.get("/download/apk", (req, res) => {
   const fileStatus = getApkFileStatus();
   if (fileStatus.bundled) {
     const ver = String(store.settings.appVersion || DEFAULT_APP_VERSION).replace(/[^a-zA-Z0-9._-]/g, "");
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
     res.setHeader("Content-Disposition", `attachment; filename="Anaya-AI-v${ver || "2.0"}.apk"`);
     res.setHeader("Content-Type", "application/vnd.android.package-archive");
+    if (fileStatus.sizeBytes > 0) {
+      res.setHeader("Content-Length", String(fileStatus.sizeBytes));
+    }
+    if (req.method === "HEAD") {
+      return res.status(200).end();
+    }
+    if (Array.isArray(fileStatus.parts) && fileStatus.parts.length > 0) {
+      const parts = fileStatus.parts.slice();
+      let idx = 0;
+      let activeStream = null;
+      let aborted = false;
+      res.on("close", () => {
+        aborted = true;
+        if (activeStream) {
+          activeStream.destroy();
+          activeStream = null;
+        }
+      });
+      const pumpNext = () => {
+        if (aborted || res.writableEnded) return;
+        if (idx >= parts.length) {
+          res.end();
+          return;
+        }
+        const stream = fs.createReadStream(parts[idx++]);
+        activeStream = stream;
+        stream.on("error", (err) => {
+          console.error("[APK Stream] error:", err && err.message ? err.message : err);
+          if (!res.headersSent) {
+            res.status(500).end("APK stream error");
+          } else if (!res.writableEnded) {
+            res.destroy(err);
+          }
+        });
+        stream.on("end", () => {
+          activeStream = null;
+          pumpNext();
+        });
+        stream.pipe(res, { end: false });
+      };
+      pumpNext();
+      return;
+    }
     return res.sendFile(fileStatus.path);
   }
   const externalUrl = String(store.settings.apkDownloadUrl || DEFAULT_APK_DOWNLOAD_URL || "").trim();
