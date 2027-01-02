@@ -81,10 +81,10 @@ class AnayaBackgroundService : Service() {
             val manager = getSystemService(NotificationManager::class.java) ?: return
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Anaya Background Assistant",
+                "Anaya AI Background Assistant",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Keeps Anaya ready in the background for voice and screen control"
+                description = "Keeps Anaya AI ready in the background for voice and screen control"
                 setShowBadge(false)
             }
             manager.createNotificationChannel(channel)
@@ -132,12 +132,12 @@ class AnayaBackgroundService : Service() {
         val contentText = when {
             screenReady && bubbleOn -> "Ready • Screen control & floating bubble active"
             screenReady -> "Ready • Screen control active in background"
-            else -> "Ready in background • Tap to talk to Anaya"
+            else -> "Ready in background • Tap to ask Anaya AI"
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_anaya_notif)
-            .setContentTitle("Anaya is active")
+            .setContentTitle("Anaya AI is active")
             .setContentText(contentText)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

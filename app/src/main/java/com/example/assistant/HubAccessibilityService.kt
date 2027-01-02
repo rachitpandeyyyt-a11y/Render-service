@@ -182,7 +182,7 @@ class HubAccessibilityService : AccessibilityService() {
             }
 
             val actions: List<Pair<String, () -> Unit>> = listOf(
-                "Anaya" to {
+                "Anaya AI" to {
                     collapsePanel()
                     openAnayaApp()
                 },
@@ -220,7 +220,7 @@ class HubAccessibilityService : AccessibilityService() {
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.RECTANGLE
                         cornerRadius = dp(18).toFloat()
-                        setColor(Color.parseColor(if (label == "Anaya") "#DB2777" else "#381B3F"))
+                        setColor(Color.parseColor(if (label == "Anaya AI") "#DB2777" else "#381B3F"))
                     }
                     setOnClickListener { onClick() }
                 }
@@ -233,13 +233,13 @@ class HubAccessibilityService : AccessibilityService() {
                 panel.addView(chip, lp)
             }
 
-            // Draggable Anaya heart orb
+            // Draggable Anaya AI sparkle orb
             val orb = TextView(this).apply {
-                text = "♥"
+                text = "✦"
                 setTextColor(Color.WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
                 gravity = Gravity.CENTER
-                contentDescription = "Anaya floating quick control"
+                contentDescription = "Anaya AI floating quick control"
                 background = GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
                     intArrayOf(

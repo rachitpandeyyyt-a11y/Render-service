@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_anaya_launcher_1798687419487"
+        android:drawable="@drawable/ic_anaya_ai_launcher_1798863566590"
         android:gravity="center" />
 </layer-list>

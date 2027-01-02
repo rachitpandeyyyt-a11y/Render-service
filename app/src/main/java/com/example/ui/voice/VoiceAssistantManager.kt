@@ -155,13 +155,13 @@ class VoiceAssistantManager(context: Context) : TextToSpeech.OnInitListener {
         val option = findOption(voiceId)
         val sample = when {
             option.id == OfflineSherpaTtsEngine.VOICE_OFFLINE_PRIYAMVADA ->
-                "Namaste jaan! Main Anaya hoon, aapki apni AI companion. Ab main bina internet ke bhi bol sakti hoon."
+                "Namaste! Main Anaya AI hoon, aapki smart voice assistant. Ab main bina internet ke bhi madad kar sakti hoon."
             option.id == OfflineSherpaTtsEngine.VOICE_OFFLINE_AMY ->
-                "Hey! I'm Anaya, your personal AI companion. You're hearing my built-in offline neural voice."
+                "Hello! I'm Anaya AI, your smart assistant. You're hearing my built-in offline neural voice."
             option.localeTag.startsWith("hi", ignoreCase = true) || option.id == "aditi" ->
-                "Namaste! Main Anaya hoon. Aap online HD voice sun rahe hain."
+                "Namaste! Main Anaya AI hoon. Aap online HD voice sun rahe hain."
             else ->
-                "Hi! I'm Anaya. You're listening to my online studio voice."
+                "Hi! I'm Anaya AI. You're listening to my online studio voice."
         }
         speak(sample, messageId = null, onDone = null)
     }

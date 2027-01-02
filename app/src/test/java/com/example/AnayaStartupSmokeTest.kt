@@ -33,14 +33,14 @@ class AnayaStartupSmokeTest {
     @Test
     fun `app branding drawables and bundled tts assets are valid`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        assertEquals("Anaya", context.getString(R.string.app_name))
+        assertEquals("Anaya AI", context.getString(R.string.app_name))
 
-        val avatarBmp = BitmapFactory.decodeResource(context.resources, R.drawable.img_anaya_avatar_1798688731809)
-        assertNotNull("Anaya avatar drawable must decode", avatarBmp)
+        val avatarBmp = BitmapFactory.decodeResource(context.resources, R.drawable.img_anaya_ai_avatar_1798863566261)
+        assertNotNull("Anaya AI avatar drawable must decode", avatarBmp)
         assertTrue(avatarBmp.width > 100 && avatarBmp.height > 100)
 
-        val iconBmp = BitmapFactory.decodeResource(context.resources, R.drawable.ic_anaya_launcher_1798687419487)
-        assertNotNull("Anaya launcher drawable must decode", iconBmp)
+        val iconBmp = BitmapFactory.decodeResource(context.resources, R.drawable.ic_anaya_ai_launcher_1798863566590)
+        assertNotNull("Anaya AI launcher drawable must decode", iconBmp)
 
         val notifDrawable = context.getDrawable(R.drawable.ic_anaya_notif)
         assertNotNull("Notification smallIcon vector must load", notifDrawable)

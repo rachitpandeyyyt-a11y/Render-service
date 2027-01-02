@@ -95,7 +95,7 @@ object PhoneAssistantController {
 
         // --- Volume ---
         if (matchesAny(lower, "volume up", "awaz badhao", "awaaz badhao", "sound badhao", "increase volume", "loud karo")) {
-            return adjustVolume(context, AudioManager.ADJUST_RAISE, "Volume badha diya hai jaan!")
+            return adjustVolume(context, AudioManager.ADJUST_RAISE, "Volume badha diya hai.")
         }
         if (matchesAny(lower, "volume down", "awaz kam", "awaaz kam", "sound kam", "decrease volume", "dheema karo")) {
             return adjustVolume(context, AudioManager.ADJUST_LOWER, "Volume kam kar diya hai!")
@@ -250,7 +250,7 @@ object PhoneAssistantController {
         val svc = HubAccessibilityService.instance
         if (svc == null) {
             return AssistantActionResult.Handled(
-                reply = "Screen control use karne ke liye **Anaya Screen Assistant** ko Accessibility Settings me ON kar do jaan. Upar **Screen** pill ya dialog se 1 tap me khul jayega!",
+                reply = "Screen control use karne ke liye **Anaya AI Screen Assistant** ko Accessibility Settings me ON kar dein. Upar **Screen** pill ya dialog se 1 tap me khul jayega.",
                 needsAccessibilitySetup = true
             )
         }
@@ -272,11 +272,11 @@ object PhoneAssistantController {
             label == "notifications" -> "Notification panel khol diya hai!"
             label == "quick_settings" -> "Quick Settings khol diya hai!"
             label == "screenshot" -> "Screenshot le liya hai!"
-            label == "lock" -> "Phone lock kar diya hai! Sweet dreams!"
-            label == "scroll_down" -> "Neeche scroll kar diya hai!"
-            label == "scroll_up" -> "Upar scroll kar diya hai!"
-            label.startsWith("tap:") -> "'${label.removePrefix("tap:")}' par tap kar diya hai!"
-            else -> "Done jaan!"
+            label == "lock" -> "Phone lock kar diya hai."
+            label == "scroll_down" -> "Neeche scroll kar diya hai."
+            label == "scroll_up" -> "Upar scroll kar diya hai."
+            label.startsWith("tap:") -> "'${label.removePrefix("tap:")}' par tap kar diya hai."
+            else -> "Done!"
         }
         return AssistantActionResult.Handled(msg)
     }
@@ -288,7 +288,7 @@ object PhoneAssistantController {
                 cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
             } ?: return AssistantActionResult.Handled("Is phone me flashlight available nahi mili.")
             cm.setTorchMode(cameraId, enable)
-            AssistantActionResult.Handled(if (enable) "Torch ON kar diya hai jaan!" else "Torch OFF kar diya hai!")
+            AssistantActionResult.Handled(if (enable) "Torch ON kar diya hai." else "Torch OFF kar diya hai.")
         }.getOrElse {
             AssistantActionResult.Handled("Torch toggle nahi ho paya — camera dusri app me use ho raha hoga.")
         }
@@ -339,7 +339,7 @@ object PhoneAssistantController {
             }
             context.startActivity(intent)
             val label = String.format(Locale.ROOT, "%02d:%02d", hour, minute)
-            AssistantActionResult.Handled("$label ka alarm set kar diya hai jaan!")
+            AssistantActionResult.Handled("$label ka alarm set kar diya hai.")
         }.getOrElse {
             AssistantActionResult.Handled("Clock app open nahi ho payi.")
         }
@@ -421,7 +421,7 @@ object PhoneAssistantController {
                 direct.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 return runCatching {
                     context.startActivity(direct)
-                    AssistantActionResult.Handled("${rawName.replaceFirstChar { it.uppercase() }} khol diya hai jaan!")
+                    AssistantActionResult.Handled("${rawName.replaceFirstChar { it.uppercase() }} khol diya hai.")
                 }.getOrDefault(AssistantActionResult.NotAnAction)
             }
         }
@@ -440,7 +440,7 @@ object PhoneAssistantController {
         val displayLabel = match.loadLabel(pm).toString().ifBlank { rawName }
         return runCatching {
             context.startActivity(launch)
-            AssistantActionResult.Handled("$displayLabel khol diya hai jaan!")
+            AssistantActionResult.Handled("$displayLabel khol diya hai.")
         }.getOrDefault(AssistantActionResult.NotAnAction)
     }
 

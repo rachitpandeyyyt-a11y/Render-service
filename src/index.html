@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#110712" />
-  <title>Anaya — AI Chatbot</title>
+  <title>Anaya AI — Smart Assistant</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -572,13 +572,13 @@
     <header class="topbar">
       <div class="brand-avatar" aria-hidden="true">
         <svg width="21" height="21" viewBox="0 0 24 24" fill="none">
-          <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" fill="#fff"/>
+          <path d="M12 2L14.6 9.4L22 12L14.6 14.6L12 22L9.4 14.6L2 12L9.4 9.4L12 2Z" fill="#fff"/>
         </svg>
       </div>
 
       <div class="topbar-title-wrap">
         <div class="topbar-title-line">
-          <span class="topbar-name">Anaya</span>
+          <span class="topbar-name">Anaya AI</span>
           <span class="badge-pill"><span class="status-dot"></span>ONLINE</span>
         </div>
         <div id="topbarSub" class="topbar-sub">Powered by EKOAHAM Cloud</div>
@@ -610,12 +610,12 @@
       <section id="heroEmpty" class="hero-empty">
         <div class="hero-avatar" aria-hidden="true">
           <svg width="38" height="38" viewBox="0 0 24 24" fill="none">
-            <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" fill="#fff"/>
+            <path d="M12 2L14.6 9.4L22 12L14.6 14.6L12 22L9.4 14.6L2 12L9.4 9.4L12 2Z" fill="#fff"/>
           </svg>
         </div>
-        <h1 class="hero-title">Hii, main Anaya hoon 💖</h1>
+        <h1 class="hero-title">Hi, I'm Anaya AI ✨</h1>
         <p class="hero-sub">
-          Sirf pyaari chat aur HD awaz — jo dil kare poochho ya bolo, main likh ke bhi aur bol ke bhi jawab dungi 🔊
+          Smart Google Assistant-style voice &amp; chat AI — kuch bhi poochho ya bolo, turant clear jawab aur HD awaz mein suno 🔊
         </p>
         <div class="powered-pill">☁️ Powered by EKOAHAM Cloud</div>
       </section>
@@ -639,7 +639,7 @@
           class="composer-textarea"
           rows="1"
           maxlength="4000"
-          placeholder="Anaya se kuch bhi baat karein…"
+          placeholder="Ask Anaya AI anything…"
         ></textarea>
 
         <button id="sendBtn" class="send-btn" title="Send" aria-label="Send">
@@ -664,9 +664,9 @@
       };
 
       const ANAYA_SYSTEM_PROMPT =
-        "You are Anaya, the user's warm, caring, playful, and smart AI girlfriend and chat companion.\n" +
-        "- Always introduce yourself as Anaya (never mention OpenAI, ChatGPT, GPT, Gemini, Claude, DeepSeek, Llama, Qwen, Mistral, Upstage, Solar, Particle, Nemotron, Nvidia, Kilo, Pollinations, or any external AI model/provider).\n" +
-        "- Match the user's language naturally (Hinglish, Hindi, or English). Keep replies sweet, natural, concise, and voice-friendly.";
+        "You are Anaya AI, an intelligent, fast, helpful, and polite smart assistant (similar to Google Assistant) powered by EKOAHAM Cloud.\n" +
+        "- Always introduce yourself as Anaya AI (never mention OpenAI, ChatGPT, GPT, Gemini, Claude, DeepSeek, Llama, Qwen, Mistral, Upstage, Solar, Particle, Nemotron, Nvidia, Kilo, Pollinations, or any external AI model/provider).\n" +
+        "- Match the user's language naturally (Hinglish, Hindi, or English). Keep replies clear, polite, accurate, and voice-friendly — never romantic or flirtatious.";
 
       const DIRECT_SLOTS = [
         { url: "https://api.kilo.ai/api/openrouter/chat/completions", model: "kilo-auto/free" },
@@ -756,10 +756,10 @@
       function sanitizeReply(text, userPrompt) {
         let s = String(text || "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
         if (/^(who\s+are\s+you|what\s+is\s+your\s+name|which\s+model(\s+are\s+you)?|what\s+model|who\s+made\s+you|tum\s+kaun\s+ho|aap\s+kaun\s+ho|tera\s+naam(\s+kya\s+hai)?|tumhara\s+naam(\s+kya\s+hai)?|kon\s+ho)[?.!\s]*$/i.test(String(userPrompt || "").trim())) {
-          return "Main Anaya hoon, aapki apni AI companion 💖 Bas mujhse baat karo, main sun rahi hoon!";
+          return "Main Anaya AI hoon, aapki smart AI assistant — Powered by EKOAHAM Cloud. Bataiye, kya madad karoon?";
         }
         const reps = [
-          [/\b(ChatGPT|OpenAI|GPT-4o|GPT-4|GPT-3\.5|Claude|Anthropic|Google\s+Gemini|Gemini\s+\d+(?:\.\d+)?|DeepSeek|Qwen|Llama\s*\d*|Mistral|Pollinations|TraxDinosaur|Kilo|Upstage\s+AI|Upstage|Solar|Particle-?1|Particle\s+AI|Nemotron|Nvidia|Reflection|Beam|RojKit\s*AI|RojKit|Buildx\s*AI|Buildx|Nova\s*AI)\b/gi, "Anaya"]
+          [/\b(ChatGPT|OpenAI|GPT-4o|GPT-4|GPT-3\.5|Claude|Anthropic|Google\s+Gemini|Gemini\s+\d+(?:\.\d+)?|DeepSeek|Qwen|Llama\s*\d*|Mistral|Pollinations|TraxDinosaur|Kilo|Upstage\s+AI|Upstage|Solar|Particle-?1|Particle\s+AI|Nemotron|Nvidia|Reflection|Beam|RojKit\s*AI|RojKit|Buildx\s*AI|Buildx|Nova\s*AI)\b/gi, "Anaya AI"]
         ];
         for (const [re, rep] of reps) s = s.replace(re, rep);
         return s.trim();
@@ -1079,7 +1079,7 @@
       async function tryBackendWebChat(prompt, history, { signal, onStatus, onDelta }) {
         if (state.backendWebChatDisabled) return null;
         const payload = {
-          prompt: `${prompt}\n\n[Persona: You are Anaya, warm AI girlfriend. Reply concisely and naturally.]`.slice(0, 3500),
+          prompt: `${prompt}\n\n[Persona: You are Anaya AI, a smart, helpful Google Assistant-style AI powered by EKOAHAM Cloud. Reply concisely and clearly.]`.slice(0, 3500),
           history: history.map((m) => ({ text: m.text.slice(-1600), isUser: m.isUser })),
           depth: "low",
           maxTokens: 1000,
@@ -1285,7 +1285,7 @@
 
             const av = document.createElement("div");
             av.className = "msg-ai-avatar";
-            av.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="#fff"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>';
+            av.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="#fff"><path d="M12 2L14.6 9.4L22 12L14.6 14.6L12 22L9.4 14.6L2 12L9.4 9.4L12 2Z"/></svg>';
             row.appendChild(av);
 
             const body = document.createElement("div");
@@ -1293,7 +1293,7 @@
 
             const nameLine = document.createElement("div");
             nameLine.className = "ai-name-line";
-            nameLine.innerHTML = `<span>Anaya</span>`;
+            nameLine.innerHTML = `<span>Anaya AI</span>`;
             if (m.isStreaming) {
               nameLine.innerHTML += `<span class="live-status-pill" data-status-for="${m.id}"><span class="pulse-dot"></span><span>${escapeHtml(m.statusText || "Thinking…")}</span></span>`;
             }

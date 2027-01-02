@@ -144,7 +144,7 @@ fun ExternalAiProvidersDialog(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Active: ${state.activeProvider.name}",
+                                text = "Active: ${state.activeProvider.name} • EKOAHAM Cloud",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = HubRose,
                                 maxLines = 1,

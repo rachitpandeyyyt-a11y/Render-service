@@ -110,11 +110,11 @@ fun VoiceChatOverlay(
         VoiceOrbPhase.READY -> HubRose
     }
     val statusLabel = when {
-        isLoadingVoice -> "Preparing Anaya's voice…"
-        phase == VoiceOrbPhase.LISTENING -> "Anaya is listening…"
-        phase == VoiceOrbPhase.THINKING -> "Anaya is thinking…"
-        phase == VoiceOrbPhase.SPEAKING -> "Anaya speaking"
-        else -> "Tap mic to talk to Anaya"
+        isLoadingVoice -> "Preparing Anaya AI's voice…"
+        phase == VoiceOrbPhase.LISTENING -> "Anaya AI is listening…"
+        phase == VoiceOrbPhase.THINKING -> "Anaya AI is thinking…"
+        phase == VoiceOrbPhase.SPEAKING -> "Anaya AI speaking"
+        else -> "Tap mic to ask Anaya AI"
     }
 
     Box(
@@ -169,6 +169,11 @@ fun VoiceChatOverlay(
                 text = statusLabel,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                 color = Color(0xFFCBD5E1)
+            )
+            Text(
+                text = "Powered by EKOAHAM Cloud",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = HubRose.copy(alpha = 0.85f)
             )
         }
 

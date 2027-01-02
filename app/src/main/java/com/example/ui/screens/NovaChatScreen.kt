@@ -425,7 +425,7 @@ fun NovaChatScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "${chatState.offerLabel.ifBlank { "Free Unlimited until Feb 27" }} • Anaya & Images",
+                                text = "${chatState.offerLabel.ifBlank { "Free Unlimited until Feb 27" }} • Anaya AI • EKOAHAM Cloud",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = Color.White,
                                 maxLines = 1,
@@ -659,7 +659,7 @@ private fun HubTopBar(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Anaya",
+                        text = "Anaya AI",
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 18.sp
@@ -837,7 +837,7 @@ private fun HubEmptyState(
                 modifier = Modifier.size(26.dp)
             )
             Text(
-                text = if (isImage) "Describe your watermark-free image below" else "Bolo jaan, kya help karoon?",
+                text = if (isImage) "Describe your watermark-free image below" else "How can Anaya AI help you today?",
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -849,18 +849,18 @@ private fun HubEmptyState(
         if (isImage) {
             listOf(
                 "Cyberpunk Mumbai street at night in rain, 4k neon",
-                "Romantic rooftop dinner under fairy lights & stars",
+                "Minimalist pink & rose-gold futuristic AI assistant emblem",
                 "Cozy Himalayan cafe overlooking snowy mountains at sunrise",
-                "Minimalist glowing rose & emerald AI avatar"
+                "Sleek isometric 3D smart home studio desk setup"
             )
         } else {
             listOf(
-                "Hey Anaya, kaisi ho?",
+                "What can you do, Anaya AI?",
                 "YouTube kholo",
                 "Torch ON",
                 "5 min timer",
                 "Screenshot lo",
-                "Ek pyaari shayari sunao"
+                "Explain quantum computing simply"
             )
         }
     }
@@ -889,8 +889,8 @@ private fun HubEmptyState(
                 .padding(3.dp)
         ) {
             Image(
-                painter = painterResource(id = R.drawable.img_anaya_avatar_1798688731809),
-                contentDescription = "Anaya portrait",
+                painter = painterResource(id = R.drawable.img_anaya_ai_avatar_1798863566261),
+                contentDescription = "Anaya AI logo",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
@@ -899,7 +899,7 @@ private fun HubEmptyState(
         }
         Spacer(Modifier.height(16.dp))
         Text(
-            text = if (isImage) "Watermark-Free Image Studio" else "Hey jaan, I'm Anaya",
+            text = if (isImage) "Watermark-Free Image Studio" else "Hi, I'm Anaya AI",
             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
             color = MaterialTheme.colorScheme.onBackground,
             textAlign = TextAlign.Center
@@ -909,7 +909,7 @@ private fun HubEmptyState(
             text = if (isImage) {
                 "Type any scene, logo, or artwork prompt and pick an aspect ratio below."
             } else {
-                "Your AI girlfriend & hands-free assistant • Chat, voice, images & screen control in one tab."
+                "Your smart voice & Android assistant • Fast answers, voice mode, images & hands-free device control."
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1093,15 +1093,15 @@ private fun AssistantMessageRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Image(
-                painter = painterResource(id = R.drawable.img_anaya_avatar_1798688731809),
-                contentDescription = "Anaya",
+                painter = painterResource(id = R.drawable.img_anaya_ai_avatar_1798863566261),
+                contentDescription = "Anaya AI",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(28.dp)
                     .clip(CircleShape)
             )
             Text(
-                text = "Anaya",
+                text = "Anaya AI",
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onBackground
             )
@@ -1110,7 +1110,7 @@ private fun AssistantMessageRow(
                 color = badgeAccent.copy(alpha = 0.14f)
             ) {
                 Text(
-                    text = if (isImageMsg) "Watermark-Free" else if (message.isStreaming) "Live • ~$estTok" else "GF & Assistant",
+                    text = if (isImageMsg) "Watermark-Free" else if (message.isStreaming) "Live • ~$estTok" else "Smart Assistant",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
                     color = badgeAccent,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -1429,7 +1429,7 @@ private fun HubComposerBar(
                             text = when {
                                 isDictating -> "Listening… speak now"
                                 isImage -> "Describe a watermark-free image..."
-                                else -> "Talk to Anaya or say a phone command..."
+                                else -> "Ask Anaya AI or say a command..."
                             },
                             style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                             color = if (isDictating) HubCyan else MaterialTheme.colorScheme.onSurfaceVariant
@@ -1609,8 +1609,8 @@ private fun HubHistoryDrawer(
                     .padding(horizontal = 4.dp, vertical = 6.dp)
             ) {
                 Image(
-                    painter = painterResource(id = R.drawable.img_anaya_avatar_1798688731809),
-                    contentDescription = "Anaya",
+                    painter = painterResource(id = R.drawable.img_anaya_ai_avatar_1798863566261),
+                    contentDescription = "Anaya AI",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(40.dp)
@@ -1619,7 +1619,7 @@ private fun HubHistoryDrawer(
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Anaya",
+                        text = "Anaya AI",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
                     )
                     Text(

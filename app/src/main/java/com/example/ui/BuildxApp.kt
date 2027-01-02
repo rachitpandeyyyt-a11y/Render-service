@@ -110,9 +110,9 @@ fun BuildxApp(vm: BuildxViewModel) {
         if (granted) {
             AnayaBackgroundService.start(context)
             bgEnabled = true
-            Toast.makeText(context, "Anaya Background Mode ON", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Anaya AI Background Mode ON", Toast.LENGTH_SHORT).show()
         } else {
-            Toast.makeText(context, "Notification permission helps keep Anaya active in background", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Notification permission helps keep Anaya AI active in background", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -130,7 +130,7 @@ fun BuildxApp(vm: BuildxViewModel) {
             }
             AnayaBackgroundService.start(context)
             bgEnabled = true
-            Toast.makeText(context, "Anaya Background Mode ON", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Anaya AI Background Mode ON", Toast.LENGTH_SHORT).show()
         } else {
             AnayaBackgroundService.stop(context)
             bgEnabled = false
@@ -307,14 +307,14 @@ fun BuildxApp(vm: BuildxViewModel) {
                 onToggleBgMode = { toggleBackgroundMode(it) },
                 onToggleFloatingBubble = { enable ->
                     if (enable && !screenControlEnabled) {
-                        Toast.makeText(context, "Enable Anaya Screen Assistant first for floating bubble", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Enable Anaya AI Screen Assistant first for floating bubble", Toast.LENGTH_SHORT).show()
                         PhoneAssistantController.openAccessibilitySettings(context)
                     } else {
                         HubAccessibilityService.setFloatingBubbleEnabled(context, enable)
                         bubbleEnabled = enable
                         Toast.makeText(
                             context,
-                            if (enable) "Floating Anaya bubble ON" else "Floating bubble hidden",
+                            if (enable) "Floating Anaya AI bubble ON" else "Floating bubble hidden",
                             Toast.LENGTH_SHORT
                         ).show()
                     }
@@ -355,7 +355,7 @@ private fun ScreenControlSetupDialog(
                     tint = if (enabled) HubEmerald else HubRose,
                     modifier = Modifier.size(22.dp)
                 )
-                Text("Anaya Background & Screen", fontWeight = FontWeight.Bold)
+                Text("Anaya AI Background & Screen", fontWeight = FontWeight.Bold)
             }
         },
         text = {
@@ -367,9 +367,9 @@ private fun ScreenControlSetupDialog(
                 ) {
                     Text(
                         text = if (enabled) {
-                            "Accessibility Active — Anaya can control any screen on command."
+                            "Accessibility Active — Anaya AI can control any screen on command."
                         } else {
-                            "Enable \"Anaya Screen Assistant\" in Accessibility Settings for full phone control."
+                            "Enable \"Anaya AI Screen Assistant\" in Accessibility Settings for full phone control."
                         },
                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                         color = if (enabled) HubEmerald else HubRose,
@@ -425,7 +425,7 @@ private fun ScreenControlSetupDialog(
                                 color = HubLavender
                             )
                             Text(
-                                text = "Draggable ♥ button over any app (Back, Home, Shot, Scroll)",
+                                text = "Draggable ✦ button over any app (Back, Home, Shot, Scroll)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -450,6 +450,11 @@ private fun ScreenControlSetupDialog(
                 ) {
                     Text("Default Voice Assistant Settings")
                 }
+                Text(
+                    text = "Powered by EKOAHAM Cloud",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = HubRose
+                )
             }
         },
         confirmButton = {

@@ -1,6 +1,6 @@
 {
-  "name": "Anaya",
-  "description": "Anaya — Your AI girlfriend & hands-free Android assistant with offline bundled neural voices, background screen control, watermark-free image studio, Gemini & custom AI providers.",
+  "name": "Anaya AI",
+  "description": "Anaya AI — Google Assistant-style smart voice & phone assistant powered by EKOAHAM Cloud with offline bundled neural voices, background screen control, watermark-free image studio, Gemini & custom AI providers.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

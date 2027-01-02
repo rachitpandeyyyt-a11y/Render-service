@@ -259,7 +259,7 @@ fun ApiHubTabScreen(
                         )
                     )
                     Text(
-                        text = "Chat · Image · Voice",
+                        text = "Chat · Image · Voice • Powered by EKOAHAM Cloud",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

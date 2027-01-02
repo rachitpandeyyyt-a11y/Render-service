@@ -204,8 +204,8 @@ fun BuildxAuthGateScreen(
             Spacer(Modifier.weight(1f))
 
             Image(
-                painter = painterResource(id = R.drawable.img_anaya_avatar_1798688731809),
-                contentDescription = "Anaya portrait",
+                painter = painterResource(id = R.drawable.img_anaya_ai_avatar_1798863566261),
+                contentDescription = "Anaya AI logo",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(104.dp)
@@ -225,7 +225,7 @@ fun BuildxAuthGateScreen(
                 border = BorderStroke(1.dp, NovaEmerald.copy(alpha = 0.42f))
             ) {
                 Text(
-                    text = "ANAYA • AI GIRLFRIEND & ASSISTANT",
+                    text = "ANAYA AI • SMART ASSISTANT",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                     color = NovaEmerald,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
@@ -235,7 +235,7 @@ fun BuildxAuthGateScreen(
             Spacer(Modifier.height(14.dp))
 
             Text(
-                text = "Meet Anaya, your\npersonal AI companion",
+                text = "Meet Anaya AI, your\nsmart voice assistant",
                 style = MaterialTheme.typography.headlineLarge,
                 color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center
@@ -244,7 +244,7 @@ fun BuildxAuthGateScreen(
             Spacer(Modifier.height(8.dp))
 
             Text(
-                text = "Built-in offline neural voice, background phone control, watermark-free images & external AI providers (Ai Api Hub + Gemini).",
+                text = "Google Assistant-style answers, offline neural voice, background phone control, watermark-free images & custom AI providers.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -265,7 +265,7 @@ fun BuildxAuthGateScreen(
                 ) {
                     AuthFeatureRow(
                         icon = AppIcons.AutoAwesome,
-                        text = "Sweet AI chat & Watermark-Free Image Studio in one tab"
+                        text = "Smart AI assistant chat & Watermark-Free Image Studio"
                     )
                     AuthFeatureRow(
                         icon = AppIcons.TouchApp,
