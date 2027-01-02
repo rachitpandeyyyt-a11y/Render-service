@@ -79,7 +79,7 @@ const DEFAULT_INVITE_BONUS_TOKENS = 500;
 const DEFAULT_TELEGRAM_GROUP_URL = "https://t.me/+nD1tEjd_cio1NTI1";
 const DEFAULT_TELEGRAM_CHANNEL_URL = "https://t.me/AIAPIHUB_Official";
 const DEFAULT_SUPPORT_BOT_URL = "https://t.me/STHelpDeskBot";
-const DEFAULT_APP_VERSION = "1";
+const DEFAULT_APP_VERSION = "2.0";
 const DEFAULT_APK_DOWNLOAD_URL = (process.env.APK_DOWNLOAD_URL || "").trim();
 const DEFAULT_PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || process.env.RENDER_EXTERNAL_URL || "https://render-service-dzbh.onrender.com").trim().replace(/\/+$/, "");
 const DEFAULT_TELEGRAM_GROUP_BONUS = 150;
@@ -106,7 +106,7 @@ const DEFAULT_SYSTEM_PROMPT =
   "- When the user explicitly asks to control their phone/screen, append at most one hidden action tag at the very end on a new line: [[OPEN_APP:app name]], [[TORCH:on]], [[TORCH:off]], [[ACTION:home]], [[ACTION:back]], [[ACTION:recents]], [[ACTION:notifications]], [[ACTION:quick_settings]], [[ACTION:screenshot]], [[ACTION:lock]], [[ACTION:scroll_down]], or [[ACTION:scroll_up]].";
 
 const DEFAULT_BUSY_MESSAGE =
-  "Ai Api Hub servers are busy right now. Please try again in a moment.";
+  "Anaya AI servers are busy right now. Please try again in a moment.";
 
 const DEFAULT_LIMIT_MESSAGE =
   "Daily token limit reached. Redeem a code, invite friends, or join Telegram for bonus tokens!";
@@ -444,7 +444,7 @@ function createDefaultProviders() {
 
 function createDefaultStore() {
   return {
-    version: 16,
+    version: 21,
     settings: {
       dailyLimit: DEFAULT_DAILY_TOKENS,
       maxPromptChars: 4000,
@@ -671,6 +671,15 @@ function normalizeLoadedStore(parsed) {
       mergedSettings.systemPrompt = DEFAULT_SYSTEM_PROMPT;
     }
   }
+  if (Number(safeParsed.version || 0) < 21) {
+    const oldVer = String(mergedSettings.appVersion || "").trim();
+    if (!oldVer || oldVer === "1" || oldVer === "1.0") {
+      mergedSettings.appVersion = DEFAULT_APP_VERSION;
+    }
+    if (mergedSettings.busyMessage && mergedSettings.busyMessage.includes("Ai Api Hub")) {
+      mergedSettings.busyMessage = DEFAULT_BUSY_MESSAGE;
+    }
+  }
   mergedSettings.dailyLimit = Math.max(1, Math.min(100000, Number(mergedSettings.dailyLimit) || DEFAULT_DAILY_TOKENS));
   mergedSettings.apiKeyDailyLimit = Math.max(10, Math.min(100000, Number(mergedSettings.apiKeyDailyLimit) || DEFAULT_API_KEY_DAILY_LIMIT));
   mergedSettings.apiKeyMonthlyLimit = Math.max(0, Math.min(1000000, Number(mergedSettings.apiKeyMonthlyLimit) || DEFAULT_API_KEY_MONTHLY_LIMIT));
@@ -687,7 +696,7 @@ function normalizeLoadedStore(parsed) {
   mergedSettings.apkDownloadUrl = String(mergedSettings.apkDownloadUrl || DEFAULT_APK_DOWNLOAD_URL).trim();
   mergedSettings.appVersion = String(mergedSettings.appVersion || DEFAULT_APP_VERSION).trim().slice(0, 24);
   return {
-    version: 20,
+    version: 21,
     settings: mergedSettings,
     providers,
     userApiKeys: Array.isArray(safeParsed.userApiKeys) ? safeParsed.userApiKeys.slice(0, MAX_USER_API_KEYS_TOTAL) : [],
@@ -4075,18 +4084,24 @@ function setPortalSecurityHeaders(res) {
 }
 
 function getApkFileStatus() {
-  const bundledApk = path.join(__dirname, "public", "AiApiHub.apk");
-  try {
-    if (fs.existsSync(bundledApk)) {
-      const st = fs.statSync(bundledApk);
-      if (st.isFile() && st.size > 1000) {
-        return { bundled: true, path: bundledApk, sizeBytes: st.size };
+  const candidates = [
+    path.join(__dirname, "public", "Anaya-AI.apk"),
+    path.resolve(__dirname, "..", "app", "build", "outputs", "apk", "debug", "app-debug.apk"),
+    path.resolve(__dirname, "..", ".build-outputs", "app-debug.apk"),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const st = fs.statSync(candidate);
+        if (st.isFile() && st.size > 1000) {
+          return { bundled: true, path: candidate, sizeBytes: st.size };
+        }
       }
+    } catch {
+      // ignore
     }
-  } catch {
-    // ignore
   }
-  return { bundled: false, path: bundledApk, sizeBytes: 0 };
+  return { bundled: false, path: candidates[0], sizeBytes: 0 };
 }
 
 app.get("/", (_req, res) => {
@@ -4123,7 +4138,8 @@ app.get("/download/apk", (_req, res) => {
   const fileStatus = getApkFileStatus();
   if (fileStatus.bundled) {
     const ver = String(store.settings.appVersion || DEFAULT_APP_VERSION).replace(/[^a-zA-Z0-9._-]/g, "");
-    res.setHeader("Content-Disposition", `attachment; filename="AiApiHub-v${ver || "1"}.apk"`);
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    res.setHeader("Content-Disposition", `attachment; filename="Anaya-AI-v${ver || "2.0"}.apk"`);
     res.setHeader("Content-Type", "application/vnd.android.package-archive");
     return res.sendFile(fileStatus.path);
   }
@@ -4187,7 +4203,8 @@ app.get("/api/config", (_req, res) => {
   const latestNotif = Array.isArray(store.notifications) && store.notifications.length > 0 ? store.notifications[0] : null;
   const offer = getOfferSnapshot();
   res.set("Cache-Control", "no-store").json({
-    appName: "Ai Api Hub",
+    appName: "Anaya AI",
+    poweredBy: "EKOAHAM Cloud",
     appVersion: String(store.settings.appVersion || DEFAULT_APP_VERSION),
     dailyLimit: Math.max(1, Math.min(100000, Number(store.settings.dailyLimit) || DEFAULT_DAILY_TOKENS)),
     unlimited: offer.offerActive,

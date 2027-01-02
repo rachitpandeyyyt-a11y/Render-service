@@ -185,7 +185,7 @@
     if ($("tgChannelBonusInput")) $("tgChannelBonusInput").value = cfg.telegramChannelBonus ?? 150;
     if ($("supportBotUrlInput")) $("supportBotUrlInput").value = cfg.supportBotUrl || "https://t.me/STHelpDeskBot";
     if ($("apkDownloadUrlInput")) $("apkDownloadUrlInput").value = cfg.apkDownloadUrl || "";
-    if ($("appVersionInput")) $("appVersionInput").value = cfg.appVersion || "1";
+    if ($("appVersionInput")) $("appVersionInput").value = cfg.appVersion || "2.0";
     if ($("maxAppsInput")) $("maxAppsInput").value = cfg.maxAppsPerUser ?? s.maxAppsPerUser ?? 5;
     $("maintenanceInput").checked = Boolean(cfg.maintenanceMode);
     if ($("oneAccountPerDeviceInput")) $("oneAccountPerDeviceInput").checked = cfg.enforceOneAccountPerDevice !== false;

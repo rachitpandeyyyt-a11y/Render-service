@@ -34,7 +34,7 @@
       const res = await fetch("/api/web-config", { cache: "no-store" });
       if (!res.ok) throw new Error("config failed");
       const cfg = await res.json();
-      const ver = String(cfg.appVersion || "1").trim() || "1";
+      const ver = String(cfg.appVersion || "2.0").trim() || "2.0";
 
       const offerPill = $("offerPill");
       if (offerPill) {
@@ -72,7 +72,7 @@
       }
     } catch {
       if ($("apkMeta")) {
-        $("apkMeta").textContent = "Android 7.0+ • v1 • Tap Download APK";
+        $("apkMeta").textContent = "Android 7.0+ • v2.0 • Tap Download APK";
       }
     }
   }

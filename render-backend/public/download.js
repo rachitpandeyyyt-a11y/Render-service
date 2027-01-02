@@ -16,7 +16,7 @@
       const resp = await fetch("/api/web-config", { cache: "no-store" });
       if (!resp.ok) throw new Error("Config unavailable");
       const cfg = await resp.json();
-      const ver = cfg.appVersion || "1";
+      const ver = cfg.appVersion || "2.0";
       $("versionBadge").textContent = `Official Android APK • v${ver}`;
 
       const supportUrl = cfg.supportBotUrl || "https://t.me/STHelpDeskBot";
